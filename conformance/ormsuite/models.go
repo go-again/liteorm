@@ -32,7 +32,7 @@ type User struct {
 	Active    bool
 	CreatedAt time.Time    `orm:"created_at,autocreatetime"`
 	UpdatedAt time.Time    `orm:"updated_at,autoupdatetime"`
-	DeletedAt sql.NullTime `orm:"deleted_at,soft_delete"`
+	DeletedAt sql.NullTime `orm:"deleted_at,softdelete"`
 
 	Account   *Account   // has-one: FK user_id on accounts
 	Pets      []Pet      // has-many: FK user_id on pets
@@ -54,7 +54,7 @@ type Account struct {
 	Number    string
 	CreatedAt time.Time    `orm:"created_at,autocreatetime"`
 	UpdatedAt time.Time    `orm:"updated_at,autoupdatetime"`
-	DeletedAt sql.NullTime `orm:"deleted_at,soft_delete"`
+	DeletedAt sql.NullTime `orm:"deleted_at,softdelete"`
 }
 
 func (Account) TableName() string { return "accounts" }
@@ -67,7 +67,7 @@ type Pet struct {
 	Name      string
 	CreatedAt time.Time    `orm:"created_at,autocreatetime"`
 	UpdatedAt time.Time    `orm:"updated_at,autoupdatetime"`
-	DeletedAt sql.NullTime `orm:"deleted_at,soft_delete"`
+	DeletedAt sql.NullTime `orm:"deleted_at,softdelete"`
 	Toys      []Toy        `orm:"polymorphic:Owner"`
 }
 

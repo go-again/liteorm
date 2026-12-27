@@ -40,7 +40,7 @@ func TestIntrospectionScope(t *testing.T) {
 				"CREATE TABLE ss_other.ss_items (id BIGINT NOT NULL PRIMARY KEY, alpha VARCHAR(32), note VARCHAR(32), extra INT)",
 				"CREATE INDEX ss_other_note ON ss_other.ss_items (note)")
 
-			if cols, err := orm.IntrospectColumns(ctx, b.db, "ss_items"); err != nil || len(cols) != 0 {
+			if cols, err := orm.IntrospectColumnTypes(ctx, b.db, "ss_items"); err != nil || len(cols) != 0 {
 				t.Errorf("columns of a table only the other schema has = %v, %v; want none", cols, err)
 			}
 			if idx, err := orm.IntrospectIndexes(ctx, b.db, "ss_items"); err != nil || len(idx) != 0 {

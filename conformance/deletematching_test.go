@@ -20,7 +20,7 @@ type dmNote struct {
 	Rank      int        `orm:"rnk"`
 	Updated   time.Time  `orm:"updated,autoupdatetime"`
 	Millis    int64      `orm:"millis,autoupdatetime:milli"`
-	DeletedAt *time.Time `orm:"deleted_at,soft_delete"`
+	DeletedAt *time.Time `orm:"deleted_at,softdelete"`
 }
 
 type dmTag struct {
@@ -170,7 +170,7 @@ func TestDeleteMatching(t *testing.T) {
 					"an order":         a.OrderBy(query.Asc(rank)),
 					"a limit":          a.Limit(1),
 					"an offset":        a.Offset(1),
-					"Select":           a.Select("deleted_at"),
+					"Select":           a.Only("deleted_at"),
 					"Select or Omit":   a.Omit("updated"),
 					"IncludeDeleted":   a.IncludeDeleted(),
 					"OnlyDeleted":      a.OnlyDeleted(),

@@ -43,8 +43,8 @@ func TestStatementWithOpenRows(t *testing.T) {
 			within := func(tx liteorm.Transactor) error {
 				rows := orm.NewRepo[orRow](tx)
 				inside := map[string]func() error{
-					"Get":     func() error { _, err := rows.Limit(1).Find(ctx); return err },
-					"Updates": func() error { return rows.Updates(ctx, &orRow{ID: 1, Note: "y"}) },
+					"Get":        func() error { _, err := rows.Limit(1).Find(ctx); return err },
+					"UpdateOnly": func() error { return rows.UpdateOnly(ctx, &orRow{ID: 1, Note: "y"}, "note") },
 					"Transaction": func() error {
 						return liteorm.Transaction(ctx, tx, func(tx *liteorm.Tx) error { return nil })
 					},
@@ -67,7 +67,7 @@ func TestStatementWithOpenRows(t *testing.T) {
 				}
 				for range query.Select[orRow](tx).Iter(ctx) { // read to the end
 				}
-				return rows.Updates(ctx, &orRow{ID: 1, Note: "end"})
+				return rows.UpdateOnly(ctx, &orRow{ID: 1, Note: "end"}, "note")
 			}
 			if err := liteorm.Transaction(ctx, b.db, func(tx *liteorm.Tx) error { return within(tx) }); err != nil {
 				t.Errorf("transaction: %v", err)
@@ -106,7 +106,7 @@ func TestNestedRollbackWithOpenRows(t *testing.T) {
 			}
 			// open leaves the rows of a query open, with the write before them.
 			open := func(tx *liteorm.Tx, note string) (liteorm.Rows, error) {
-				if err := orm.NewRepo[orRow](tx).Updates(ctx, &orRow{ID: 1, Note: note}); err != nil {
+				if err := orm.NewRepo[orRow](tx).UpdateOnly(ctx, &orRow{ID: 1, Note: note}, "note"); err != nil {
 					return nil, err
 				}
 				rows, err := tx.Query(ctx, "SELECT id, note FROM or_row")
@@ -135,7 +135,7 @@ func TestNestedRollbackWithOpenRows(t *testing.T) {
 				},
 				"rows of the outer one": func(outer *liteorm.Tx) (rows liteorm.Rows, _ error) {
 					return rows, liteorm.Transaction(ctx, outer, func(tx *liteorm.Tx) (err error) {
-						if err := orm.NewRepo[orRow](tx).Updates(ctx, &orRow{ID: 1, Note: "outer"}); err != nil {
+						if err := orm.NewRepo[orRow](tx).UpdateOnly(ctx, &orRow{ID: 1, Note: "outer"}, "note"); err != nil {
 							return err
 						}
 						if rows, err = open(outer, "outer"); err != nil {
@@ -158,7 +158,7 @@ func TestNestedRollbackWithOpenRows(t *testing.T) {
 					nested, cancel := context.WithCancel(ctx)
 					defer cancel()
 					err := liteorm.Transaction(nested, outer, func(tx *liteorm.Tx) (err error) {
-						if err = orm.NewRepo[orRow](tx).Updates(ctx, &orRow{ID: 1, Note: "cancel"}); err != nil {
+						if err = orm.NewRepo[orRow](tx).UpdateOnly(ctx, &orRow{ID: 1, Note: "cancel"}, "note"); err != nil {
 							return err
 						}
 						if rows, err = tx.Query(nested, "SELECT id, note FROM or_row"); err != nil {
@@ -195,7 +195,7 @@ func TestNestedRollbackWithOpenRows(t *testing.T) {
 			for name, end := range ends {
 				err := liteorm.Transaction(ctx, b.db, func(outer *liteorm.Tx) error {
 					repo := orm.NewRepo[orRow](outer)
-					if err := repo.Updates(ctx, &orRow{ID: 2, Note: name}); err != nil {
+					if err := repo.UpdateOnly(ctx, &orRow{ID: 2, Note: name}, "note"); err != nil {
 						return err
 					}
 					rows, err := end(outer)

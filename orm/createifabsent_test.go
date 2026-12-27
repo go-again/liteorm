@@ -126,10 +126,10 @@ func TestInsertRepeats(t *testing.T) {
 			for name, write := range map[string]func() error{
 				"Create": func() error { return orm.NewRepo[cdLink](sess).Create(ctx, &v) },
 				"Insert": func() error { return query.NewRepo[cdLink](sess).Insert(ctx, &v) },
-				"UpsertInBatches": func() error {
-					return orm.NewRepo[cdLink](sess).UpsertInBatches(ctx, []*cdLink{&v}, query.OnConflict("id").DoUpdate("n"), 10)
-				},
 				"UpsertMany": func() error {
+					return orm.NewRepo[cdLink](sess).UpsertMany(ctx, []*cdLink{&v}, 10, query.OnConflict("id").DoUpdate("n"))
+				},
+				"UpsertMany of query": func() error {
 					return query.NewRepo[cdLink](sess).UpsertMany(ctx, []cdLink{v}, query.OnConflict("id").DoUpdate("n"))
 				},
 			} {
@@ -172,8 +172,8 @@ func TestUpsertFilterRepeats(t *testing.T) {
 		}
 	}
 	db := deadlocking{}
-	err := orm.NewRepo[cdLink](liteorm.New(&db, sqlgen.SQLite)).UpsertInBatches(ctx, []*cdLink{{ID: 1}}, oc, 0)
+	err := orm.NewRepo[cdLink](liteorm.New(&db, sqlgen.SQLite)).UpsertMany(ctx, []*cdLink{{ID: 1}}, 0, oc)
 	if err == nil || !strings.Contains(err.Error(), "takes no Filter") || db.ran != 0 {
-		t.Errorf("UpsertInBatches: %v after %d statements; want an error before any", err, db.ran)
+		t.Errorf("UpsertMany: %v after %d statements; want an error before any", err, db.ran)
 	}
 }

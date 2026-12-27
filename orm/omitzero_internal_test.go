@@ -45,7 +45,7 @@ func TestOmitZeroStatements(t *testing.T) {
 		stmts []string
 	}{
 		{"batch of rows with other columns", func(r *Repo[ozRow]) error {
-			return r.CreateInBatches(ctx, []*ozRow{{}, {}, {Token: "t"}, {}}, 0)
+			return r.CreateMany(ctx, []*ozRow{{}, {}, {Token: "t"}, {}}, 0)
 		}, []string{
 			"INSERT INTO `oz_rows` (`slug`, `level`, `mail`, `created_at`) VALUES (?, ?, ?, ?), (?, ?, ?, ?)",
 			"INSERT INTO `oz_rows` (`slug`, `level`, `mail`, `token`, `created_at`) VALUES (?, ?, ?, ?, ?)",
@@ -58,14 +58,14 @@ func TestOmitZeroStatements(t *testing.T) {
 			"INSERT INTO `oz_rows` (`slug`, `level`, `mail`, `created_at`) VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE `token` = VALUES(`token`)",
 		}},
 		{"upsert with nothing left to update", func(r *Repo[ozRow]) error {
-			return r.Select("slug", "token").Upsert(ctx, &ozRow{}, upsert)
+			return r.Only("slug", "token").Upsert(ctx, &ozRow{}, upsert)
 		}, []string{
 			"INSERT INTO `oz_rows` (`slug`) VALUES (?) ON DUPLICATE KEY UPDATE `slug` = `slug`",
 		}},
 		{"upsert on a column the server fills", func(r *Repo[ozRow]) error { return r.Upsert(ctx, &ozRow{}, query.OnConflict("token")) }, []string{
 			"INSERT INTO `oz_rows` (`slug`, `level`, `mail`, `created_at`) VALUES (?, ?, ?, ?)",
 		}},
-		{"select", func(r *Repo[ozRow]) error { return r.Select("slug").Create(ctx, &ozRow{}) }, []string{
+		{"select", func(r *Repo[ozRow]) error { return r.Only("slug").Create(ctx, &ozRow{}) }, []string{
 			"INSERT INTO `oz_rows` (`slug`) VALUES (?)",
 		}},
 	} {

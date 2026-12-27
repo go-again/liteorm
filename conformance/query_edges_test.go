@@ -374,7 +374,7 @@ type qpMember struct {
 	ID        int64        `orm:"id,pk,auto"`
 	Email     string       `orm:"email,unique,size:100"`
 	Name      string       `orm:"name,size:100"`
-	DeletedAt sql.NullTime `orm:"deleted_at,soft_delete"`
+	DeletedAt sql.NullTime `orm:"deleted_at,softdelete"`
 }
 
 func (qpMember) TableName() string { return "qp_members" }

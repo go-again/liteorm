@@ -9,7 +9,7 @@ import (
 
 type sdPlainTime struct {
 	ID        int64
-	DeletedAt time.Time `orm:"deleted_at,soft_delete"`
+	DeletedAt time.Time `orm:"deleted_at,softdelete"`
 }
 
 type sdGormPlainTime struct {
@@ -19,27 +19,27 @@ type sdGormPlainTime struct {
 
 type sdString struct {
 	ID        int64
-	DeletedAt *string `orm:"deleted_at,soft_delete"`
+	DeletedAt *string `orm:"deleted_at,softdelete"`
 }
 
 type sdNullInt struct {
 	ID        int64
-	DeletedAt sql.NullInt64 `orm:"deleted_at,soft_delete"`
+	DeletedAt sql.NullInt64 `orm:"deleted_at,softdelete"`
 }
 
 type sdCodec struct {
 	ID        int64
-	DeletedAt *time.Time `orm:"deleted_at,soft_delete,codec:unixtime"`
+	DeletedAt *time.Time `orm:"deleted_at,softdelete,codec:unixtime"`
 }
 
 type sdNullTime struct {
 	ID        int64
-	DeletedAt sql.NullTime `orm:"deleted_at,soft_delete"`
+	DeletedAt sql.NullTime `orm:"deleted_at,softdelete"`
 }
 
 type sdPtrTime struct {
 	ID        int64
-	DeletedAt *time.Time `orm:"deleted_at,soft_delete"`
+	DeletedAt *time.Time `orm:"deleted_at,softdelete"`
 }
 
 type sdNullGeneric struct {

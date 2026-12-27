@@ -161,7 +161,7 @@ func upsertIndexed(ctx context.Context, sess liteorm.Session, s *Schema, rv refl
 	var cols []string
 	var putBack []func()
 	for _, f := range read {
-		fv, err := rv.FieldByIndexErr(f.Index)
+		fv, err := rv.FieldByIndexErr(f.GoIndex)
 		if err != nil {
 			continue // in a nil embedded pointer, which stays nil
 		}

@@ -22,7 +22,7 @@ type (
 		ID    int64
 		Name  string
 		Notes []fkaNote `gorm:"foreignKey:OwnerID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE;"`
-		Card  *fkaCard  `orm:"fk:owner_id,onDelete:cascade"`
+		Card  *fkaCard  `orm:"fk:owner_id,ondelete:cascade"`
 		Teams []fkaTeam `gorm:"many2many:fka_owner_teams;constraint:OnDelete:CASCADE"`
 		Posts []fkaPost `orm:"fk:owner_id"`
 	}
@@ -249,14 +249,14 @@ type (
 		ID      int64
 		UserID  *int64
 		OtherID *int64
-		User    *fkdUser `orm:"fk:user_id,onDelete:cascade"`
-		Other   *fkdUser `orm:"fk:other_id,onDelete:set null"`
+		User    *fkdUser `orm:"fk:user_id,ondelete:cascade"`
+		Other   *fkdUser `orm:"fk:other_id,ondelete:set null"`
 	}
 	fkdSame struct {
 		ID      int64
 		UserID  *int64
 		OtherID *int64
-		User    *fkdUser `orm:"fk:user_id,onDelete:no action"`
+		User    *fkdUser `orm:"fk:user_id,ondelete:no action"`
 	}
 )
 
@@ -329,8 +329,8 @@ type (
 		ID    int64
 		AID   int64    `orm:"a_id"`
 		BID   int64    `orm:"b_id"`
-		First *fkeUser `orm:"fk:a_id,onDelete:cascade"`
-		Next  *fkeUser `orm:"fk:b_id,onDelete:cascade"`
+		First *fkeUser `orm:"fk:a_id,ondelete:cascade"`
+		Next  *fkeUser `orm:"fk:b_id,ondelete:cascade"`
 	}
 )
 
@@ -385,7 +385,7 @@ func TestForeignKeyBeforeItsTable(t *testing.T) {
 type (
 	fkfDoc struct {
 		Key   []string  `orm:"doc_key,pk,codec:json"`
-		Parts []fkfPart `orm:"fk:doc_key,onDelete:cascade"`
+		Parts []fkfPart `orm:"fk:doc_key,ondelete:cascade"`
 	}
 	fkfPart struct {
 		ID     int64
@@ -393,7 +393,7 @@ type (
 	}
 	fkfUser struct {
 		ID    uint64    `orm:"id,pk,noauto"`
-		Notes []fkfNote `orm:"fk:user_id,onDelete:cascade"`
+		Notes []fkfNote `orm:"fk:user_id,ondelete:cascade"`
 	}
 	fkfNote struct {
 		ID     int64

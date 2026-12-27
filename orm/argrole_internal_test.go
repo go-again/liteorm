@@ -17,7 +17,7 @@ type roleDoc struct {
 	Key  time.Time    `orm:"key,pk"`
 	At   time.Time    `orm:"at"`
 	Upd  time.Time    `orm:"upd,autoupdatetime"`
-	Gone sql.NullTime `orm:"gone,soft_delete"`
+	Gone sql.NullTime `orm:"gone,softdelete"`
 }
 
 func (roleDoc) TableName() string { return "role_docs" }
@@ -67,20 +67,20 @@ func TestArgumentRoles(t *testing.T) {
 		run  func(r *Repo[roleDoc]) error
 		want string // of the last statement
 	}{
-		"Create":          {func(r *Repo[roleDoc]) error { return r.Create(ctx, doc()) }, "wwww"},
-		"CreateInBatches": {func(r *Repo[roleDoc]) error { return r.CreateInBatches(ctx, []*roleDoc{doc(), doc()}, 0) }, "wwwwwwww"},
-		"Upsert":          {func(r *Repo[roleDoc]) error { return r.Upsert(ctx, doc(), query.OnConflict("key")) }, "cwwww"},
-		"Update":          {func(r *Repo[roleDoc]) error { return r.Update(ctx, doc()) }, "wwwc"},
+		"Create":     {func(r *Repo[roleDoc]) error { return r.Create(ctx, doc()) }, "wwww"},
+		"CreateMany": {func(r *Repo[roleDoc]) error { return r.CreateMany(ctx, []*roleDoc{doc(), doc()}, 0) }, "wwwwwwww"},
+		"Upsert":     {func(r *Repo[roleDoc]) error { return r.Upsert(ctx, doc(), query.OnConflict("key")) }, "cwwww"},
+		"Update":     {func(r *Repo[roleDoc]) error { return r.Update(ctx, doc()) }, "wwwc"},
 		"optimistic lock": {func(r *Repo[roleDoc]) error {
 			_, err := query.Update[roleDoc](r.core.sess).Set(col.To(at)).Filter(col.Eq(at)).Exec(ctx)
 			return err
 		}, "wc"},
-		"Updates":       {func(r *Repo[roleDoc]) error { return r.Updates(ctx, doc(), "at") }, "wc"},
+		"UpdateOnly":    {func(r *Repo[roleDoc]) error { return r.UpdateOnly(ctx, doc(), "at") }, "wc"},
 		"FirstOrCreate": {func(r *Repo[roleDoc]) error { _, err := r.FirstOrCreate(ctx, doc(), col.Eq(at)); return err }, "c"},
 		"soft delete":   {func(r *Repo[roleDoc]) error { return r.Delete(ctx, doc()) }, "wwc"},
 		"ForceDelete":   {func(r *Repo[roleDoc]) error { return r.ForceDelete(ctx, doc()) }, "c"},
 		"Get":           {func(r *Repo[roleDoc]) error { _, err := r.Get(ctx, at); return err }, "c"},
-		"GetByKeys":     {func(r *Repo[roleDoc]) error { _, err := r.GetByKeys(ctx, at, at); return err }, "cc"},
+		"GetMany":       {func(r *Repo[roleDoc]) error { _, err := r.GetMany(ctx, at, at); return err }, "cc"},
 		"scoped Find":   {func(r *Repo[roleDoc]) error { _, err := r.Where("at < ?", at).Filter(col.In(at)).Find(ctx); return err }, "cc"},
 		"FindInBatches": {func(r *Repo[roleDoc]) error {
 			batches := 0

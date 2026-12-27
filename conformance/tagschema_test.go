@@ -147,7 +147,7 @@ func tagSchemaScenarios(t *testing.T, db *liteorm.DB) {
 
 func liveColumns(t *testing.T, db *liteorm.DB, table string) map[string]bool {
 	t.Helper()
-	cols, err := orm.IntrospectColumns(context.Background(), db, table)
+	cols, err := orm.IntrospectColumnTypes(context.Background(), db, table)
 	if err != nil {
 		t.Fatal(err)
 	}

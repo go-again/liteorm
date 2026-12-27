@@ -123,7 +123,7 @@ func TestSoftDeleteByType(t *testing.T) {
 	type another struct {
 		ID        int64
 		DeletedAt sfDeletedAt `gorm:"softDelete:false"`
-		Gone      *time.Time  `orm:"gone,soft_delete"`
+		Gone      *time.Time  `orm:"gone,softdelete"`
 	}
 	for want, models := range map[string][]any{
 		"deleted_at":   {plain{}, pointer{}, alias{}, embedded{}, hides{}, hidesSame{}, hidesSkipped{}, notNull{}, readOnly{}},
@@ -152,7 +152,7 @@ func TestSoftDeleteByType(t *testing.T) {
 	}
 	type offORM struct {
 		ID        int64
-		DeletedAt sfDeletedAt `orm:"deleted_at,soft_delete:false"`
+		DeletedAt sfDeletedAt `orm:"deleted_at,softdelete:false"`
 	}
 	type skipped struct {
 		ID        int64
@@ -160,7 +160,7 @@ func TestSoftDeleteByType(t *testing.T) {
 	}
 	type hiddenOff struct {
 		SfBase
-		DeletedAt *time.Time `orm:"deleted_at,soft_delete:false"`
+		DeletedAt *time.Time `orm:"deleted_at,softdelete:false"`
 	}
 	type unixOff struct {
 		ID        int64
@@ -186,12 +186,12 @@ func TestSoftDeleteByType(t *testing.T) {
 	}
 	type twoWays struct {
 		SfBase
-		Gone *time.Time `orm:"gone,soft_delete"`
+		Gone *time.Time `orm:"gone,softdelete"`
 	}
 	type twoTags struct {
 		ID int64
-		A  *time.Time `orm:"a,soft_delete"`
-		B  *time.Time `orm:"b,soft_delete"`
+		A  *time.Time `orm:"a,softdelete"`
+		B  *time.Time `orm:"b,softdelete"`
 	}
 	type unix struct {
 		ID        int64
@@ -237,13 +237,13 @@ func TestSoftDeleteByType(t *testing.T) {
 		model any
 		want  []string
 	}{
-		{two{}, []string{"fields A and B", "soft_delete:false"}},
+		{two{}, []string{"fields A and B", "softdelete:false"}},
 		{twoWays{}, []string{"fields SfBase.DeletedAt and Gone"}},
 		{twoTags{}, []string{"fields A and B"}},
-		{unix{}, []string{"field DeletedAt", "DeleteClauses", "sfUnix", "soft_delete:false"}},
+		{unix{}, []string{"field DeletedAt", "DeleteClauses", "sfUnix", "softdelete:false"}},
 		{unixMilli{}, []string{"sfUnix", "nullable time"}},
 		{tenant{}, []string{"field Tenant", "QueryClauses", "sfTenant"}},
-		{version{}, []string{"field Version", "UpdateClauses", "sfVersion", "int64", "soft_delete:false"}},
+		{version{}, []string{"field Version", "UpdateClauses", "sfVersion", "int64", "softdelete:false"}},
 		{stamp{}, []string{"field Stamp", "CreateClauses", "sfStamp"}},
 		{wrapped{}, []string{"DeleteClauses", "sfWrapped"}},
 		{zeroValue{}, []string{"DeletedAt", "zeroValue", "NULL"}},

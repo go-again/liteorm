@@ -8,7 +8,7 @@
 //     query.Select[User](db).Filter(UserColumns.Name.Eq("alice"))
 //
 //   - FromDB + WriteModels — introspect a live database (via
-//     orm.IntrospectColumns) and emit the model struct, its TableName method and
+//     orm.IntrospectColumnTypes) and emit the model struct, its TableName method and
 //     the <Model>Columns variable for tables that have no Go type yet.
 //
 //   - ParseQueries + WriteQueries — read sqlc-style annotated SQL
@@ -299,7 +299,7 @@ func FromDB(ctx context.Context, sess liteorm.Session, tables ...string) ([]Mode
 	var modelNames Idents
 	_, rich := sess.Dialect().(dialect.ColumnIntrospector)
 	for _, tbl := range tables {
-		cols, err := orm.IntrospectColumns(ctx, sess, tbl)
+		cols, err := orm.IntrospectColumnTypes(ctx, sess, tbl)
 		if err != nil {
 			return nil, err
 		}
@@ -308,7 +308,7 @@ func FromDB(ctx context.Context, sess liteorm.Session, tables ...string) ([]Mode
 		}
 		info := map[string]orm.ColumnInfo{}
 		if rich {
-			full, err := orm.IntrospectColumnsFull(ctx, sess, tbl)
+			full, err := orm.IntrospectColumns(ctx, sess, tbl)
 			if err != nil {
 				return nil, err
 			}

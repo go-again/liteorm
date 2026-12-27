@@ -169,7 +169,7 @@ func TestWithLocationBuilderPaths_Live(t *testing.T) {
 type localVisit struct {
 	ID   int64      `orm:"id,pk,noauto"`
 	At   time.Time  `orm:"at"`
-	Gone *time.Time `orm:"gone,soft_delete"`
+	Gone *time.Time `orm:"gone,softdelete"`
 }
 
 func (localVisit) TableName() string { return "local_visits" }

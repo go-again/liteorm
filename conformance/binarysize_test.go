@@ -52,7 +52,7 @@ func bzUserOf(key, digest []byte) *bzUser { return &bzUser{Key: key, Digest: dig
 // bzTypes returns the column types of table, by column, with their lengths.
 func bzTypes(t *testing.T, b liveDB, table string) map[string]string {
 	t.Helper()
-	cols, err := orm.IntrospectColumnsFull(context.Background(), b.db, table)
+	cols, err := orm.IntrospectColumns(context.Background(), b.db, table)
 	if err != nil {
 		t.Fatal(err)
 	}

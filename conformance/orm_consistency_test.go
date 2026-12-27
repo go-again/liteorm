@@ -23,7 +23,7 @@ import (
 // The orm consistency scenarios: FindInBatches honors the view's paging once,
 // a re-run Load replaces stale relations, keyed reads and association writes
 // over more keys than one statement can bind, a model of key columns only
-// saves twice, CreateInBatches is atomic on a *liteorm.DB, and auto timestamps
+// saves twice, CreateMany is atomic on a *liteorm.DB, and auto timestamps
 // in a nil embedded pointer are stamped.
 
 // OcItem is a plain row for keyset scans.
@@ -240,7 +240,7 @@ func findInBatchesPaging(t *testing.T, db *liteorm.DB) {
 	for i := range items {
 		items[i] = &OcItem{Name: fmt.Sprint("item", i)}
 	}
-	if err := orm.NewRepo[OcItem](db).CreateInBatches(context.Background(), items, 0); err != nil {
+	if err := orm.NewRepo[OcItem](db).CreateMany(context.Background(), items, 0); err != nil {
 		t.Fatal(err)
 	}
 	items = readBack[OcItem](t, db, len(items))
@@ -286,7 +286,7 @@ func loadReplacesStaleRelations(t *testing.T, db *liteorm.DB) {
 	create(t, db, bio)
 	tag := &OcTag{Name: "t"}
 	create(t, db, tag)
-	if err := orm.Attach[OcAuthor, OcTag](ctx, db, "Tags", a1, tag); err != nil {
+	if err := orm.Attach[OcAuthor, OcTag](ctx, db, a1, "Tags", tag); err != nil {
 		t.Fatal(err)
 	}
 
@@ -318,7 +318,7 @@ func loadReplacesStaleRelations(t *testing.T, db *liteorm.DB) {
 	if err := orm.NewRepo[OcBio](db).ForceDelete(ctx, bio); err != nil {
 		t.Fatal(err)
 	}
-	if err := orm.Detach[OcAuthor, OcTag](ctx, db, "Tags", a1, tag); err != nil {
+	if err := orm.Detach[OcAuthor, OcTag](ctx, db, a1, "Tags", tag); err != nil {
 		t.Fatal(err)
 	}
 	books[0].AuthorID = sql.NullInt64{Int64: a2.ID + 1000, Valid: true}
@@ -345,7 +345,7 @@ func manyKeys(t *testing.T, db *liteorm.DB) {
 	for i := range authors {
 		authors[i] = &OcAuthor{Name: fmt.Sprint("many", i)}
 	}
-	if err := orm.NewRepo[OcAuthor](db).CreateInBatches(ctx, authors, 0); err != nil {
+	if err := orm.NewRepo[OcAuthor](db).CreateMany(ctx, authors, 0); err != nil {
 		t.Fatal(err)
 	}
 	authors = readBack[OcAuthor](t, db, ocManyKeys)
@@ -355,16 +355,16 @@ func manyKeys(t *testing.T, db *liteorm.DB) {
 		keys[i] = a.ID
 		parents[i] = OcAuthor{ID: a.ID}
 	}
-	got, err := orm.NewRepo[OcAuthor](db).GetByKeys(ctx, keys...)
+	got, err := orm.NewRepo[OcAuthor](db).GetMany(ctx, keys...)
 	if err != nil || len(got) != ocManyKeys {
-		t.Fatalf("GetByKeys(%d keys) = %d rows, %v", ocManyKeys, len(got), err)
+		t.Fatalf("GetMany(%d keys) = %d rows, %v", ocManyKeys, len(got), err)
 	}
 
 	books := make([]*OcBook, ocManyKeys)
 	for i := range books {
 		books[i] = &OcBook{Title: fmt.Sprint("many", i), AuthorID: sql.NullInt64{Int64: authors[i].ID, Valid: true}}
 	}
-	if err := orm.NewRepo[OcBook](db).CreateInBatches(ctx, books, 0); err != nil {
+	if err := orm.NewRepo[OcBook](db).CreateMany(ctx, books, 0); err != nil {
 		t.Fatal(err)
 	}
 	books = readBack[OcBook](t, db, ocManyKeys)
@@ -380,17 +380,17 @@ func manyKeys(t *testing.T, db *liteorm.DB) {
 		t.Fatalf("many-to-many Load over %d parents: %v", ocManyKeys, err)
 	}
 
-	a, err := orm.Assoc[OcAuthor, OcBook](db, "Books", authors[0])
+	a, err := orm.AssociationOf[OcAuthor, OcBook](db, authors[0], "Books")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := a.Append(ctx, books...); err != nil {
-		t.Fatalf("Append %d targets: %v", ocManyKeys, err)
+	if err := a.Attach(ctx, books...); err != nil {
+		t.Fatalf("Attach %d targets: %v", ocManyKeys, err)
 	}
 	if n, err := a.Count(ctx); err != nil || n != ocManyKeys {
-		t.Errorf("after Append: %d books, %v; want %d", n, err, ocManyKeys)
+		t.Errorf("after Attach: %d books, %v; want %d", n, err, ocManyKeys)
 	}
-	if err := a.Delete(ctx, books...); err != nil {
+	if err := a.Detach(ctx, books...); err != nil {
 		t.Fatalf("Delete %d targets: %v", ocManyKeys, err)
 	}
 	if n, err := a.Count(ctx); err != nil || n != 0 {
@@ -443,7 +443,7 @@ func createInBatchesAtomic(t *testing.T, db *liteorm.DB) {
 
 	t.Run("HookError", func(t *testing.T) {
 		vs := batch("h1", "h2", "h3", "boom", "h5")
-		if err := repo.CreateInBatches(ctx, vs, 2); !errors.Is(err, errOcBoom) {
+		if err := repo.CreateMany(ctx, vs, 2); !errors.Is(err, errOcBoom) {
 			t.Fatalf("err = %v, want the hook's error", err)
 		}
 		if n := count(); n != 0 {
@@ -459,7 +459,7 @@ func createInBatchesAtomic(t *testing.T, db *liteorm.DB) {
 		if err := repo.Create(ctx, &OcBatch{Name: "taken"}); err != nil {
 			t.Fatal(err)
 		}
-		if err := repo.CreateInBatches(ctx, batch("d1", "d2", "d3", "taken"), 2); !errors.Is(err, liteorm.ErrUnique) {
+		if err := repo.CreateMany(ctx, batch("d1", "d2", "d3", "taken"), 2); !errors.Is(err, liteorm.ErrUnique) {
 			t.Fatalf("err = %v, want a unique violation", err)
 		}
 		if n := count(); n != 1 {
@@ -470,7 +470,7 @@ func createInBatchesAtomic(t *testing.T, db *liteorm.DB) {
 		before := count()
 		ocBatchAfter = 0
 		err := liteorm.Transaction(ctx, db, func(tx *liteorm.Tx) error {
-			if err := orm.NewRepo[OcBatch](tx).CreateInBatches(ctx, batch("t1", "t2", "t3"), 2); err != nil {
+			if err := orm.NewRepo[OcBatch](tx).CreateMany(ctx, batch("t1", "t2", "t3"), 2); err != nil {
 				return err
 			}
 			n, err := orm.NewRepo[OcBatch](tx).Count(ctx)
@@ -492,7 +492,7 @@ func createInBatchesAtomic(t *testing.T, db *liteorm.DB) {
 	t.Run("Success", func(t *testing.T) {
 		before := count()
 		vs := batch("s1", "s2", "s3", "s4", "s5")
-		if err := repo.CreateInBatches(ctx, vs, 2); err != nil {
+		if err := repo.CreateMany(ctx, vs, 2); err != nil {
 			t.Fatal(err)
 		}
 		if n := count(); n != before+5 {

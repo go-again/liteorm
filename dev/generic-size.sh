@@ -34,7 +34,7 @@ size() {
 }
 
 first=('orm.NewRepo[A](nil)' 'query.NewRepo[A](nil)' 'query.Update[A](nil)' 'query.Delete[A](nil)'
-    'query.Col[string]("x")' 'query.Col[A]("x")' 'orm.Assoc[A, B](nil, "Bs", nil)')
+    'query.Col[string]("x")' 'query.Col[A]("x")' 'orm.AssociationOf[A, B](nil, nil, "Bs")')
 measured="$(size "${first[@]}")"
 read -r bytes functions <<<"$measured"
 fail=0
@@ -58,7 +58,7 @@ check 'query.NewRepo[B](nil)' 19500 150
 check 'query.Update[B](nil)' 4600 28
 check 'query.Delete[B](nil)' 2500 17
 check 'query.Col[S]("x")' 49000 105
-check 'orm.Assoc[A, C](nil, "Cs", nil)' 3700 27
+check 'orm.AssociationOf[A, C](nil, nil, "Cs")' 3700 27
 
 # A call of reflect's MethodByName with a name that isn't a constant, or of Method, makes the
 # linker keep every exported method of every type, called or not.

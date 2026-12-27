@@ -43,23 +43,23 @@ func TestAssociationsMarkDeclaredTypes(t *testing.T) {
 	shop, tag, photo := &amShop{Code: "s1"}, &amTag{Name: "new"}, &amPhoto{ID: 7}
 	assoc := func(s *recordSession, op string) error {
 		owner := &regions()[0]
-		shops, err := Assoc[amRegion, amShop](s, "Shops", owner)
+		shops, err := AssociationOf[amRegion, amShop](s, owner, "Shops")
 		if err != nil {
 			return err
 		}
-		tags, err := Assoc[amRegion, amTag](s, "Tags", owner)
+		tags, err := AssociationOf[amRegion, amTag](s, owner, "Tags")
 		if err != nil {
 			return err
 		}
-		photos, err := Assoc[amRegion, amPhoto](s, "Photos", owner)
+		photos, err := AssociationOf[amRegion, amPhoto](s, owner, "Photos")
 		if err != nil {
 			return err
 		}
 		do := func(append, del, clear, count func() error) error {
 			switch op {
-			case "Append":
+			case "Attach":
 				return append()
-			case "Delete":
+			case "Detach":
 				return del()
 			case "Clear":
 				return clear()
@@ -68,9 +68,9 @@ func TestAssociationsMarkDeclaredTypes(t *testing.T) {
 		}
 		counted := func(_ int64, err error) error { return err }
 		for _, err := range []error{
-			do(func() error { return shops.Append(ctx, shop) }, func() error { return shops.Delete(ctx, shop) }, func() error { return shops.Clear(ctx) }, func() error { return counted(shops.Count(ctx)) }),
-			do(func() error { return tags.Append(ctx, tag) }, func() error { return tags.Delete(ctx, tag) }, func() error { return tags.Clear(ctx) }, func() error { return counted(tags.Count(ctx)) }),
-			do(func() error { return photos.Append(ctx, photo) }, func() error { return photos.Delete(ctx, photo) }, func() error { return photos.Clear(ctx) }, func() error { return counted(photos.Count(ctx)) }),
+			do(func() error { return shops.Attach(ctx, shop) }, func() error { return shops.Detach(ctx, shop) }, func() error { return shops.Clear(ctx) }, func() error { return counted(shops.Count(ctx)) }),
+			do(func() error { return tags.Attach(ctx, tag) }, func() error { return tags.Detach(ctx, tag) }, func() error { return tags.Clear(ctx) }, func() error { return counted(tags.Count(ctx)) }),
+			do(func() error { return photos.Attach(ctx, photo) }, func() error { return photos.Detach(ctx, photo) }, func() error { return photos.Clear(ctx) }, func() error { return counted(photos.Count(ctx)) }),
 		} {
 			if err != nil {
 				return err
@@ -82,8 +82,8 @@ func TestAssociationsMarkDeclaredTypes(t *testing.T) {
 		"Load has-many":    func(s *recordSession) error { return Load[amRegion, amShop](ctx, s, regions(), "Shops") },
 		"Load m2m":         func(s *recordSession) error { return Load[amRegion, amTag](ctx, s, regions(), "Tags") },
 		"Load polymorphic": func(s *recordSession) error { return Load[amRegion, amPhoto](ctx, s, regions(), "Photos") },
-		"Append":           func(s *recordSession) error { return assoc(s, "Append") },
-		"Delete":           func(s *recordSession) error { return assoc(s, "Delete") },
+		"Attach":           func(s *recordSession) error { return assoc(s, "Attach") },
+		"Detach":           func(s *recordSession) error { return assoc(s, "Detach") },
 		"Clear":            func(s *recordSession) error { return assoc(s, "Clear") },
 		"Count":            func(s *recordSession) error { return assoc(s, "Count") },
 	} {
@@ -124,12 +124,12 @@ func TestMarkedLinkKeepsTheTarget(t *testing.T) {
 	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	shop := &amShop{Code: "s1"}
 	owner := &amRegion{Code: "eu"}
-	a, err := Assoc[amRegion, amShop](&recordSession{d: sqlgen.MSSQL}, "Shops", owner)
+	a, err := AssociationOf[amRegion, amShop](&recordSession{d: sqlgen.MSSQL}, owner, "Shops")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := a.Append(context.Background(), shop); err != nil || shop.RegionCode == nil || *shop.RegionCode != "eu" {
-		t.Errorf("Append sets %v, %v; want eu", shop.RegionCode, err)
+	if err := a.Attach(context.Background(), shop); err != nil || shop.RegionCode == nil || *shop.RegionCode != "eu" {
+		t.Errorf("Attach sets %v, %v; want eu", shop.RegionCode, err)
 	}
 	for col, v := range map[string]any{"region_code": at, "nope": "x"} {
 		if got, err := a.core.stored(col, v); err != nil || got != v {

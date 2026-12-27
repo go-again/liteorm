@@ -120,7 +120,7 @@ type gfPortedSnippet struct {
 	ID        uint         `orm:"id,pk"`
 	CreatedAt time.Time    `orm:"created_at"`
 	UpdatedAt time.Time    `orm:"updated_at"`
-	DeletedAt sql.NullTime `orm:"deleted_at,soft_delete"`
+	DeletedAt sql.NullTime `orm:"deleted_at,softdelete"`
 	Name      string       `orm:"name,uniqueindex::includedeleted"`
 	Email     string       `orm:"email,uniqueindex::includedeleted"`
 	TLSMode   string       `orm:"tls_mode,notnull,default:'',omitzero"`

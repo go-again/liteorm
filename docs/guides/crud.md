@@ -27,8 +27,8 @@ fmt.Println(p.ID, p.CreatedAt)
 // Get(ctx, a, b).
 got, err := posts.Get(ctx, p.ID)
 
-// GetByKeys: fetch many rows by a list of primary keys in one query (single-PK).
-some, err := posts.GetByKeys(ctx, id1, id2, id3)
+// GetMany: fetch many rows by a list of primary keys in one query (single-PK).
+some, err := posts.GetMany(ctx, id1, id2, id3)
 
 // Find: all rows in the current scope (soft-deleted rows excluded by default).
 all, err := posts.Find(ctx)
@@ -37,7 +37,7 @@ all, err := posts.Find(ctx)
 p.Views = 42
 err = posts.Update(ctx, &p)
 
-// Delete: a soft delete when the model has a soft_delete column, else a hard
+// Delete: a soft delete when the model has a softdelete column, else a hard
 // delete. Always scoped by primary key. Fires Before/AfterDelete.
 err = posts.Delete(ctx, &p)
 
@@ -46,9 +46,9 @@ err = posts.Delete(ctx, &p)
 n, err := posts.Where("author_id = ?", id).DeleteMatching(ctx)
 ```
 
-`DeleteMatching` takes conditions only (`Where`, `Filter`, `Scopes`). Without any, or with ones that match every row, it is refused with `query.ErrUnfilteredWrite`; `Where("1 = 1")` deletes every row on purpose. An order, a limit, `Select` or `Omit` on the view is an error. See [deleting by condition](soft-delete.md#deleting-by-condition).
+`DeleteMatching` takes conditions only (`Where`, `Filter`, `Scopes`). Without any, or with ones that match every row, it is refused with `query.ErrUnfilteredWrite`; `Where("1 = 1")` deletes every row on purpose. An order, a limit, `Only` or `Omit` on the view is an error. See [deleting by condition](soft-delete.md#deleting-by-condition).
 
-A keyed `Update` or `Delete` that matches no row — a primary key that isn't there, a soft-deleted row that's out of the current scope, or a row that the view's `Where`, `Filter` or `Scopes` [leave out](scopes.md#writes-stay-in-the-view) — returns `liteorm.ErrNoRows` rather than silently succeeding, so a no-op write is something you can detect (and the After hook does not fire). The struct then keeps the values that the Before hook and the update time stamp gave it. To reach a soft-deleted row on purpose, scope in with `IncludeDeleted()` first. An `Update` with no column to write — a model made only of primary-key columns, such as a hand-written junction row, or a `Select`/`Omit` that leaves no updatable column — writes nothing: it succeeds, firing both hooks, when the row exists, and returns `liteorm.ErrNoRows` when it doesn't, so saving such a row a second time is a no-op.
+A keyed `Update` or `Delete` that matches no row — a primary key that isn't there, a soft-deleted row that's out of the current scope, or a row that the view's `Where`, `Filter` or `Scopes` [leave out](scopes.md#writes-stay-in-the-view) — returns `liteorm.ErrNoRows` rather than silently succeeding, so a no-op write is something you can detect (and the After hook does not fire). The struct then keeps the values that the Before hook and the update time stamp gave it. To reach a soft-deleted row on purpose, scope in with `IncludeDeleted()` first. An `Update` with no column to write — a model made only of primary-key columns, such as a hand-written junction row, or a `Only`/`Omit` that leaves no updatable column — writes nothing: it succeeds, firing both hooks, when the row exists, and returns `liteorm.ErrNoRows` when it doesn't, so saving such a row a second time is a no-op.
 
 ## Save, Upsert, and find-or-create
 
@@ -85,17 +85,17 @@ found, err := posts.FirstOrInit(ctx, &p, query.Col[string]("slug").Eq("hello"))
 
 To know which write it is, `Save` looks for the row of a key that an insert writes first. When several callers save the same new key at once, each may find nothing, and then one inserts the row and the others get `ErrUnique`. Use `Upsert(ctx, &v, query.OnConflict("id"))` for such a row: it is one statement, and the last caller's values stay.
 
-`Upsert` writes the same columns `Create` does: the writable fields, narrowed by `Select`/`Omit`, never a `readonly` field, and the auto-increment key only when it is [set and `omitzero`](conventions.md#setting-the-key-of-a-new-row). Without `DoUpdate`, a conflict updates every written column except the conflict columns, the primary key, any create-only column (gorm `<-:create`) and any `autocreatetime` column, so the row keeps the time it was created; a `DoUpdate` column that isn't written, is an auto-increment key, or is create-only, is an error. An `autoincrement` column [outside the key](conventions.md#a-counter-outside-the-key) that isn't set keeps the row's number. [`Set`](query-writing.md#upsert) changes a column from an expression over the stored row and the one you pass. With it, only the columns it assigns and those of `DoUpdate` change, whatever `Select` and `Omit` say, so name an `autoupdatetime` column in `DoUpdate` to stamp it too. A conflict that updates such a column stores the current time, not the time `v` holds ([stamping rules](declaring-models.md#timestamp-stamping)).
+`Upsert` writes the same columns `Create` does: the writable fields, narrowed by `Only`/`Omit`, never a `readonly` field, and the auto-increment key only when it is [set and `omitzero`](conventions.md#setting-the-key-of-a-new-row). Without `DoUpdate`, a conflict updates every written column except the conflict columns, the primary key, any create-only column (gorm `<-:create`) and any `autocreatetime` column, so the row keeps the time it was created; a `DoUpdate` column that isn't written, is an auto-increment key, or is create-only, is an error. An `autoincrement` column [outside the key](conventions.md#a-counter-outside-the-key) that isn't set keeps the row's number. [`Set`](query-writing.md#upsert) changes a column from an expression over the stored row and the one you pass. With it, only the columns it assigns and those of `DoUpdate` change, whatever `Only` and `Omit` say, so name an `autoupdatetime` column in `DoUpdate` to stamp it too. A conflict that updates such a column stores the current time, not the time `v` holds ([stamping rules](declaring-models.md#timestamp-stamping)).
 
-[`Filter`](query-writing.md#update-the-row-only-on-a-condition) updates the existing row only when it meets conditions, on every backend but MySQL and MariaDB. When it doesn't, `Upsert` returns `liteorm.ErrNoRows` and nothing is written: the After hooks don't run and a search index stays as it is, while `v` keeps its key and what the Before hooks and the time stamps set. `UpsertInBatches` takes no `Filter`.
+[`Filter`](query-writing.md#update-the-row-only-on-a-condition) updates the existing row only when it meets conditions, on every backend but MySQL and MariaDB. When it doesn't, `Upsert` returns `liteorm.ErrNoRows` and nothing is written: the After hooks don't run and a search index stays as it is, while `v` keeps its key and what the Before hooks and the time stamps set. `UpsertMany` takes no `Filter`.
 
-An `Upsert` or `UpsertInBatches` that can update a row is an error on a view with conditions, `posts.Where("author_id = ?", 1).Upsert(…)`, since the row it finds by the conflict columns could be one outside them. With `.DoNothing()` it only inserts, and works on any view: see [writes stay in the view](scopes.md#writes-stay-in-the-view).
+An `Upsert` or `UpsertMany` that can update a row is an error on a view with conditions, `posts.Where("author_id = ?", 1).Upsert(…)`, since the row it finds by the conflict columns could be one outside them. With `.DoNothing()` it only inserts, and works on any view: see [writes stay in the view](scopes.md#writes-stay-in-the-view).
 
 When the conflict is on another unique column than the key, the row keeps its own key, so the rows that refer to it still do. A key the database assigns never changes: naming it in `DoUpdate` is an error, and it is read back into `v`. A key you assign yourself changes when you name it in `DoUpdate`. It isn't read back otherwise: `v` keeps the key it came with, so read the row by the conflict columns when you need its key. A model with nothing to update beside its key and the conflict columns is an error; use `.DoNothing()` there.
 
 `CreateIfAbsent` answers the question that an `Upsert` with `DoNothing` leaves open: was the row new? It is one statement, so when two requests store the same row at once, exactly one is told `true`. The other waits for the first one's transaction to end, and stores its own row if that was rolled back. `FirstOrCreate` can't promise that: both callers may find nothing, and then the second insert fails with `ErrUnique`.
 
-Inserts at the same time can end in a deadlock, on SQL Server also when they store different rows in a small table, which it reads whole to look for a conflict. On a `*liteorm.DB` `CreateIfAbsent` and `Upsert`, and the query repository's `InsertIfAbsent` and `Upsert`, run the insert that the database gave up for it again, a few times, and no hook runs twice. It takes as long as the server needs to notice a deadlock, a few seconds on SQL Server. So do `CreateInBatchesIfAbsent` and `InsertManyIfAbsent` when the rows fit in one statement; the other batch forms don't. Inside a transaction the database has undone more than this insert, so there the error is `liteorm.ErrDeadlock`, for [`liteorm.TransactionRetry`](transactions.md#retrying-on-contention) around the whole transaction.
+Inserts at the same time can end in a deadlock, on SQL Server also when they store different rows in a small table, which it reads whole to look for a conflict. On a `*liteorm.DB` `CreateIfAbsent` and `Upsert`, and the query repository's `InsertIfAbsent` and `Upsert`, run the insert that the database gave up for it again, a few times, and no hook runs twice. It takes as long as the server needs to notice a deadlock, a few seconds on SQL Server. So do `CreateManyIfAbsent` and `InsertManyIfAbsent` when the rows fit in one statement; the other batch forms don't. Inside a transaction the database has undone more than this insert, so there the error is `liteorm.ErrDeadlock`, for [`liteorm.TransactionRetry`](transactions.md#retrying-on-contention) around the whole transaction.
 
 ```go
 err := liteorm.Transaction(ctx, db, func(tx *liteorm.Tx) error {
@@ -117,49 +117,49 @@ err := liteorm.Transaction(ctx, db, func(tx *liteorm.Tx) error {
 - **A conflict on another unique column** is `ErrUnique` on SQLite, Postgres and SQL Server. MySQL and MariaDB can't name a constraint, so there it is `false` too. Without columns every unique constraint counts; SQL Server needs them and returns an error.
 - **A soft-deleted row** counts as there, unless the columns are those of a [unique index over live rows](soft-delete.md#unique-columns-are-freed-on-soft-delete).
 
-`query.Repo` has the same without hooks and stamps as [`InsertIfAbsent`](query-writing.md#upsert). For many rows there is [`CreateInBatchesIfAbsent`](#batches-createinbatches-and-findinbatches).
+`query.Repo` has the same without hooks and stamps as [`InsertIfAbsent`](query-writing.md#upsert). For many rows there is [`CreateManyIfAbsent`](#batches-createmany-and-findinbatches).
 
-An insert writes the model's own row only. When a relation field holds values it would leave out (a non-empty has-many, has-one or many-to-many, or a belongs-to struct whose foreign key is zero), `Create`, `CreateIfAbsent`, `Upsert`, `CreateInBatches`, `CreateInBatchesIfAbsent`, `UpsertInBatches`, and `Save` and `FirstOrCreate` when they insert, return an error that names the field, before any SQL. `CreateWithRelations` inserts a new row together with the rows in its has-many, has-one and many-to-many fields, in one transaction; see [creating a row with its related rows](associations.md#creating-a-row-with-its-related-rows). Or create the related rows yourself and pass the field to `Omit`.
+An insert writes the model's own row only. When a relation field holds values it would leave out (a non-empty has-many, has-one or many-to-many, or a belongs-to struct whose foreign key is zero), `Create`, `CreateIfAbsent`, `Upsert`, `CreateMany`, `CreateManyIfAbsent`, `UpsertMany`, and `Save` and `FirstOrCreate` when they insert, return an error that names the field, before any SQL. `CreateWithRelations` inserts a new row together with the rows in its has-many, has-one and many-to-many fields, in one transaction; see [creating a row with its related rows](associations.md#creating-a-row-with-its-related-rows). Or create the related rows yourself and pass the field to `Omit`.
 
 A field with a `default:` in a gorm tag, or with `default:` and `omitzero` in an `orm` tag, stores its default when an insert finds it zero, and holds the stored value afterward; see [zero values and defaults](declaring-models.md#zero-values-and-defaults).
 
-## Partial writes: Updates, Select, Omit
+## Partial writes: UpdateOnly, Only, Omit
 
-`Updates` writes only the columns you name (matched by column or Go field name) — it is `Select(cols...).Update` — and with no columns it is a full `Update`. `Select` and `Omit` return a scoped Repo *view* that narrows which columns any write touches, so one struct can drive a partial write without zeroing the columns you leave out. They scope writes only: a read through the view still loads every column; to load fewer columns, project the read with `query.Select[T](sess).Project(...)`:
+`UpdateOnly` writes only the columns you name (matched by column or Go field name) — it is `Only(cols...).Update` — and naming none is an error, for `Only` too, so that a list of columns that turned out empty doesn't write the whole row. `Only` and `Omit` return a scoped Repo *view* that narrows which columns any write touches, so one struct can drive a partial write without zeroing the columns you leave out. They scope writes only: a read through the view still loads every column; to load fewer columns, project the read with `query.Select[T](sess).Project(...)`:
 
 ```go
 // write only the named columns
-err = posts.Updates(ctx, &p, "title", "body")
+err = posts.UpdateOnly(ctx, &p, "title", "body")
 
 // only title and body are written; everything else on the row is left as-is
-err = posts.Select("title", "body").Update(ctx, &p)
+err = posts.Only("title", "body").Update(ctx, &p)
 
 // write every writable column except internal_notes
 err = posts.Omit("internal_notes").Update(ctx, &p)
 ```
 
-A name passed to `Updates`, `Select` or `Omit` that matches no field or column of the model is an error from the write, naming the token (`Omit` also takes the name of a relation field), so a typo never silently widens or narrows a write. An update is always keyed by the full primary key, whatever the scope names. Auto timestamps are stamped on the struct either way, but the scope decides which columns are written: under `Select` only the named columns are written, so an `autoupdatetime` column is written only when you name it, while an insert always writes a caller-assigned key; under `Omit` everything else is written. The soft-delete scope still applies, so a keyed `Save`/`Updates` that reaches a soft-deleted row returns `liteorm.ErrNoRows` rather than silently resurrecting it.
+A name passed to `UpdateOnly`, `Only` or `Omit` that matches no field or column of the model is an error from the write, naming the token (`Omit` also takes the name of a relation field), so a typo never silently widens or narrows a write. An update is always keyed by the full primary key, whatever the scope names. Auto timestamps are stamped on the struct either way, but the scope decides which columns are written: under `Only` only the named columns are written, so an `autoupdatetime` column is written only when you name it, while an insert always writes a caller-assigned key; under `Omit` everything else is written. The soft-delete scope still applies, so a keyed `Save`/`UpdateOnly` that reaches a soft-deleted row returns `liteorm.ErrNoRows` rather than silently resurrecting it.
 
-## Batches: CreateInBatches and FindInBatches
+## Batches: CreateMany and FindInBatches
 
-For bulk writes, `CreateInBatches` inserts many rows in chunks of `N` — one multi-row `INSERT` per chunk — firing per-row hooks and, where the dialect has `RETURNING`/`OUTPUT`, reading generated keys back into each element (MySQL and MariaDB report only the first key of a statement and don't promise the rest to follow it, so there the keys stay zero: `Create` the rows one by one in a transaction when you need them). A batch that mixes set and zero keys of an [`omitzero` key](conventions.md#setting-the-key-of-a-new-row) takes a statement for each run of rows of one kind. A model whose only column is its auto-increment key has nothing to write unless the key is set and `omitzero`, so `Create` inserts a row of column defaults (`INSERT INTO t DEFAULT VALUES`, `() VALUES ()` on MySQL) and reads the key back, and `CreateInBatches` inserts such rows one statement each. Whatever `N` you pass, a chunk is capped by the values one statement binds, 900 on SQLite, 10,000 on Postgres and MySQL and 2,000 on SQL Server, divided by the number of written columns (and at 1,000 rows on SQL Server); an `N` of zero or less means one chunk up to that cap:
+For bulk writes, `CreateMany` inserts many rows in chunks of `N` — one multi-row `INSERT` per chunk — firing per-row hooks and, where the dialect has `RETURNING`/`OUTPUT`, reading generated keys back into each element (MySQL and MariaDB report only the first key of a statement and don't promise the rest to follow it, so there the keys stay zero: `Create` the rows one by one in a transaction when you need them). A batch that mixes set and zero keys of an [`omitzero` key](conventions.md#setting-the-key-of-a-new-row) takes a statement for each run of rows of one kind. A model whose only column is its auto-increment key has nothing to write unless the key is set and `omitzero`, so `Create` inserts a row of column defaults (`INSERT INTO t DEFAULT VALUES`, `() VALUES ()` on MySQL) and reads the key back, and `CreateMany` inserts such rows one statement each. Whatever `N` you pass, a chunk is capped by the values one statement binds, 900 on SQLite, 10,000 on Postgres and MySQL and 2,000 on SQL Server, divided by the number of written columns (and at 1,000 rows on SQL Server); an `N` of zero or less means one chunk up to that cap:
 
 ```go
-err := posts.CreateInBatches(ctx, []*Post{&p1, &p2, &p3}, 100)
+err := posts.CreateMany(ctx, []*Post{&p1, &p2, &p3}, 100)
 ```
 
-`CreateInBatches` is all or nothing. On a `*liteorm.DB`, when the slice takes more than one statement (or the model has a hook-synced [vector index](sqlite-search.md#how-writes-stay-in-sync)), every chunk runs in one transaction: an error from a hook or from the database rolls back the chunks already inserted, so none of the rows is written, and each element's generated key is reset to what it was before the call. The hooks still run per row, inside that transaction, with `ev.Sess` set to it, so a hook's own writes roll back too. A single chunk is one statement, atomic by itself; as with `Create`, an `After*` hook error is returned after its rows are written. Inside your own transaction the chunks run on that transaction, and your commit or rollback decides.
+`CreateMany` is all or nothing. On a `*liteorm.DB`, when the slice takes more than one statement (or the model has a hook-synced [vector index](sqlite-search.md#how-writes-stay-in-sync)), every chunk runs in one transaction: an error from a hook or from the database rolls back the chunks already inserted, so none of the rows is written, and each element's generated key is reset to what it was before the call. The hooks still run per row, inside that transaction, with `ev.Sess` set to it, so a hook's own writes roll back too. A single chunk is one statement, atomic by itself; as with `Create`, an `After*` hook error is returned after its rows are written. Inside your own transaction the chunks run on that transaction, and your commit or rollback decides.
 
-`UpsertInBatches` is the same for [upserts](#save-upsert-and-find-or-create): it takes the `OnConflict` spec before the chunk size, and with `.DoNothing()` it skips the rows that exist. It fires the create hooks and stamps the times of every element, but reads no generated keys or defaults back, since the rows a statement returns don't say which element each belongs to; use `Upsert` per row when you need them. (A model with a hook-synced vector index is upserted row by row and gets its keys.) No two elements may have the same values in the conflict columns, which Postgres and SQL Server refuse in one statement:
+`UpsertMany` is the same for [upserts](#save-upsert-and-find-or-create): it takes the `OnConflict` spec after the chunk size, and with `.DoNothing()` it skips the rows that exist. It fires the create hooks and stamps the times of every element, but reads no generated keys or defaults back, since the rows a statement returns don't say which element each belongs to; use `Upsert` per row when you need them. (A model with a hook-synced vector index is upserted row by row and gets its keys.) No two elements may have the same values in the conflict columns, which Postgres and SQL Server refuse in one statement:
 
 ```go
-err := posts.UpsertInBatches(ctx, ps, query.OnConflict("slug").DoUpdate("title", "body"), 100)
+err := posts.UpsertMany(ctx, ps, 100, query.OnConflict("slug").DoUpdate("title", "body"))
 ```
 
-`CreateInBatchesIfAbsent` skips the rows that exist and returns how many it stored:
+`CreateManyIfAbsent` skips the rows that exist and returns how many it stored:
 
 ```go
-stored, err := posts.CreateInBatchesIfAbsent(ctx, ps, 100, "slug")
+stored, err := posts.CreateManyIfAbsent(ctx, ps, 100, "slug")
 ```
 
 The columns are as for [`CreateIfAbsent`](#save-upsert-and-find-or-create), and so are the hooks: `Before*` for every element, `After*` for the stored ones alone. A statement for many rows doesn't say which it stored, so a model with an `After*` hook of the create set, or with a hook-synced vector index, is inserted row by row, and only then do the stored elements get their generated keys. Of several elements with the same values in the columns the first is stored; SQL Server refuses them in one statement.
@@ -179,7 +179,7 @@ For row-at-a-time streaming instead, range over `query.Select[Post](db).Iter(ctx
 
 ## Filtered reads
 
-`Find` isn't all-or-nothing. The Repo carries a thin read surface — `Where`, `Filter`, `OrderBy`, `Limit`, `Offset` — that composes onto the query builder, plus the finishers `First`, `Count`, and `Exists`. Each returns a Repo view, so you chain them and the soft-delete scope still applies underneath. The conditions of a view confine its [writes by key](scopes.md#writes-stay-in-the-view) too. The key lookups `Get`, `GetByKeys`, `FirstOrCreate`, and `FirstOrInit` honor the same view, so a row the view filters out is not found. `FirstOrCreate` then inserts `v` as given — the view's filters aren't copied into it — so on a scoped view, set the fields the scope filters on yourself, or the new row can land outside the view:
+`Find` isn't all-or-nothing. The Repo carries a thin read surface — `Where`, `Filter`, `OrderBy`, `Limit`, `Offset` — that composes onto the query builder, plus the finishers `First`, `Count`, and `Exists`. Each returns a Repo view, so you chain them and the soft-delete scope still applies underneath. The conditions of a view confine its [writes by key](scopes.md#writes-stay-in-the-view) too. The key lookups `Get`, `GetMany`, `FirstOrCreate`, and `FirstOrInit` honor the same view, so a row the view filters out is not found. `FirstOrCreate` then inserts `v` as given — the view's filters aren't copied into it — so on a scoped view, set the fields the scope filters on yourself, or the new row can land outside the view:
 
 ```go
 recent, _ := posts.Where("views > ?", 100).OrderBy(query.Desc(query.Col[time.Time]("created_at"))).Limit(10).Find(ctx)

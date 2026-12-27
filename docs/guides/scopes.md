@@ -51,11 +51,11 @@ recent, _ := active.OrderBy(query.Desc(query.Col[time.Time]("created_at"))).Limi
 count, _  := active.Scopes(OwnedBy(ada.ID)).Count(ctx)
 ```
 
-`Scopes` composes freely with the Repo's inline read surface (`Where`, `Filter`, `OrderBy`, `Limit`, `Offset`) and every finisher (`Find`, `First`, `Count`, `Exists`, and the key lookups `Get`, `GetByKeys`, `FirstOrCreate`, `FirstOrInit`), so a tenant scope confines `Get(ctx, id)` exactly as it confines `Find` — reach for a named scope when the filter is reused, and inline `Where`/`Filter` for a one-off. The key lookups ignore the view's `OrderBy`, `Limit` and `Offset`; `FirstOrCreate` and `FirstOrInit` keep its `OrderBy` and ignore its `Limit` and `Offset`. A scope's filter confines what `FirstOrCreate` finds, not what it writes: when nothing matches it inserts `v` as given, so set the fields a scope filters on (the tenant, say) yourself, or the new row lands outside the view. See [CRUD with the Repo](crud.md) for that surface.
+`Scopes` composes freely with the Repo's inline read surface (`Where`, `Filter`, `OrderBy`, `Limit`, `Offset`) and every finisher (`Find`, `First`, `Count`, `Exists`, and the key lookups `Get`, `GetMany`, `FirstOrCreate`, `FirstOrInit`), so a tenant scope confines `Get(ctx, id)` exactly as it confines `Find` — reach for a named scope when the filter is reused, and inline `Where`/`Filter` for a one-off. The key lookups ignore the view's `OrderBy`, `Limit` and `Offset`; `FirstOrCreate` and `FirstOrInit` keep its `OrderBy` and ignore its `Limit` and `Offset`. A scope's filter confines what `FirstOrCreate` finds, not what it writes: when nothing matches it inserts `v` as given, so set the fields a scope filters on (the tenant, say) yourself, or the new row lands outside the view. See [CRUD with the Repo](crud.md) for that surface.
 
 ## Writes stay in the view
 
-The conditions of a view — from `Scopes`, `Where` and `Filter` — hold for its writes by key as well. `Update`, `Updates`, `Save`, `Delete`, `ForceDelete` and `Restore` add them to the key in the statement, so a row outside the view isn't touched and the call returns `liteorm.ErrNoRows`, as for a key that no row has:
+The conditions of a view — from `Scopes`, `Where` and `Filter` — hold for its writes by key as well. `Update`, `UpdateOnly`, `Save`, `Delete`, `ForceDelete` and `Restore` add them to the key in the statement, so a row outside the view isn't touched and the call returns `liteorm.ErrNoRows`, as for a key that no row has:
 
 ```go
 mine := posts.Scopes(OwnedBy(ada.ID))
@@ -67,7 +67,7 @@ err = mine.Delete(ctx, &p)  // the same
 - **The database's row counts, not the struct.** The condition is checked against the row as it is stored. What `p.AuthorID` says makes no difference, and an update that writes the column can move the row out of the view.
 - **Conditions only.** A write by key on a view with an order, a limit, an offset, a join, a lock or another clause is an error that names the clause, and nothing runs. Branch such views off for the reads, as above.
 - **`Save`** updates the row when it is in the view, returns `ErrNoRows` when it exists outside, and inserts it when no row has the key.
-- **Inserts aren't confined.** `Create`, `CreateInBatches`, `CreateIfAbsent`, `CreateInBatchesIfAbsent` and `CreateWithRelations` store `v` as given, whatever the view's conditions, and so do `Upsert` and `UpsertInBatches` with `DoNothing()`.
+- **Inserts aren't confined.** `Create`, `CreateMany`, `CreateIfAbsent`, `CreateManyIfAbsent` and `CreateWithRelations` store `v` as given, whatever the view's conditions, and so do `Upsert` and `UpsertMany` with `DoNothing()`.
 - **An upsert that updates is refused.** It finds the row by the conflict columns alone, so it could change the row of another owner. `mine.Upsert(ctx, &p, query.OnConflict("slug"))` is an error on every backend, before a hook runs or a statement is sent. Use `Save`, or `Create` and `Update`, on the view, or `posts.Upsert` where every row may be updated. A join, a grouping or another clause that can leave rows out counts as a condition; an order, a limit and an offset are ignored.
 - **MySQL** refuses a condition with a subquery on the table that is written (error 1093). A condition with a subquery on another table works on every backend.
 

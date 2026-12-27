@@ -99,7 +99,7 @@ type noMigrateGormIndexed struct {
 
 type noMigrateSoftDelete struct {
 	ID        int64
-	DeletedAt sql.NullTime `orm:"deleted_at,soft_delete,nomigrate"`
+	DeletedAt sql.NullTime `orm:"deleted_at,softdelete,nomigrate"`
 }
 
 func TestNoMigrateRejectsMigrationOnlyOptions(t *testing.T) {
@@ -184,7 +184,7 @@ type documentedOptions struct {
 	Raw      []string     `orm:"raw,codec:json,serializer:json"`
 	Created  time.Time    `orm:"created,autocreatetime"`
 	Updated  time.Time    `orm:"updated,autoupdatetime"`
-	Deleted  sql.NullTime `orm:"deleted,soft_delete"`
+	Deleted  sql.NullTime `orm:"deleted,softdelete"`
 	RO       string       `orm:"ro,readonly"`
 	WO       string       `orm:"wo,writeonly"`
 	NoMig    string       `orm:"no_mig,nomigrate"`
@@ -231,7 +231,7 @@ type docPKAlias2 struct {
 
 type docSoftDeleteAlias struct {
 	ID      int64
-	Deleted sql.NullTime `orm:"deleted,softdelete"`
+	Deleted sql.NullTime `orm:"deleted,soft_delete"`
 }
 
 func TestDocumentedOrmTagOptionsAccepted(t *testing.T) {

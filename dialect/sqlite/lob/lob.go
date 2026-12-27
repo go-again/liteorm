@@ -214,7 +214,7 @@ func bind[T any](field string) (binding, error) {
 	if s.PK == nil {
 		return binding{}, fmt.Errorf("lob: %s needs a single primary key to address large objects", s.Table)
 	}
-	return binding{table: s.Table, store: orm.LOBStoreName(s.Table, lf.Column), lf: lf, pkCol: s.PK.Column, pkIndex: s.PK.Index}, nil
+	return binding{table: s.Table, store: orm.LOBStoreName(s.Table, lf.Column), lf: lf, pkCol: s.PK.Column, pkIndex: s.PK.GoIndex}, nil
 }
 
 // creator is the minimal allocation surface ensure needs, satisfied by a pooled
@@ -229,7 +229,7 @@ type creator interface {
 // the row) one on first access. The id-writeback runs through sess, so when sess
 // is a transaction-bound session the writeback joins that transaction.
 func ensure[T any](ctx context.Context, sess liteorm.Session, c creator, rv reflect.Value, b binding, createOpts ...blobstore.CreateOption) (int64, error) {
-	fv := rv.FieldByIndex(b.lf.Index)
+	fv := rv.FieldByIndex(b.lf.GoIndex)
 	if id := fv.Int(); id != 0 {
 		return id, nil
 	}
@@ -424,7 +424,7 @@ func OpenReader[T any](ctx context.Context, sess liteorm.Session, row *T, field 
 	if err != nil {
 		return nil, err
 	}
-	id := reflect.ValueOf(row).Elem().FieldByIndex(b.lf.Index).Int()
+	id := reflect.ValueOf(row).Elem().FieldByIndex(b.lf.GoIndex).Int()
 	if id == 0 {
 		return nil, ErrNotAllocated
 	}
@@ -441,7 +441,7 @@ func Size[T any](ctx context.Context, sess liteorm.Session, row *T, field string
 	if err != nil {
 		return 0, err
 	}
-	id := reflect.ValueOf(row).Elem().FieldByIndex(b.lf.Index).Int()
+	id := reflect.ValueOf(row).Elem().FieldByIndex(b.lf.GoIndex).Int()
 	if id == 0 {
 		return 0, nil
 	}
@@ -465,7 +465,7 @@ func Truncate[T any](ctx context.Context, sess liteorm.Session, row *T, field st
 		return err
 	}
 	rv := reflect.ValueOf(row).Elem()
-	if size == 0 && rv.FieldByIndex(b.lf.Index).Int() == 0 {
+	if size == 0 && rv.FieldByIndex(b.lf.GoIndex).Int() == 0 {
 		return nil // already empty + unallocated
 	}
 	st, err := l.storeForField(b)
@@ -492,7 +492,7 @@ func Drop[T any](ctx context.Context, sess liteorm.Session, row *T, field string
 		return err
 	}
 	rv := reflect.ValueOf(row).Elem()
-	fv := rv.FieldByIndex(b.lf.Index)
+	fv := rv.FieldByIndex(b.lf.GoIndex)
 	id := fv.Int()
 	if id == 0 {
 		return nil

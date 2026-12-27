@@ -313,7 +313,7 @@ func (itemIndexed) TableName() string { return "item" }
 
 type itemSoft struct {
 	ID        int64
-	DeletedAt sql.NullTime `orm:"deleted_at,soft_delete"`
+	DeletedAt sql.NullTime `orm:"deleted_at,softdelete"`
 	Name      string       `orm:"name,unique"`
 }
 

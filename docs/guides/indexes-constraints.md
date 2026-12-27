@@ -19,7 +19,7 @@ Every constraint below is a column tag — an option in the comma-separated `orm
 | a `CHECK` constraint | `check:EXPR` |
 | a `DEFAULT` value | `default:VALUE` |
 | this relation's FK enforced | `constraint:fk` on the relation field |
-| rows deleted with the row they refer to | `onDelete:cascade` on the relation field |
+| rows deleted with the row they refer to | `ondelete:cascade` on the relation field |
 
 ```go
 type User struct {
@@ -263,15 +263,15 @@ err := orm.AutoMigrateAll(ctx, db, []any{Order{}, Customer{}}, orm.WithMissingFo
 
 ### What happens to the referring rows
 
-Without more, the database refuses to delete a row while others refer to it, and the error is `liteorm.ErrForeignKey`. `onDelete:` and `onUpdate:` name something else to do when the row is deleted, or when its key changes. They ask for the constraint too, so `constraint:fk` isn't needed beside them:
+Without more, the database refuses to delete a row while others refer to it, and the error is `liteorm.ErrForeignKey`. `ondelete:` and `onupdate:` name something else to do when the row is deleted, or when its key changes. They ask for the constraint too, so `constraint:fk` isn't needed beside them:
 
 ```go
 type Order struct {
 	ID         int64
 	CustomerID int64     `orm:"customer_id"`
 	ReviewerID *int64    `orm:"reviewer_id"`
-	Customer   *Customer `orm:"fk:customer_id,onDelete:cascade,onUpdate:cascade"`
-	Reviewer   *User     `orm:"fk:reviewer_id,onDelete:set null"`
+	Customer   *Customer `orm:"fk:customer_id,ondelete:cascade,onupdate:cascade"`
+	Reviewer   *User     `orm:"fk:reviewer_id,ondelete:set null"`
 }
 ```
 
@@ -283,7 +283,7 @@ type Order struct {
 | `set null` | sets the column to NULL; an error for a `notnull` or key column | everywhere |
 | `set default` | sets the column to its default | SQLite, Postgres, SQL Server |
 
-An action that the backend lacks is an error when the table is created. MySQL and MariaDB accept `SET DEFAULT` and then refuse the delete, so LiteORM refuses it there. A `gorm` tag says the same as `constraint:OnUpdate:CASCADE,OnDelete:SET NULL`; the name it can give the constraint counts only [under `GormNaming`](#the-constraints-name). In code the actions are `orm.ForeignKeyCascade` and so on: `orm.IntrospectForeignKeys` returns those of the live tables.
+An action that the backend lacks is an error when the table is created. MySQL and MariaDB accept `SET DEFAULT` and then refuse the delete, so LiteORM refuses it there. A `gorm` tag says the same as `constraint:OnUpdate:CASCADE,OnDelete:SET NULL`; the name it can give the constraint counts only [under `GormNaming`](#the-constraints-name). In code the actions are `orm.ForeignKeyCascade` and so on: `orm.IntrospectAllForeignKeys` returns those of the live tables.
 
 SQL Server refuses a table that two cascading ways lead to from the same row (*may cause cycles or multiple cascade paths*), such as an order with two users that both cascade, or a tree whose `parent_id` cascades. The error of `AutoMigrate` lists the relations whose constraints the statement had: leave one of them at `no action` and delete its rows yourself.
 
@@ -296,13 +296,13 @@ A has-many or has-one field can carry the tag as well. The constraint is still o
 ```go
 type Customer struct {
 	ID     int64
-	Orders []Order `orm:"fk:customer_id,onDelete:cascade"` // on the orders table
+	Orders []Order `orm:"fk:customer_id,ondelete:cascade"` // on the orders table
 }
 ```
 
 - When the other model has a belongs-to back, it is one constraint, which either field can declare. If both name an action, they have to agree.
 - Without a belongs-to back, the other model's own migration can't know of it. Migrate the two with one `AutoMigrateAll`, the referenced one first; `AutoMigrate` of the one alone is an error unless both tables exist.
-- On a many-to-many field the tag puts a constraint on both columns of the join table, so that `onDelete:cascade` removes the links of a deleted row. The join table is created once both tables exist, so in `AutoMigrateAll` their order doesn't matter. `WithForeignKeys()` alone adds none to join tables.
+- On a many-to-many field the tag puts a constraint on both columns of the join table, so that `ondelete:cascade` removes the links of a deleted row. The join table is created once both tables exist, so in `AutoMigrateAll` their order doesn't matter. `WithForeignKeys()` alone adds none to join tables.
 - A polymorphic relation can't have one, because its column refers to several tables: the tag is an error there.
 
 ### The constraint's name
@@ -319,10 +319,10 @@ A gorm tag can name the constraint itself, before a comma: `constraint:fk_buyer,
 
 A longer name than 64 characters is cut to 64 that end in a hash of the full name, and on Postgres one longer than 63 to 63, both exactly as gorm does. A name from a tag is used as it is.
 
-A constraint that exists is matched by its columns, not by its name: none is renamed, and none is added beside it because its name is another. `orm.IntrospectForeignKeys` returns the live names, in `Name`, so that a migration can look for the constraint it drops:
+A constraint that exists is matched by its columns, not by its name: none is renamed, and none is added beside it because its name is another. `orm.IntrospectAllForeignKeys` returns the live names, in `Name`, so that a migration can look for the constraint it drops:
 
 ```go
-keys, err := orm.IntrospectForeignKeys(ctx, db)
+keys, err := orm.IntrospectAllForeignKeys(ctx, db)
 for _, fk := range keys["orders"] {
 	if fk.FromColumn == "customer_id" {
 		_, err = db.Exec(ctx, `ALTER TABLE orders DROP CONSTRAINT `+fk.Name)

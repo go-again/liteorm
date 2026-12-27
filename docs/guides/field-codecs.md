@@ -123,7 +123,7 @@ type CredentialScope struct {
 
 Nothing checks the claim, and a wrong one makes rows impossible to find. An encryption with a random nonce must not make it.
 
-- You pass the Go value everywhere: `repo.Get(ctx, []byte("abc"))`, `GetByKeys`, `Update`, `Delete`, `Save` and the upserts encode it. A map finds its row whatever the order of its keys, since `json` sorts them. Two values that are equal to your program but encode differently, such as one time in two zones or a nil and an empty slice, are two keys.
+- You pass the Go value everywhere: `repo.Get(ctx, []byte("abc"))`, `GetMany`, `Update`, `Delete`, `Save` and the upserts encode it. A map finds its row whatever the order of its keys, since `json` sorts them. Two values that are equal to your program but encode differently, such as one time in two zones or a nil and an empty slice, are two keys.
 - A foreign key that refers to such a key needs the same codec, and a schema error says so when it is missing. The join table of a many-to-many relation stores both keys encoded, with no field to declare.
 - A relation that is loaded by a foreign key with a codec that doesn't say it is deterministic, such as a has-many whose children encrypt it, returns an error instead of finding nothing.
 - The database can't generate such a key: an integer key with a codec is not auto-increment, and `autoincrement` on it is a schema error.

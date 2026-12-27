@@ -103,12 +103,12 @@ func TestGeneratedModelOfComputedColumn(t *testing.T) {
 					t.Errorf("the generated model has no %s:\n%s", want, buf.String())
 				}
 			}
-			full, err := orm.IntrospectColumnsFull(ctx, b.db, "ccp_sums")
+			full, err := orm.IntrospectColumns(ctx, b.db, "ccp_sums")
 			if err != nil {
 				t.Fatal(err)
 			}
-			all, ok, err := orm.IntrospectAllColumnsFull(ctx, b.db)
-			if err != nil || !ok || len(all["ccp_sums"]) != len(full) || !slices.ContainsFunc(full, func(c orm.ColumnInfo) bool { return c.Name == "twice" }) {
+			all, err := orm.IntrospectAllColumns(ctx, b.db)
+			if err != nil || len(all["ccp_sums"]) != len(full) || !slices.ContainsFunc(full, func(c orm.ColumnInfo) bool { return c.Name == "twice" }) {
 				t.Errorf("columns %+v, of all tables %+v, %v", full, all["ccp_sums"], err)
 			}
 		})

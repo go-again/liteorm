@@ -24,7 +24,7 @@ type Post struct {
 	Views     int64
 	CreatedAt time.Time    `orm:"created_at,autocreatetime"`
 	UpdatedAt time.Time    `orm:"updated_at,autoupdatetime"`
-	DeletedAt sql.NullTime `orm:"deleted_at,soft_delete"`
+	DeletedAt sql.NullTime `orm:"deleted_at,softdelete"`
 }
 
 func (Post) TableName() string { return "posts" }
@@ -82,14 +82,14 @@ A field whose type is a struct, a pointer to one or a slice of them is read by i
 | a `netip.Addr`, `netip.Prefix` or `net.IPNet` | a column, [on Postgres](postgres.md#network-address-fields); elsewhere it needs a codec, such as [`codec:text`](field-codecs.md#types-with-a-text-form) |
 | has a [codec](field-codecs.md) (`orm:"meta,codec:json"`, `gorm:"serializer:json"`) | a column |
 | an anonymous embed, or tagged `embedded` | [flattened](#embedded-structs) into the table's columns |
-| its tag has a relation option (`fk:`, `references:`, `m2m:`, `polymorphic:`, `constraint:`, `onDelete:`, `onUpdate:` and their gorm spellings) | an [association](associations.md) |
+| its tag has a relation option (`fk:`, `references:`, `m2m:`, `polymorphic:`, `constraint:`, `ondelete:`, `onupdate:` and their gorm spellings) | an [association](associations.md) |
 | a slice of one of the types in the first two rows (`[]sql.NullString`, `[]time.Time`) | a column, like [any other slice](postgres.md#array-operators): an array on Postgres; elsewhere it needs a codec |
 | its tag names a column (`db:"at"`, `orm:"at,notnull"`, `gorm:"column:at"`) or has a column option (`orm:",notnull"`, `gorm:"type:datetime"`) | a column |
 | anything else | an [association](associations.md) |
 
 The first row that fits decides, except that an anonymous embed whose tag names a column or has a column option, with no `embedded`, prefix or relation option, is that column.
 
-The column options are `pk`, `autoincrement`, `noauto`, `notnull`, `unique`, `uniqueindex`, `index`, `soft_delete`, `default:`, `omitzero`, `type:`, `size:`, `check:`, `autocreatetime` and `autoupdatetime`, in any spelling an `orm` or `gorm` tag takes; one that is turned off (`notnull:false`) or lacks its value (`type:`) doesn't count. The [permissions](#read-and-write-permissions) (`readonly`, `writeonly`, `->`, `<-`) and `nomigrate` (gorm `-:migration`) say nothing about which of the two a field is, so an association keeps them.
+The column options are `pk`, `autoincrement`, `noauto`, `notnull`, `unique`, `uniqueindex`, `index`, `softdelete`, `default:`, `omitzero`, `type:`, `size:`, `check:`, `autocreatetime` and `autoupdatetime`, in any spelling an `orm` or `gorm` tag takes; one that is turned off (`notnull:false`) or lacks its value (`type:`) doesn't count. The [permissions](#read-and-write-permissions) (`readonly`, `writeonly`, `->`, `<-`) and `nomigrate` (gorm `-:migration`) say nothing about which of the two a field is, so an association keeps them.
 
 A column of a struct type that implements neither `sql.Scanner` nor `driver.Valuer` can't be read or written, so every use of such a model is an error naming the field and its type. Give the field a codec, use a type of the database driver's that scans the column (see [SQL Server's date and time types](../reference/dialects.md#sql-server-date-and-time-types)), or, when it is meant as an association, drop the column name and the column options from its tag. The struct you give [`query.Raw`](query-raw.md) is no model, and the driver decides what it can scan there: pgx reads a `jsonb` column into a plain struct, for example, while the other drivers return an error.
 
@@ -111,7 +111,7 @@ Because the first token is always the name, an option in that position is a mist
 orm: model T: field ID: the first orm tag token is the column name; did you mean orm:"id,pk,autoincrement"? (for a column named "pk", write orm:"column:pk,autoincrement")
 ```
 
-The check covers a first token that is a bare flag option (`pk`, `primarykey`, `auto`, `autoincrement`, `noauto`, `notnull`, `unique`, `uniqueindex`, `index`, `soft_delete`, `omitzero`, `autocreatetime`, `autoupdatetime`, `readonly`, `writeonly`, `embedded`, `nomigrate`) and one containing `:` (`orm:"type:text"`). A bare value option (`type`, `default`, `size`, `check`, `codec`) is a legitimate column name, so `orm:"type"` names a column `type`. For a column genuinely named like a flag, use the `column:` form: `orm:"column:index"` or `orm:"column:pk,notnull"`.
+The check covers a first token that is a bare flag option (`pk`, `primarykey`, `auto`, `autoincrement`, `noauto`, `notnull`, `unique`, `uniqueindex`, `index`, `softdelete`, `omitzero`, `autocreatetime`, `autoupdatetime`, `readonly`, `writeonly`, `embedded`, `nomigrate`) and one containing `:` (`orm:"type:text"`). A bare value option (`type`, `default`, `size`, `check`, `codec`) is a legitimate column name, so `orm:"type"` names a column `type`. For a column genuinely named like a flag, use the `column:` form: `orm:"column:index"` or `orm:"column:pk,notnull"`.
 
 | Tag option | Effect |
 | --- | --- |
@@ -137,7 +137,7 @@ The check covers a first token that is a bare flag option (`pk`, `primarykey`, `
 | **Reading and writing** | |
 | `autocreatetime` | stamp to now on Create (`autocreatetime:milli` / `:nano` on an integer field: the Unix time in milliseconds / nanoseconds); see [timestamp stamping](#timestamp-stamping) |
 | `autoupdatetime` | stamp to now on Create when zero, and on every Update, soft Delete and Restore (`autoupdatetime:milli` / `:nano` as for `autocreatetime`) |
-| `soft_delete` | mark the soft-delete timestamp column, a `sql.NullTime`, `*time.Time` or `sql.Null[time.Time]` field (see [soft delete](soft-delete.md)) |
+| `softdelete`, `soft_delete` | mark the soft-delete timestamp column, a `sql.NullTime`, `*time.Time` or `sql.Null[time.Time]` field (see [soft delete](soft-delete.md)) |
 | `codec:name` | run the field through a registered [field codec](field-codecs.md); a struct, `*struct` or `[]struct` field with a codec is one column, never an association, and a slice or map field other than `[]byte` needs one to be a column, except a slice on Postgres, which is an array column |
 | `tz:NAME` | the column holds local time of the zone `NAME`, an IANA name such as `America/Chicago`; see [a column in another time zone](#a-column-in-another-time-zone) |
 | `readonly` | included in reads, excluded from INSERT/UPDATE |
@@ -150,7 +150,7 @@ The check covers a first token that is a bare flag option (`pk`, `primarykey`, `
 | `fk:col` | [override](associations.md#overriding-the-inferred-keys) the inferred foreign-key column, given as a column or Go field name |
 | `references:col` (or `ref:col`) | override the referenced key column; on an `m2m` field the target's, where `fk:` names the owner's |
 | `constraint:fk` | emit a `FOREIGN KEY` constraint for this relation (see [foreign keys are opt-in](indexes-constraints.md#foreign-keys-are-opt-in)); `constraint:-` emits none even with `orm.WithForeignKeys()` |
-| `onDelete:a`, `onUpdate:a` | emit the constraint with an [action](indexes-constraints.md#what-happens-to-the-referring-rows): `cascade`, `set null`, `set default`, `restrict` or `no action` |
+| `ondelete:a`, `onupdate:a` | emit the constraint with an [action](indexes-constraints.md#what-happens-to-the-referring-rows): `cascade`, `set null`, `set default`, `restrict` or `no action` |
 | `m2m:join_table` | [many-to-many](associations.md#many-to-many) through the named junction |
 | `joinfk:col` | on an `m2m` field, the junction column that references this model (default `<owner_type>_id`) |
 | `joinref:col` | on an `m2m` field, the junction column that references the target model (default `<target_type>_id`, or `<field>_id` in the singular when the model refers to itself) |
@@ -206,10 +206,10 @@ type Account struct {
 
 - The rule covers every insert, for the columns it writes: `Create`, `CreateIfAbsent`, `Upsert`, their batch forms, and `Save` and `FirstOrCreate` when they insert, and `Insert`, `InsertMany`, `Upsert`, `UpsertMany`, `InsertIfAbsent` and `InsertManyIfAbsent` of the `query` front-end. An update stores the zero value.
 - A field that must be able to store its zero value beside a default needs a type that tells the two apart. A pointer or a `sql.Null` type takes the default only when it is nil or invalid; `new(false)` is stored as false.
-- A constant default is written by the insert itself. An expression, a time or date, or the default of a field with a codec is the server's to compute: the column is left out of the `INSERT` and its value read back, through `RETURNING` or `OUTPUT` in the same statement, on MySQL and MariaDB with a `SELECT` by the primary key after it. There `CreateInBatches` doesn't read such values back, as it doesn't the generated keys, and neither does an insert whose key the server computes with a default. `InsertMany` and the batch upserts read nothing back on any backend: their elements get the constant defaults only.
+- A constant default is written by the insert itself. An expression, a time or date, or the default of a field with a codec is the server's to compute: the column is left out of the `INSERT` and its value read back, through `RETURNING` or `OUTPUT` in the same statement, on MySQL and MariaDB with a `SELECT` by the primary key after it. There `CreateMany` doesn't read such values back, as it doesn't the generated keys, and neither does an insert whose key the server computes with a default. `InsertMany` and the batch upserts read nothing back on any backend: their elements get the constant defaults only.
 - `default:(-)` stands for a default that the model doesn't describe, one that a migration of your own or a trigger gives the column. `AutoMigrate` creates and adds the column without a default, and with `omitzero` an insert leaves it out and reads it back like the default of an expression.
 - The default of a time column may be a date or a date and time as it stands, `default:2024-01-31` or `default:2024-01-31 12:30:00`. It is quoted in the DDL.
-- `default:null` stores NULL. Reading that NULL into a plain `string` or number is an error, as for [any NULL](#a-struct-is-a-table) without `WithNullAsZero`, so make the field a pointer if the rows are read back. Only an insert does this: an `Update` or `Save` of the whole struct stores `""` or `0`, so a second row with `""` fails on a unique index that let any number of `NULL`s in. Write the other columns with `Updates`, and clear this one with [`query.Update` and `ToNull()`](query-writing.md#multi-row-update-and-delete).
+- `default:null` stores NULL. Reading that NULL into a plain `string` or number is an error, as for [any NULL](#a-struct-is-a-table) without `WithNullAsZero`, so make the field a pointer if the rows are read back. Only an insert does this: an `Update` or `Save` of the whole struct stores `""` or `0`, so a second row with `""` fails on a unique index that let any number of `NULL`s in. Write the other columns with `UpdateOnly`, and clear this one with [`query.Update` and `ToNull()`](query-writing.md#multi-row-update-and-delete).
 - A zero primary key with a server default (`gorm:"primaryKey;default:gen_random_uuid()"`) gets the generated key. An auto-increment key needs no `default:` for that: see [setting the key of a new row](conventions.md#setting-the-key-of-a-new-row).
 - The `orm` front-end stamps an `autocreatetime` or `autoupdatetime` field first, so its default is never used there. The `query` front-end doesn't stamp, so a zero one takes its default.
 - In a batch, consecutive rows that leave out the same columns share an `INSERT`; the batch stays all or nothing.
@@ -221,12 +221,12 @@ type Account struct {
 
 Under `GormNaming`, a `CreatedAt` field without an `autocreatetime` option is stamped as if it had one, and so is an `UpdatedAt` field without an `autoupdatetime` option, when the field is a time or an integer (in seconds). A type of your own defined over a time (`type LocalTime time.Time`), or a struct around one with a `Scan` method (`struct{ time.Time }`), counts as one, also when its `Value` stores it as a number or as text; it does not when a `GormDataType` method of the type returns anything but `time`, `int` or `uint`, such as `date`. An explicit option wins: `autocreatetime:false` opts the field out. `NativeNaming` stamps only tagged fields.
 
-- An `autocreatetime` field is stamped on every insert — `Create`, `CreateInBatches`, `CreateIfAbsent`, `CreateInBatchesIfAbsent`, `CreateWithRelations`, `Upsert`, `UpsertInBatches`, and the insert path of `Save` and `FirstOrCreate` — but only when it is still zero (a zero `time.Time`, an invalid `sql.NullTime` or `sql.Null[time.Time]`, a zero integer, a nil pointer), so a value you set yourself is kept.
-- An `autoupdatetime` field is stamped on every insert by the same rule, so an import or a copy keeps the times you set. Every update (`Update`, `Updates`, the update path of `Save`) stamps it whatever it holds, and so do a soft `Delete` and `Restore`, which are `UPDATE`s.
-- An `Upsert` or `UpsertInBatches` that updates an existing row stamps the row's `autoupdatetime` column too, also when the struct holds another time: the row gets the current time, the struct keeps its own. To store the struct's time, assign it: `.Set(updated.ToRaw("?", updated.Proposed()))` with `updated := query.Col[time.Time]("updated_at")`.
+- An `autocreatetime` field is stamped on every insert — `Create`, `CreateMany`, `CreateIfAbsent`, `CreateManyIfAbsent`, `CreateWithRelations`, `Upsert`, `UpsertMany`, and the insert path of `Save` and `FirstOrCreate` — but only when it is still zero (a zero `time.Time`, an invalid `sql.NullTime` or `sql.Null[time.Time]`, a zero integer, a nil pointer), so a value you set yourself is kept.
+- An `autoupdatetime` field is stamped on every insert by the same rule, so an import or a copy keeps the times you set. Every update (`Update`, `UpdateOnly`, the update path of `Save`) stamps it whatever it holds, and so do a soft `Delete` and `Restore`, which are `UPDATE`s.
+- An `Upsert` or `UpsertMany` that updates an existing row stamps the row's `autoupdatetime` column too, also when the struct holds another time: the row gets the current time, the struct keeps its own. To store the struct's time, assign it: `.Set(updated.ToRaw("?", updated.Proposed()))` with `updated := query.Col[time.Time]("updated_at")`.
 - `Save` of a struct with a set key stamps the update time whether it updates the row or inserts one. With a zero key it is a `Create`, which keeps a time that is set, as the insert of `FirstOrCreate` does.
 - Stamping happens after the `Before*` [hooks](hooks.md) run and before the row is encoded, so on an insert a time that a hook sets is kept, while on an update an updated time a hook sets is overwritten.
-- The field is stamped in memory either way, but under a `Select` [write scope](crud.md#partial-writes-updates-select-omit) its column is written only when you name it.
+- The field is stamped in memory either way, but under an `Only` [write scope](crud.md#partial-writes-updateonly-only-omit) its column is written only when you name it.
 - An `Upsert`, of the repository or of the `query` builder, that updates an existing row leaves its `autocreatetime` columns alone, so the row keeps the time it was created. Name the column in `DoUpdate` to overwrite it. One that is `autoupdatetime` too is updated.
 
 ### A column in another time zone

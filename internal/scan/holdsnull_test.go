@@ -81,8 +81,8 @@ func TestNotNullHoldsNone(t *testing.T) {
 		Codec   []string   `orm:"codec,notnull,codec:json"`
 		Set     scanSet    `orm:"set,notnull"`
 		Audit   audit      `gorm:"embedded;embeddedPrefix:audit_"`
-		Deleted *time.Time `orm:"deleted,soft_delete,notnull"`
-		Kept    *time.Time `orm:"kept,soft_delete:false,notnull"`
+		Deleted *time.Time `orm:"deleted,softdelete,notnull"`
+		Kept    *time.Time `orm:"kept,softdelete:false,notnull"`
 	}
 	mt := reflect.TypeFor[model]()
 	for col, want := range map[string]bool{

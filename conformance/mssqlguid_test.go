@@ -203,7 +203,7 @@ func testGUID[K, N any](t *testing.T, db *liteorm.DB, serverKey, serverRef func(
 	}
 	check("a generated id after Create", made.ID, nil, serverKey(stored("id", "made")))
 	batch := []*parent{{Ref: ref(a), Note: "b1"}, {Ref: ref(a), Note: "b2"}}
-	err = repo.CreateInBatches(ctx, batch, 10)
+	err = repo.CreateMany(ctx, batch, 10)
 	if err != nil {
 		t.Fatalf("a batch: %v", err)
 	}
@@ -274,7 +274,7 @@ func testGUID[K, N any](t *testing.T, db *liteorm.DB, serverKey, serverRef func(
 	if err := orm.NewRepo[tag](db).Create(ctx, &g); err != nil {
 		t.Fatal(err)
 	}
-	if err := orm.Attach(ctx, db, "Tags", &got, &g); err != nil {
+	if err := orm.Attach(ctx, db, &got, "Tags", &g); err != nil {
 		t.Fatal(err)
 	}
 	upper := parent{ID: key(strings.ToUpper(a))}
@@ -373,8 +373,8 @@ func TestMSSQLUniqueIdentifierNull(t *testing.T) {
 	if err := repo.Create(ctx, &r); err != nil {
 		t.Fatalf("Create: %v", err)
 	}
-	if err := repo.CreateInBatches(ctx, []*row{{Note: "b"}, {Note: "c"}}, 2); err != nil {
-		t.Errorf("CreateInBatches: %v", err)
+	if err := repo.CreateMany(ctx, []*row{{Note: "b"}, {Note: "c"}}, 2); err != nil {
+		t.Errorf("CreateMany: %v", err)
 	}
 	if err := repo.Update(ctx, &r); err != nil {
 		t.Errorf("Update: %v", err)

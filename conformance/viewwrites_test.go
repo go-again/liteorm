@@ -26,7 +26,7 @@ type vwNote struct {
 	Token     txKey      `orm:"token,size:40,codec:text"`
 	Due       time.Time  `orm:"due"`
 	UpdatedAt time.Time  `orm:"updated_at,autoupdatetime"`
-	DeletedAt *time.Time `orm:"deleted_at,soft_delete"`
+	DeletedAt *time.Time `orm:"deleted_at,softdelete"`
 	Fired     []string   `orm:"-"`
 }
 
@@ -69,13 +69,10 @@ func (i *vwItem) AfterDelete(context.Context, *orm.Event[vwItem]) error  { retur
 // column without Restore.
 func vwVerbs[T any](soft bool) map[string]func(context.Context, *orm.Repo[T], *T) error {
 	verbs := map[string]func(context.Context, *orm.Repo[T], *T) error{
-		"Update":  func(ctx context.Context, r *orm.Repo[T], v *T) error { return r.Update(ctx, v) },
-		"Updates": func(ctx context.Context, r *orm.Repo[T], v *T) error { return r.Updates(ctx, v, "title") },
-		"Updates of nothing named": func(ctx context.Context, r *orm.Repo[T], v *T) error {
-			return r.Updates(ctx, v)
-		},
+		"Update":     func(ctx context.Context, r *orm.Repo[T], v *T) error { return r.Update(ctx, v) },
+		"UpdateOnly": func(ctx context.Context, r *orm.Repo[T], v *T) error { return r.UpdateOnly(ctx, v, "title") },
 		"Update without a column": func(ctx context.Context, r *orm.Repo[T], v *T) error {
-			return r.Select("title").Omit("title").Update(ctx, v)
+			return r.Only("title").Omit("title").Update(ctx, v)
 		},
 		"Save":        func(ctx context.Context, r *orm.Repo[T], v *T) error { return r.Save(ctx, v) },
 		"Delete":      func(ctx context.Context, r *orm.Repo[T], v *T) error { return r.Delete(ctx, v) },
@@ -300,8 +297,8 @@ func TestKeyedWriteScopes(t *testing.T) {
 					"included, outside":   {mine.IncludeDeleted(), 2, liteorm.ErrNoRows},
 					"only deleted, other": {mine.OnlyDeleted(), 2, liteorm.ErrNoRows},
 				} {
-					if err := c.view.Updates(ctx, &vwNote{ID: c.id, Title: "new"}, "title"); !errors.Is(err, c.want) {
-						t.Errorf("Updates, %s: %v, want %v", name, err, c.want)
+					if err := c.view.UpdateOnly(ctx, &vwNote{ID: c.id, Title: "new"}, "title"); !errors.Is(err, c.want) {
+						t.Errorf("UpdateOnly, %s: %v, want %v", name, err, c.want)
 					}
 				}
 				// ForceDelete and Restore reach a deleted row, but not one of another tenant.
@@ -421,8 +418,8 @@ func TestUpsertRefusesView(t *testing.T) {
 			notes := orm.NewRepo[vwNote](db)
 			upserts := map[string]func(repo, *vwNote, query.OnConflictSpec) error{
 				"Upsert": func(r repo, v *vwNote, oc query.OnConflictSpec) error { return r.Upsert(ctx, v, oc) },
-				"UpsertInBatches": func(r repo, v *vwNote, oc query.OnConflictSpec) error {
-					return r.UpsertInBatches(ctx, []*vwNote{v}, oc, 10)
+				"UpsertMany": func(r repo, v *vwNote, oc query.OnConflictSpec) error {
+					return r.UpsertMany(ctx, []*vwNote{v}, 10, oc)
 				},
 			}
 			updating := []query.OnConflictSpec{
@@ -484,8 +481,8 @@ func TestUpsertRefusesView(t *testing.T) {
 				}
 			}
 			mine := notes.Where("tenant = ?", 1)
-			if err := mine.UpsertInBatches(ctx, nil, query.OnConflict("id"), 10); err != nil {
-				t.Errorf("UpsertInBatches of nothing: %v", err)
+			if err := mine.UpsertMany(ctx, nil, 10, query.OnConflict("id")); err != nil {
+				t.Errorf("UpsertMany of nothing: %v", err)
 			}
 			if created, err := mine.CreateIfAbsent(ctx, &vwNote{ID: 30, Tenant: 2, Due: now}, "id"); err != nil || !created {
 				t.Errorf("CreateIfAbsent: %t, %v", created, err)
@@ -493,8 +490,8 @@ func TestUpsertRefusesView(t *testing.T) {
 			if err := mine.Create(ctx, &vwNote{ID: 31, Tenant: 2, Due: now}); err != nil {
 				t.Errorf("Create: %v", err)
 			}
-			if err := mine.CreateInBatches(ctx, []*vwNote{{ID: 32, Tenant: 2, Due: now}}, 10); err != nil {
-				t.Errorf("CreateInBatches: %v", err)
+			if err := mine.CreateMany(ctx, []*vwNote{{ID: 32, Tenant: 2, Due: now}}, 10); err != nil {
+				t.Errorf("CreateMany: %v", err)
 			}
 		})
 	}

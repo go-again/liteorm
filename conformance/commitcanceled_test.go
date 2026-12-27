@@ -93,7 +93,7 @@ func TestPoolAfterCanceledTransaction(t *testing.T) {
 			if err := orm.AutoMigrate[lateCommit](t.Context(), b.db); err != nil {
 				t.Fatal(err)
 			}
-			if err := orm.NewRepo[lateCommit](b.db).CreateInBatches(t.Context(), []*lateCommit{{ID: 1}, {ID: 2}, {ID: 3}}, 3); err != nil {
+			if err := orm.NewRepo[lateCommit](b.db).CreateMany(t.Context(), []*lateCommit{{ID: 1}, {ID: 2}, {ID: 3}}, 3); err != nil {
 				t.Fatal(err)
 			}
 			for range 200 {

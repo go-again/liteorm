@@ -146,8 +146,8 @@ func TestEmbeddedHooks(t *testing.T) {
 				ran("Create", &o.ehBase, created)
 				must(repo.Update(ctx, o))
 				ran("Update", &o.ehBase, updated)
-				must(repo.Updates(ctx, o, "stamp"))
-				ran("Updates", &o.ehBase, updated)
+				must(repo.UpdateOnly(ctx, o, "stamp"))
+				ran("UpdateOnly", &o.ehBase, updated)
 				must(repo.Save(ctx, o))
 				ran("Save", &o.ehBase, updated)
 				got, err := repo.Get(ctx, o.ID)
@@ -163,9 +163,9 @@ func TestEmbeddedHooks(t *testing.T) {
 				must(repo.Upsert(ctx, up, query.OnConflict("id")))
 				ran("Upsert", &up.ehBase, created)
 				batch := []*ehOwner{{Name: "b1"}, {Name: "b2"}}
-				must(repo.CreateInBatches(ctx, batch, 1))
+				must(repo.CreateMany(ctx, batch, 1))
 				more := []*ehOwner{{Name: "u1"}, {Name: "u2"}}
-				must(repo.UpsertInBatches(ctx, more, query.OnConflict("id").DoNothing(), 0))
+				must(repo.UpsertMany(ctx, more, 0, query.OnConflict("id").DoNothing()))
 				for _, v := range slices.Concat(batch, more) {
 					ran("batch", &v.ehBase, created)
 				}
@@ -185,7 +185,7 @@ func TestEmbeddedHooks(t *testing.T) {
 				ran("First", &first.ehBase, found)
 				all, err := repo.Find(ctx)
 				must(err)
-				byKey, err := repo.GetByKeys(ctx, o.ID, up.ID)
+				byKey, err := repo.GetMany(ctx, o.ID, up.ID)
 				must(err)
 				must(repo.FindInBatches(ctx, 3, func(rows []ehOwner) error {
 					all = append(all, rows...)

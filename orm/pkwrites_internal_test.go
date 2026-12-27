@@ -16,7 +16,7 @@ type pkSoftPair struct {
 	Tenant    int64      `orm:"tenant,pk"`
 	Code      string     `orm:"code,pk"`
 	Name      string     `orm:"name"`
-	DeletedAt *time.Time `orm:"deleted_at,soft_delete"`
+	DeletedAt *time.Time `orm:"deleted_at,softdelete"`
 }
 
 func (pkSoftPair) TableName() string { return "pk_soft_pairs" }
@@ -122,7 +122,7 @@ func TestKeyedWriteStatements(t *testing.T) {
 
 type wrNoKeySoft struct {
 	Name      string
-	DeletedAt *time.Time `orm:"deleted_at,soft_delete"`
+	DeletedAt *time.Time `orm:"deleted_at,softdelete"`
 }
 
 func (wrNoKeySoft) TableName() string { return "wr_no_key_softs" }
@@ -136,8 +136,8 @@ func TestKeyedVerbsNeedAKey(t *testing.T) {
 	none := NewRepo[wrNoKeySoft](rec)
 	pair := NewRepo[pkSoftPair](rec)
 	_, getErr := none.Get(ctx, 1)
-	_, byKeysErr := none.GetByKeys(ctx, 1)
-	_, pairByKeysErr := pair.GetByKeys(ctx, 1)
+	_, byKeysErr := none.GetMany(ctx, 1)
+	_, pairByKeysErr := pair.GetMany(ctx, 1)
 	noop := func([]wrNoKeySoft) error { return nil }
 	noopPair := func([]pkSoftPair) error { return nil }
 	cases := []struct {
@@ -146,13 +146,13 @@ func TestKeyedVerbsNeedAKey(t *testing.T) {
 	}{
 		{getErr, "orm: Get: type orm.wrNoKeySoft has no primary key"},
 		{none.Update(ctx, &wrNoKeySoft{}), "orm: Update: type orm.wrNoKeySoft has no primary key"},
-		{none.Updates(ctx, &wrNoKeySoft{}), "orm: Updates: type orm.wrNoKeySoft has no primary key"},
+		{none.UpdateOnly(ctx, &wrNoKeySoft{}, "name"), "orm: UpdateOnly: type orm.wrNoKeySoft has no primary key"},
 		{none.Delete(ctx, &wrNoKeySoft{}), "orm: Delete: type orm.wrNoKeySoft has no primary key"},
 		{none.ForceDelete(ctx, &wrNoKeySoft{}), "orm: ForceDelete: type orm.wrNoKeySoft has no primary key"},
 		{none.Restore(ctx, &wrNoKeySoft{}), "orm: Restore: type orm.wrNoKeySoft has no primary key"},
-		{byKeysErr, "orm: GetByKeys: type orm.wrNoKeySoft has no primary key"},
+		{byKeysErr, "orm: GetMany: type orm.wrNoKeySoft has no primary key"},
 		{none.FindInBatches(ctx, 10, noop), "orm: FindInBatches: type orm.wrNoKeySoft has no primary key"},
-		{pairByKeysErr, "orm: GetByKeys: type orm.pkSoftPair has a composite primary key; a single-column one is required"},
+		{pairByKeysErr, "orm: GetMany: type orm.pkSoftPair has a composite primary key; a single-column one is required"},
 		{pair.FindInBatches(ctx, 10, noopPair), "orm: FindInBatches: type orm.pkSoftPair has a composite primary key; a single-column one is required"},
 	}
 	for _, c := range cases {
@@ -224,16 +224,16 @@ func TestRelationsNeedASingleKey(t *testing.T) {
 	}
 
 	rec := &recordSession{d: sqlgen.SQLite}
-	a, err := Assoc[assocKeylessOwner, assocKeylessItem](rec, "Items", &assocKeylessOwner{ID: 1})
+	a, err := AssociationOf[assocKeylessOwner, assocKeylessItem](rec, &assocKeylessOwner{ID: 1}, "Items")
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "orm: Append on assocKeylessOwner.Items: type orm.assocKeylessItem has no primary key"
-	if err := a.Append(context.Background(), &assocKeylessItem{}); err == nil || err.Error() != want {
-		t.Errorf("Append err = %v, want %q", err, want)
+	want := "orm: Attach on assocKeylessOwner.Items: type orm.assocKeylessItem has no primary key"
+	if err := a.Attach(context.Background(), &assocKeylessItem{}); err == nil || err.Error() != want {
+		t.Errorf("Attach err = %v, want %q", err, want)
 	}
-	want = "orm: Delete on assocKeylessOwner.Items: type orm.assocKeylessItem has no primary key"
-	if err := a.Delete(context.Background(), &assocKeylessItem{}); err == nil || err.Error() != want {
+	want = "orm: Detach on assocKeylessOwner.Items: type orm.assocKeylessItem has no primary key"
+	if err := a.Detach(context.Background(), &assocKeylessItem{}); err == nil || err.Error() != want {
 		t.Errorf("Delete err = %v, want %q", err, want)
 	}
 }

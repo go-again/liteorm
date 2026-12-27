@@ -105,7 +105,7 @@ func TestScanPanics(t *testing.T) {
 				}
 				ok := pnText("ok")
 				rows := []*pnRow{{Plain: ok, Ptr: &ok, Coded: pnCoded{"ok"}}, {Plain: ok, Coded: pnCoded{"ok"}}}
-				if err := orm.NewRepo[pnRow](b.db).CreateInBatches(ctx, rows, 0); err != nil {
+				if err := orm.NewRepo[pnRow](b.db).CreateMany(ctx, rows, 0); err != nil {
 					t.Fatal(err)
 				}
 				if got, err := orm.NewRepo[pnRow](b.db).OrderBy(query.Asc(query.Col[int64]("id"))).Find(ctx); err != nil ||

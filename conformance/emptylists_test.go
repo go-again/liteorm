@@ -41,7 +41,7 @@ func TestListWithoutRows(t *testing.T) {
 		},
 		"query Find": func(s liteorm.Session) (any, error) { return query.NewRepo[elItem](s).Find(ctx, name.Eq("x")) },
 		"orm Find":   func(s liteorm.Session) (any, error) { return orm.NewRepo[elItem](s).Find(ctx) },
-		"GetByKeys":  func(s liteorm.Session) (any, error) { return orm.NewRepo[elItem](s).GetByKeys(ctx, 1, 2) },
+		"GetMany":    func(s liteorm.Session) (any, error) { return orm.NewRepo[elItem](s).GetMany(ctx, 1, 2) },
 	}
 	returning := map[string]read{
 		"Update.Returning": func(s liteorm.Session) (any, error) {
@@ -62,9 +62,9 @@ func TestListWithoutRows(t *testing.T) {
 				t.Fatal(err)
 			}
 			run := map[string]read{
-				"GetByKeys of none":     func(s liteorm.Session) (any, error) { return orm.NewRepo[elItem](s).GetByKeys(ctx) },
+				"GetMany of none":       func(s liteorm.Session) (any, error) { return orm.NewRepo[elItem](s).GetMany(ctx) },
+				"IntrospectColumnTypes": func(s liteorm.Session) (any, error) { return orm.IntrospectColumnTypes(ctx, s, "el_none") },
 				"IntrospectColumns":     func(s liteorm.Session) (any, error) { return orm.IntrospectColumns(ctx, s, "el_none") },
-				"IntrospectColumnsFull": func(s liteorm.Session) (any, error) { return orm.IntrospectColumnsFull(ctx, s, "el_none") },
 				"IntrospectIndexes":     func(s liteorm.Session) (any, error) { return orm.IntrospectIndexes(ctx, s, "el_items") },
 			}
 			fails := map[string]read{}

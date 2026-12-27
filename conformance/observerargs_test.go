@@ -60,7 +60,7 @@ func TestObserverRedactsArgs(t *testing.T) {
 			}
 			check(liteorm.Transaction(ctx, b.db, func(tx *liteorm.Tx) error {
 				users := orm.NewRepo[oaUser](tx)
-				if err := users.CreateInBatches(ctx, []*oaUser{{Name: "bob", Email: "bob@x"}, {Name: "cat", Email: "cat@x"}}, 10); err != nil {
+				if err := users.CreateMany(ctx, []*oaUser{{Name: "bob", Email: "bob@x"}, {Name: "cat", Email: "cat@x"}}, 10); err != nil {
 					return err
 				}
 				ann.Name = "anna"

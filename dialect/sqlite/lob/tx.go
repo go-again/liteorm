@@ -46,7 +46,7 @@ type savedID struct {
 // track records the current value of row rv's object-id field, unless it is
 // already tracked, before an operation that may change it.
 func track(tx *Tx, rv reflect.Value, b binding) {
-	field := rv.FieldByIndex(b.lf.Index).Addr().Interface().(*orm.LOB)
+	field := rv.FieldByIndex(b.lf.GoIndex).Addr().Interface().(*orm.LOB)
 	if _, ok := tx.saved[field]; ok {
 		return
 	}
@@ -208,7 +208,7 @@ func DropTx[T any](ctx context.Context, tx *Tx, row *T, field string) error {
 		return err
 	}
 	rv := reflect.ValueOf(row).Elem()
-	fv := rv.FieldByIndex(b.lf.Index)
+	fv := rv.FieldByIndex(b.lf.GoIndex)
 	id := fv.Int()
 	if id == 0 {
 		return nil

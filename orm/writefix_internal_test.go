@@ -15,7 +15,7 @@ import (
 
 type sdNullGenericRow struct {
 	ID        int64
-	DeletedAt sql.Null[time.Time] `orm:"deleted_at,soft_delete"`
+	DeletedAt sql.Null[time.Time] `orm:"deleted_at,softdelete"`
 }
 
 func (sdNullGenericRow) TableName() string { return "sd_null_generic_rows" }
@@ -23,7 +23,7 @@ func (sdNullGenericRow) TableName() string { return "sd_null_generic_rows" }
 // wrSoftHooked records the soft-delete field its AfterDelete hook sees.
 type wrSoftHooked struct {
 	ID        int64
-	DeletedAt sql.NullTime `orm:"deleted_at,soft_delete"`
+	DeletedAt sql.NullTime `orm:"deleted_at,softdelete"`
 }
 
 func (wrSoftHooked) TableName() string { return "wr_soft_hookeds" }
@@ -162,19 +162,19 @@ func TestAssociationLinkRejectsZeroKeyTarget(t *testing.T) {
 		run  func(*recordSession) error
 		want string
 	}{
-		"has-many Append": {
+		"has-many Attach": {
 			run: func(rec *recordSession) error {
-				a, err := Assoc[asOwner, asItem](rec, "Items", owner)
+				a, err := AssociationOf[asOwner, asItem](rec, owner, "Items")
 				if err != nil {
 					return err
 				}
-				return a.Append(ctx, &asItem{ID: 5}, &asItem{})
+				return a.Attach(ctx, &asItem{ID: 5}, &asItem{})
 			},
-			want: "orm: Append on asOwner.Items: target 1 has a zero key",
+			want: "orm: Attach on asOwner.Items: target 1 has a zero key",
 		},
 		"has-many Replace": {
 			run: func(rec *recordSession) error {
-				a, err := Assoc[asOwner, asItem](rec, "Items", owner)
+				a, err := AssociationOf[asOwner, asItem](rec, owner, "Items")
 				if err != nil {
 					return err
 				}
@@ -182,19 +182,19 @@ func TestAssociationLinkRejectsZeroKeyTarget(t *testing.T) {
 			},
 			want: "orm: Replace on asOwner.Items: target 0 has a zero key",
 		},
-		"many-to-many Append": {
+		"many-to-many Attach": {
 			run: func(rec *recordSession) error {
-				a, err := Assoc[asOwner, asTag](rec, "Tags", owner)
+				a, err := AssociationOf[asOwner, asTag](rec, owner, "Tags")
 				if err != nil {
 					return err
 				}
-				return a.Append(ctx, &asTag{ID: 5}, &asTag{})
+				return a.Attach(ctx, &asTag{ID: 5}, &asTag{})
 			},
-			want: "orm: Append on asOwner.Tags: target 1 has a zero key",
+			want: "orm: Attach on asOwner.Tags: target 1 has a zero key",
 		},
 		"Attach": {
 			run: func(rec *recordSession) error {
-				return Attach[asOwner, asTag](ctx, rec, "Tags", owner, &asTag{ID: 5}, &asTag{})
+				return Attach[asOwner, asTag](ctx, rec, owner, "Tags", &asTag{ID: 5}, &asTag{})
 			},
 			want: "orm: Attach on asOwner.Tags: target 1 has a zero key",
 		},
@@ -218,36 +218,36 @@ func TestAssociationLinkRejectsZeroKeyTarget(t *testing.T) {
 func TestAssociationLinkRejectsZeroKeyOwner(t *testing.T) {
 	ctx := context.Background()
 	link := map[string]func(*recordSession, *asOwner) error{
-		"Append on asOwner.Items": func(rec *recordSession, o *asOwner) error {
-			a, err := Assoc[asOwner, asItem](rec, "Items", o)
+		"Attach on asOwner.Items": func(rec *recordSession, o *asOwner) error {
+			a, err := AssociationOf[asOwner, asItem](rec, o, "Items")
 			if err != nil {
 				return err
 			}
-			return a.Append(ctx, &asItem{ID: 5})
+			return a.Attach(ctx, &asItem{ID: 5})
 		},
 		"Replace on asOwner.Items": func(rec *recordSession, o *asOwner) error {
-			a, err := Assoc[asOwner, asItem](rec, "Items", o)
+			a, err := AssociationOf[asOwner, asItem](rec, o, "Items")
 			if err != nil {
 				return err
 			}
 			return a.Replace(ctx, &asItem{ID: 5})
 		},
-		"Append on asOwner.Tags": func(rec *recordSession, o *asOwner) error {
-			a, err := Assoc[asOwner, asTag](rec, "Tags", o)
+		"Attach on asOwner.Tags": func(rec *recordSession, o *asOwner) error {
+			a, err := AssociationOf[asOwner, asTag](rec, o, "Tags")
 			if err != nil {
 				return err
 			}
-			return a.Append(ctx, &asTag{ID: 5})
+			return a.Attach(ctx, &asTag{ID: 5})
 		},
 		"Replace on asOwner.Tags": func(rec *recordSession, o *asOwner) error {
-			a, err := Assoc[asOwner, asTag](rec, "Tags", o)
+			a, err := AssociationOf[asOwner, asTag](rec, o, "Tags")
 			if err != nil {
 				return err
 			}
 			return a.Replace(ctx, &asTag{ID: 5})
 		},
-		"Attach on asOwner.Tags": func(rec *recordSession, o *asOwner) error {
-			return Attach[asOwner, asTag](ctx, rec, "Tags", o, &asTag{ID: 5})
+		"Attach on asOwner.Tags with the function": func(rec *recordSession, o *asOwner) error {
+			return Attach[asOwner, asTag](ctx, rec, o, "Tags", &asTag{ID: 5})
 		},
 	}
 	for name, run := range link {
@@ -258,6 +258,7 @@ func TestAssociationLinkRejectsZeroKeyOwner(t *testing.T) {
 			t.Run(name+"/"+want, func(t *testing.T) {
 				rec := &recordSession{d: sqlgen.SQLite}
 				err := run(rec, owner)
+				name, _, _ := strings.Cut(name, " with ")
 				if err == nil || !strings.HasPrefix(err.Error(), "orm: "+name+": "+want) {
 					t.Errorf("err = %v, want it to start with %q", err, "orm: "+name+": "+want)
 				}
@@ -287,14 +288,14 @@ func TestLinkStatements(t *testing.T) {
 	} {
 		t.Run(c.d.Name(), func(t *testing.T) {
 			rec := &recordSession{d: c.d}
-			if err := Attach(ctx, rec, "Tags", owner, tags...); err != nil {
+			if err := Attach(ctx, rec, owner, "Tags", tags...); err != nil {
 				t.Fatal(err)
 			}
 			if len(rec.stmts) != c.inserts || !strings.Contains(rec.stmts[0], c.attach) {
 				t.Errorf("Attach ran %q, want %d with %q", rec.stmts, c.inserts, c.attach)
 			}
 			rec = &recordSession{d: c.d}
-			if err := Detach(ctx, rec, "Tags", owner, tags...); err != nil {
+			if err := Detach(ctx, rec, owner, "Tags", tags...); err != nil {
 				t.Fatal(err)
 			}
 			if len(rec.stmts) != 1 || !strings.Contains(rec.stmts[0], c.link) {
@@ -367,21 +368,21 @@ func TestReplaceStatements(t *testing.T) {
 				}
 			}
 			check("many-to-many", c.tags, func(rec *recordSession) error {
-				a, err := Assoc[asOwner, asTag](rec, "Tags", &asOwner{ID: 1})
+				a, err := AssociationOf[asOwner, asTag](rec, &asOwner{ID: 1}, "Tags")
 				if err != nil {
 					return err
 				}
 				return a.Replace(ctx, &asTag{ID: 5}, &asTag{ID: 6})
 			})
 			check("has-many", c.items, func(rec *recordSession) error {
-				a, err := Assoc[asOwner, asItem](rec, "Items", &asOwner{ID: 1})
+				a, err := AssociationOf[asOwner, asItem](rec, &asOwner{ID: 1}, "Items")
 				if err != nil {
 					return err
 				}
 				return a.Replace(ctx, &asItem{ID: 5})
 			})
 			check("polymorphic", c.poly, func(rec *recordSession) error {
-				a, err := Assoc[reOwner, reNote](rec, "Notes", &reOwner{ID: 1})
+				a, err := AssociationOf[reOwner, reNote](rec, &reOwner{ID: 1}, "Notes")
 				if err != nil {
 					return err
 				}
@@ -468,7 +469,7 @@ type fkPoly struct {
 	OwnerType sql.NullString
 }
 
-// Append leaves each target holding the key it wrote, whatever type the
+// Attach leaves each target holding the key it wrote, whatever type the
 // foreign-key field has; a field that cannot hold it is an error, and nothing
 // is written.
 func TestAssociationAppendSetsForeignKey(t *testing.T) {
@@ -476,45 +477,45 @@ func TestAssociationAppendSetsForeignKey(t *testing.T) {
 	rec := &recordSession{d: sqlgen.SQLite}
 	owner := &fkOwner{ID: 7}
 
-	pointers, err := Assoc[fkOwner, fkPointer](rec, "Pointer", owner)
+	pointers, err := AssociationOf[fkOwner, fkPointer](rec, owner, "Pointer")
 	if err != nil {
 		t.Fatal(err)
 	}
 	a, b := &fkPointer{ID: 1}, &fkPointer{ID: 2}
-	if err := pointers.Append(ctx, a, b); err != nil {
+	if err := pointers.Attach(ctx, a, b); err != nil {
 		t.Fatal(err)
 	}
 	if a.FkOwnerID == nil || *a.FkOwnerID != 7 || b.FkOwnerID == nil || *b.FkOwnerID != 7 {
-		t.Errorf("after Append: %v and %v, want 7 in both", a.FkOwnerID, b.FkOwnerID)
+		t.Errorf("after Attach: %v and %v, want 7 in both", a.FkOwnerID, b.FkOwnerID)
 	}
 	if a.FkOwnerID == b.FkOwnerID {
 		t.Error("the foreign-key pointer is shared")
 	}
-	if err := pointers.Delete(ctx, a); err != nil {
+	if err := pointers.Detach(ctx, a); err != nil {
 		t.Fatal(err)
 	}
 	if a.FkOwnerID != nil {
 		t.Errorf("after Delete: %v, want nil", *a.FkOwnerID)
 	}
 
-	polys, err := Assoc[fkOwner, fkPoly](rec, "Poly", owner)
+	polys, err := AssociationOf[fkOwner, fkPoly](rec, owner, "Poly")
 	if err != nil {
 		t.Fatal(err)
 	}
 	p := &fkPoly{ID: 1}
-	if err := polys.Append(ctx, p); err != nil {
+	if err := polys.Attach(ctx, p); err != nil {
 		t.Fatal(err)
 	}
 	if p.OwnerID.Int64 != 7 || !p.OwnerID.Valid || p.OwnerType.String == "" || !p.OwnerType.Valid {
-		t.Errorf("after a polymorphic Append: %+v", p)
+		t.Errorf("after a polymorphic Attach: %+v", p)
 	}
 
 	rec.stmts = nil
-	texts, err := Assoc[fkOwner, fkText](rec, "Text", owner)
+	texts, err := AssociationOf[fkOwner, fkText](rec, owner, "Text")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for name, run := range map[string]func(context.Context, ...*fkText) error{"Append": texts.Append, "Replace": texts.Replace} {
+	for name, run := range map[string]func(context.Context, ...*fkText) error{"Attach": texts.Attach, "Replace": texts.Replace} {
 		err := run(ctx, &fkText{ID: 1})
 		if err == nil || !strings.HasPrefix(err.Error(), "orm: "+name+" on fkOwner.Text: ") || !strings.Contains(err.Error(), "FkOwnerID") {
 			t.Errorf("%s: err = %v, want an error naming the association and field FkOwnerID", name, err)

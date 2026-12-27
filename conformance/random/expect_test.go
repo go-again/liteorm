@@ -43,7 +43,7 @@ func (st *state) expect(o *op) expectation {
 		return st.upsert(o)
 	case ormSave:
 		return st.save(o, paging)
-	case ormUpdate, ormUpdates, queryRepoUpdate:
+	case ormUpdate, ormUpdateOnly, queryRepoUpdate:
 		if paging && o.isOrm() {
 			return fail(errRefused)
 		}
@@ -105,7 +105,7 @@ func (st *state) expect(o *op) expectation {
 			return fail(errNoRows)
 		}
 		return expectation{outcome: outcome{rows: st.pick(s, []int{i})}}
-	case ormGetByKeys:
+	case ormGetMany:
 		var hit []int
 		for _, i := range st.matching(o, o.clauses, true) {
 			if slices.ContainsFunc(o.keys, func(k row) bool { return st.byKey(s, k) == i }) {
@@ -172,7 +172,7 @@ func (s *schema) keyOf(r row) row {
 	return k
 }
 
-// written tells whether a write names the column, by the Select and Omit of its view.
+// written tells whether a write names the column, by the Only and Omit of its view.
 func (o *op) written(c int) bool {
 	if o.sel != nil && !slices.Contains(o.sel, c) {
 		return false
@@ -434,7 +434,7 @@ func (st *state) update(o *op) expectation {
 		if col.updated && o.isOrm() {
 			after[c] = st.now
 		}
-		if col.pk || col.noUpdate || o.isOrm() && !o.written(c) || o.verb == ormUpdates && len(o.update) > 0 && !slices.Contains(o.update, c) {
+		if col.pk || col.noUpdate || o.isOrm() && !o.written(c) || o.verb == ormUpdateOnly && len(o.update) > 0 && !slices.Contains(o.update, c) {
 			continue
 		}
 		fresh[c] = after[c]

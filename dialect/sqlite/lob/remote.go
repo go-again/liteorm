@@ -46,7 +46,7 @@ func ReadAll[T any](ctx context.Context, sess liteorm.Session, row *T, field str
 	if err != nil {
 		return nil, err
 	}
-	id := reflect.ValueOf(row).Elem().FieldByIndex(b.lf.Index).Int()
+	id := reflect.ValueOf(row).Elem().FieldByIndex(b.lf.GoIndex).Int()
 	if id == 0 {
 		return nil, ErrNotAllocated
 	}

@@ -33,14 +33,14 @@ See [All, Iter or FindInBatches](query-streaming.md#all-iter-or-findinbatches) f
 
 ## Bulk insert
 
-Inserting rows one at a time is a round trip per row. `query`'s `InsertMany` and `orm`'s `CreateInBatches` collapse a slice into few statements, and on Postgres `InsertMany` on a `*liteorm.DB` uses `COPY`:
+Inserting rows one at a time is a round trip per row. `query`'s `InsertMany` and `orm`'s `CreateMany` collapse a slice into few statements, and on Postgres `InsertMany` on a `*liteorm.DB` uses `COPY`:
 
 ```go
 err := query.NewRepo[Product](db).InsertMany(ctx, products)     // COPY on Postgres, else chunked VALUES
-err = orm.NewRepo[Product](db).CreateInBatches(ctx, ptrs, 1000) // hooks and timestamps per row, all or nothing
+err = orm.NewRepo[Product](db).CreateMany(ctx, ptrs, 1000) // hooks and timestamps per row, all or nothing
 ```
 
-`InsertMany` on a `*liteorm.DB` and `CreateInBatches` are both all or nothing: a slice that takes several `INSERT`s runs them in one transaction. See [bulk insert](query-writing.md#bulk-insert) and [batches](crud.md#batches-createinbatches-and-findinbatches) for the chunking, atomicity and key read-back rules. `UpsertMany` and `UpsertInBatches` do the same for [upserts](query-writing.md#upsert).
+`InsertMany` on a `*liteorm.DB` and `CreateMany` are both all or nothing: a slice that takes several `INSERT`s runs them in one transaction. See [bulk insert](query-writing.md#bulk-insert) and [batches](crud.md#batches-createmany-and-findinbatches) for the chunking, atomicity and key read-back rules. `UpsertMany` of either does the same for [upserts](query-writing.md#upsert).
 
 ## Connection-pool visibility
 

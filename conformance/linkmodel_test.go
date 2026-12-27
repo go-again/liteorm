@@ -44,7 +44,7 @@ func TestJoinTableWithItsOwnModel(t *testing.T) {
 						t.Fatalf("%s: %v", order, err)
 					}
 				}
-				cols, err := orm.IntrospectColumnsFull(ctx, b.db, "lm_person_address")
+				cols, err := orm.IntrospectColumns(ctx, b.db, "lm_person_address")
 				if err != nil {
 					t.Fatal(err)
 				}

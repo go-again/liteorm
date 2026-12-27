@@ -62,7 +62,7 @@ func (k RelKind) ToMany() bool { return k == RelHasMany || k == RelManyToMany }
 type Field struct {
 	GoName        string // the Go field name
 	Column        string // the column name
-	Index         []int  // the field's index path in the model struct, through embeds (reflect.Value.FieldByIndex)
+	GoIndex       []int  // the field's index path in the model struct, through embeds (reflect.Value.FieldByIndex)
 	PrimaryKey    bool   // the column is (part of) the primary key
 	AutoIncrement bool   // the database assigns the column's value on insert
 	NotNull       bool   // the column is NOT NULL
@@ -80,14 +80,14 @@ type Field struct {
 	// the model has a gorm tag, and an auto-increment column that is only a part of the
 	// key, or outside it, always. It is never set on any other column without a default.
 	OmitZero   bool
-	SoftDelete bool   // the column is the model's soft-delete timestamp: a soft_delete option, or a gorm.DeletedAt
+	SoftDelete bool   // the column is the model's soft-delete timestamp: a softdelete option, or a gorm.DeletedAt
 	AutoCreate bool   // set to now() on Create when zero (autocreatetime)
 	AutoUpdate bool   // set to now() on Create when zero, and on Update, soft Delete and Restore (autoupdatetime)
 	Check      string // CHECK constraint expression, if any
 	// Readable, Creatable, Updatable and Writable are the field's read and write
 	// permissions (orm "readonly"/"writeonly", gorm "->"/"<-"). Reads leave a field
 	// that is not Readable at its zero value; filters on it stay valid. Creatable:
-	// inserts (Create, CreateInBatches, Upsert, UpsertInBatches, the insert of
+	// inserts (Create, CreateMany, Upsert, UpsertMany, the insert of
 	// Save and FirstOrCreate) write it; Updatable: updates write it. Writable is
 	// Creatable || Updatable. CreateColumns also leaves out an auto-increment key
 	// without OmitZero, and UpdateColumns every primary-key column, whatever these say.
@@ -123,7 +123,7 @@ type Relation struct {
 	Target    reflect.Type // the target model's struct type
 	OwnerKey  string       // the owner's join column
 	TargetKey string       // the target's join column
-	Index     []int        // the relation field's index path in the owner struct
+	GoIndex   []int        // the relation field's index path in the owner struct
 
 	// Constraint: the relation's tag asks for a FOREIGN KEY constraint (`constraint:fk`, or an
 	// action), which AutoMigrate gives the table it creates: the owner's for a belongs-to, the
@@ -487,7 +487,7 @@ func addColumn(sf reflect.StructField, idx []int, colPrefix string, ci scan.Colu
 		precise = scan.GormPrecision(sf, goType, ci.Zone != nil)
 	}
 	f := &Field{
-		GoName: sf.Name, Column: col, Index: idx,
+		GoName: sf.Name, Column: col, GoIndex: idx,
 		PrimaryKey: ci.PK, AutoIncrement: ci.Auto, NotNull: notNull,
 		HasDefault: m.hasDef, Default: m.def, SoftDelete: m.softDelete,
 		AutoCreate: m.autoCreate.on, AutoUpdate: m.autoUpdate.on, Check: m.check,
@@ -516,7 +516,7 @@ func addColumn(sf reflect.StructField, idx []int, colPrefix string, ci scan.Colu
 	}
 	if f.SoftDelete {
 		if s.SoftDelete != nil {
-			return fmt.Errorf("orm: model %s: fields %s and %s are both soft-delete columns; turn one off with soft_delete:false", s.Type.Name(), scan.FieldPath(s.Type, s.SoftDelete.Index), scan.FieldPath(s.Type, idx))
+			return fmt.Errorf("orm: model %s: fields %s and %s are both soft-delete columns; turn one off with softdelete:false", s.Type.Name(), scan.FieldPath(s.Type, s.SoftDelete.GoIndex), scan.FieldPath(s.Type, idx))
 		}
 		s.SoftDelete = f
 	}
@@ -559,10 +559,10 @@ func walkRelations(t reflect.Type, prefix []int, s *Schema) error {
 		}
 		s.relations = append(s.relations, rel)
 		if other := s.Relations[sf.Name]; other != nil {
-			switch c := cmp.Compare(nesting(s.Type, idx), nesting(s.Type, other.Index)); {
+			switch c := cmp.Compare(nesting(s.Type, idx), nesting(s.Type, other.GoIndex)); {
 			case c == 0:
 				return fmt.Errorf("orm: model %s: relations %s and %s have one name, by which a relation is found; declare them on %s under two names, each with its fk:, and tag the embedded field \"-\"",
-					s.Type.Name(), scan.FieldPath(s.Type, other.Index), scan.FieldPath(s.Type, idx), s.Type.Name())
+					s.Type.Name(), scan.FieldPath(s.Type, other.GoIndex), scan.FieldPath(s.Type, idx), s.Type.Name())
 			case c > 0:
 				continue
 			}
@@ -587,7 +587,7 @@ func tableName(t reflect.Type) string { return scan.TableNameOf(t) }
 
 type fieldMeta struct {
 	notNull, softDelete, hasDef, noMigrate bool
-	softDeleteSet                          bool // the tag gives soft_delete, on or off
+	softDeleteSet                          bool // the tag gives softdelete, on or off
 	gormTag                                bool
 	autoCreate, autoUpdate                 autoTime
 	access                                 scan.Access

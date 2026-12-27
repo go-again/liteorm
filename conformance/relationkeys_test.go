@@ -137,7 +137,7 @@ func rkSelfLinks(t *testing.T, db *liteorm.DB, ann, bob, cid *rkUser) {
 		}
 		return rkCodes(us[0].Friends)
 	}
-	if err := orm.Attach(ctx, db, "Friends", ann, bob, cid); err != nil {
+	if err := orm.Attach(ctx, db, ann, "Friends", bob, cid); err != nil {
 		t.Fatal(err)
 	}
 	if got := friends(ann); !slices.Equal(got, []string{"bob", "cid"}) {
@@ -146,11 +146,11 @@ func rkSelfLinks(t *testing.T, db *liteorm.DB, ann, bob, cid *rkUser) {
 	if got := friends(bob); len(got) != 0 {
 		t.Errorf("friends of bob: %v, want none", got)
 	}
-	rel, err := orm.Assoc[rkUser, rkUser](db, "Friends", bob)
+	rel, err := orm.AssociationOf[rkUser, rkUser](db, bob, "Friends")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := rel.Append(ctx, ann); err != nil {
+	if err := rel.Attach(ctx, ann); err != nil {
 		t.Fatal(err)
 	}
 	if err := rel.Replace(ctx, cid); err != nil {
@@ -162,7 +162,7 @@ func rkSelfLinks(t *testing.T, db *liteorm.DB, ann, bob, cid *rkUser) {
 	if got := friends(bob); !slices.Equal(got, []string{"cid"}) {
 		t.Errorf("friends of bob: %v, want cid", got)
 	}
-	if err := orm.Detach(ctx, db, "Friends", ann, cid); err != nil {
+	if err := orm.Detach(ctx, db, ann, "Friends", cid); err != nil {
 		t.Fatal(err)
 	}
 	if got := friends(ann); !slices.Equal(got, []string{"bob"}) {
@@ -188,7 +188,7 @@ func rkLinksByCode(t *testing.T, db *liteorm.DB, ann *rkUser) {
 	if err := orm.NewRepo[rkBadge](db).Create(ctx, old); err != nil {
 		t.Fatal(err)
 	}
-	if err := orm.Attach(ctx, db, "Badges", ann, old); err != nil {
+	if err := orm.Attach(ctx, db, ann, "Badges", old); err != nil {
 		t.Fatal(err)
 	}
 	fay := &rkUser{Code: "fay", Badges: []rkBadge{{Code: "new"}, *old}}
@@ -220,7 +220,7 @@ func rkGormTags(t *testing.T, db *liteorm.DB) {
 		}
 	}
 	desks := []*rkDesk{{RkBossID: other.ID}, {RkBossID: boss.ID}}
-	if err := orm.NewRepo[rkDesk](db).CreateInBatches(ctx, desks, 0); err != nil {
+	if err := orm.NewRepo[rkDesk](db).CreateMany(ctx, desks, 0); err != nil {
 		t.Fatal(err)
 	}
 	got, err := orm.NewRepo[rkBoss](db).Filter(query.Col[int64]("id").Eq(boss.ID)).Find(ctx)

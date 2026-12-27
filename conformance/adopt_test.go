@@ -152,7 +152,7 @@ func adoptScenario(t *testing.T, db *liteorm.DB) {
 	}
 
 	// The child's foreign key now targets the parent's new name …
-	fks, err := orm.IntrospectForeignKeys(ctx, db)
+	fks, err := orm.IntrospectAllForeignKeys(ctx, db)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -263,7 +263,7 @@ func (adOwner) PreviousTableNames() []string { return []string{"ad_old_owners"} 
 type adOwnerPinned struct {
 	ID   int64
 	Name string
-	Toys []adToy `orm:"polymorphic:Owner,polymorphicValue:ad_old_owners"`
+	Toys []adToy `orm:"polymorphic:Owner,polymorphicvalue:ad_old_owners"`
 }
 
 func (adOwnerPinned) TableName() string            { return "ad_owners" }
@@ -502,7 +502,7 @@ func TestAdoptPreviousTableRules(t *testing.T) {
 			t.Fatal(err)
 		}
 		err := orm.AutoMigrate[adOwner](ctx, db)
-		if err == nil || !strings.Contains(err.Error(), "polymorphicValue:ad_old_owners") {
+		if err == nil || !strings.Contains(err.Error(), "polymorphicvalue:ad_old_owners") {
 			t.Fatalf("err = %v, want a polymorphic-value refusal with the fix", err)
 		}
 		assertTables(t, db, map[string]bool{"ad_owners": false, "ad_old_owners": true})

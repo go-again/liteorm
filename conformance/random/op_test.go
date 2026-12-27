@@ -18,11 +18,11 @@ type verb string
 
 const (
 	ormCreate         verb = "Create"
-	ormCreateBatch    verb = "CreateInBatches"
+	ormCreateBatch    verb = "CreateMany"
 	ormCreateIfAbsent verb = "CreateIfAbsent"
 	ormSave           verb = "Save"
 	ormUpdate         verb = "Update"
-	ormUpdates        verb = "Updates"
+	ormUpdateOnly     verb = "UpdateOnly"
 	ormDelete         verb = "Delete"
 	ormForceDelete    verb = "ForceDelete"
 	ormRestore        verb = "Restore"
@@ -30,10 +30,10 @@ const (
 	ormFirstOrCreate  verb = "FirstOrCreate"
 	ormFirstOrInit    verb = "FirstOrInit"
 	ormUpsert         verb = "Upsert"
-	ormUpsertBatch    verb = "UpsertInBatches"
-	ormBatchIfAbsent  verb = "CreateInBatchesIfAbsent"
+	ormUpsertBatch    verb = "UpsertMany"
+	ormBatchIfAbsent  verb = "CreateManyIfAbsent"
 	ormGet            verb = "Get"
-	ormGetByKeys      verb = "GetByKeys"
+	ormGetMany        verb = "GetMany"
 	ormFind           verb = "Find"
 	ormFirst          verb = "First"
 	ormCount          verb = "Count"
@@ -127,7 +127,7 @@ type op struct {
 	rows    []row // what the structs hold that a write passes
 	keys    []row // the keys of a lookup: the values of the key columns
 	target  []int // the columns of a conflict
-	update  []int // DoUpdate, and the columns of Updates
+	update  []int // DoUpdate, and the columns of UpdateOnly
 	nothing bool  // DoNothing
 	sets    []assignment
 	batch   int
@@ -345,7 +345,7 @@ func (m modelOf[T]) view(sess liteorm.Session, o *op) (*orm.Repo[T], string) {
 		r, text = r.Offset(o.offset), fmt.Sprintf("%s.Offset(%d)", text, o.offset)
 	}
 	if o.sel != nil {
-		r, text = r.Select(names(m.s, o.sel)...), text+".Select("+quoted(names(m.s, o.sel))+")"
+		r, text = r.Only(names(m.s, o.sel)...), text+".Only("+quoted(names(m.s, o.sel))+")"
 	}
 	if o.omit != nil {
 		r, text = r.Omit(names(m.s, o.omit)...), text+".Omit("+quoted(names(m.s, o.omit))+")"
@@ -505,8 +505,8 @@ func (m modelOf[T]) run(ctx context.Context, sess liteorm.Session, o *op) (out o
 		out.err = repo.Create(ctx, vs[0])
 		after()
 	case ormCreateBatch:
-		call("CreateInBatches(ctx, %s, %d)", pointers(), o.batch)
-		out.err = repo.CreateInBatches(ctx, vs, o.batch)
+		call("CreateMany(ctx, %s, %d)", pointers(), o.batch)
+		out.err = repo.CreateMany(ctx, vs, o.batch)
 		after()
 	case ormCreateIfAbsent:
 		cols := names(m.s, o.target)
@@ -521,10 +521,10 @@ func (m modelOf[T]) run(ctx context.Context, sess liteorm.Session, o *op) (out o
 		call("Update(ctx, &%s)", lits[0])
 		out.err = repo.Update(ctx, vs[0])
 		after()
-	case ormUpdates:
+	case ormUpdateOnly:
 		cols := names(m.s, o.update)
-		call("Updates(ctx, &%s, %s)", lits[0], quoted(cols))
-		out.err = repo.Updates(ctx, vs[0], cols...)
+		call("UpdateOnly(ctx, &%s, %s)", lits[0], quoted(cols))
+		out.err = repo.UpdateOnly(ctx, vs[0], cols...)
 		after()
 	case ormDelete:
 		call("Delete(ctx, &%s)", lits[0])
@@ -561,27 +561,27 @@ func (m modelOf[T]) run(ctx context.Context, sess liteorm.Session, o *op) (out o
 		after()
 	case ormUpsertBatch:
 		oc, t := m.conflict(o)
-		call("UpsertInBatches(ctx, %s, %s, %d)", pointers(), t, o.batch)
-		out.err = repo.UpsertInBatches(ctx, vs, oc, o.batch)
+		call("UpsertMany(ctx, %s, %s, %d)", pointers(), t, o.batch)
+		out.err = repo.UpsertMany(ctx, vs, o.batch, oc)
 	case ormBatchIfAbsent:
 		cols := names(m.s, o.target)
-		call("CreateInBatchesIfAbsent(ctx, %s, %d, %s)", pointers(), o.batch, quoted(cols))
-		out.n, out.err = repo.CreateInBatchesIfAbsent(ctx, vs, o.batch, cols...)
+		call("CreateManyIfAbsent(ctx, %s, %d, %s)", pointers(), o.batch, quoted(cols))
+		out.n, out.err = repo.CreateManyIfAbsent(ctx, vs, o.batch, cols...)
 	case ormGet:
 		keys, t := m.goKeys(o.keys[0])
 		call("Get(ctx, %s)", t)
 		var v T
 		v, out.err = repo.Get(ctx, keys...)
 		out.rows = []row{m.one(&v)}
-	case ormGetByKeys:
+	case ormGetMany:
 		var keys row
 		for _, k := range o.keys {
 			keys = append(keys, k...)
 		}
 		ks, t := m.goKeys(keys)
-		call("GetByKeys(ctx, %s)", t)
+		call("GetMany(ctx, %s)", t)
 		var got []T
-		got, out.err = repo.GetByKeys(ctx, ks...)
+		got, out.err = repo.GetMany(ctx, ks...)
 		out.rows = m.load(got)
 	case ormFind:
 		call("Find(ctx)")

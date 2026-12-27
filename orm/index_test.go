@@ -107,7 +107,7 @@ type ixSoftDelete struct {
 	ID        int64
 	Email     string       `orm:"email,unique"`
 	Slug      string       `orm:"slug,index"`
-	DeletedAt sql.NullTime `orm:"deleted_at,soft_delete"`
+	DeletedAt sql.NullTime `orm:"deleted_at,softdelete"`
 }
 
 func (ixSoftDelete) TableName() string { return "ix_soft" }
@@ -128,7 +128,7 @@ type ixIncludeDeleted struct {
 	Code      string       `orm:"code,uniqueindex:idx_pair:1:desc:length=8:IncludeDeleted"`
 	Gorm      string       `gorm:"uniqueIndex:idx_g,includeDeleted"`
 	Live      string       `gorm:"uniqueIndex:idx_live"`
-	DeletedAt sql.NullTime `orm:"deleted_at,soft_delete"`
+	DeletedAt sql.NullTime `orm:"deleted_at,softdelete"`
 }
 
 func (ixIncludeDeleted) TableName() string { return "ix_incl" }
@@ -694,7 +694,7 @@ func TestReplacementSteps(t *testing.T) {
 type ixSoftUniqueAndIndex struct {
 	ID        int64
 	Email     string       `orm:"email,unique,index"`
-	DeletedAt sql.NullTime `orm:"deleted_at,soft_delete"`
+	DeletedAt sql.NullTime `orm:"deleted_at,softdelete"`
 }
 
 func (ixSoftUniqueAndIndex) TableName() string { return "ix_soft_unique_and_index" }
@@ -759,7 +759,7 @@ func TestIndexPartialUniqueKeepsPlainIndex(t *testing.T) {
 
 type ixUniqueDeletedAt struct {
 	ID        int64
-	DeletedAt sql.NullTime `orm:"deleted_at,soft_delete,unique"`
+	DeletedAt sql.NullTime `orm:"deleted_at,softdelete,unique"`
 }
 
 func (ixUniqueDeletedAt) TableName() string { return "ix_unique_deleted_at" }
@@ -828,7 +828,7 @@ type ixMixed struct {
 	Kind      string       `gorm:"index:idx_owner_kind,priority:1"`
 	Slug      string       `gorm:"uniqueIndex:ux_owner_slug;index"`
 	Region    string       `gorm:"index:idx_live,class:UNIQUE,where:region <> ''"`
-	DeletedAt sql.NullTime `orm:"deleted_at,soft_delete"`
+	DeletedAt sql.NullTime `orm:"deleted_at,softdelete"`
 }
 
 func (ixMixed) TableName() string { return "ix_mixed" }

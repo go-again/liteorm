@@ -114,16 +114,16 @@ func testHookChangesColumns[T any](t *testing.T, b liveDB, model func(id int64, 
 		}{
 			"Create": {func(r repo, _ int64) error { return r.Create(ctx, model(0, x, c)) }, [][3]string{a, x}},
 			// The hook of the second row runs once the first one's values are taken.
-			"CreateInBatches": {func(r repo, _ int64) error {
-				return r.CreateInBatches(ctx, []*T{model(0, x, ""), model(0, y, c)}, 0)
+			"CreateMany": {func(r repo, _ int64) error {
+				return r.CreateMany(ctx, []*T{model(0, x, ""), model(0, y, c)}, 0)
 			}, [][3]string{a, x, y}},
 			"CreateWithRelations": {func(r repo, _ int64) error { return r.CreateWithRelations(ctx, model(0, x, c)) }, [][3]string{a, x}},
 			"Update":              {func(r repo, id int64) error { return r.Update(ctx, model(id, a2, c)) }, [][3]string{a2}},
-			"Updates":             {func(r repo, id int64) error { return r.Updates(ctx, model(id, a2, c), "slug", "note") }, [][3]string{{"a", "note 2", "body a"}}},
+			"UpdateOnly":          {func(r repo, id int64) error { return r.UpdateOnly(ctx, model(id, a2, c), "slug", "note") }, [][3]string{{"a", "note 2", "body a"}}},
 			"Save":                {func(r repo, id int64) error { return r.Save(ctx, model(id, a2, c)) }, [][3]string{a2}},
 			"Upsert":              {func(r repo, _ int64) error { return r.Upsert(ctx, model(0, a2, c), onSlug) }, [][3]string{a2}},
-			"UpsertInBatches": {func(r repo, _ int64) error {
-				return r.UpsertInBatches(ctx, []*T{model(0, x, ""), model(0, a2, c), model(0, y, c)}, onSlug, 0)
+			"UpsertMany": {func(r repo, _ int64) error {
+				return r.UpsertMany(ctx, []*T{model(0, x, ""), model(0, a2, c), model(0, y, c)}, 0, onSlug)
 			}, [][3]string{a2, x, y}},
 		} {
 			t.Run(string(c)+"/"+name, func(t *testing.T) {

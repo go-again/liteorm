@@ -14,7 +14,7 @@ import (
 )
 
 // Replace makes targets the owner's whole set: it detaches the linked targets that
-// aren't in it, as Delete does, and links the missing ones, as Append does. A target
+// aren't in it, as Detach does, and links the missing ones, as Attach does. A target
 // that is linked and stays is not written, so the other columns of its row in a
 // many-to-many join table keep their values, and a has-many foreign key that is NOT
 // NULL is no obstacle until a target has to be detached. The database compares the
@@ -204,7 +204,7 @@ func (a *associationCore) without(targets []reflect.Value, f *Field, keys map[an
 	seen := maps.Clone(keys)
 	var out []reflect.Value
 	for _, t := range targets {
-		k, err := norm(fieldOrZero(t, f.Index))
+		k, err := norm(fieldOrZero(t, f.GoIndex))
 		if err != nil {
 			return nil, err
 		}

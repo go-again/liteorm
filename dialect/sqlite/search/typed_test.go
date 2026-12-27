@@ -18,7 +18,7 @@ type article struct {
 	Title     string
 	Body      string
 	Embedding []float32    `orm:"-"` // sidecar-only -> hook-synced vector
-	DeletedAt sql.NullTime `orm:"deleted_at,soft_delete"`
+	DeletedAt sql.NullTime `orm:"deleted_at,softdelete"`
 }
 
 func (article) TableName() string { return "articles" }

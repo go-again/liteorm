@@ -52,12 +52,12 @@ func TestInsertWithRelations(t *testing.T) {
 			}
 			oc := query.OnConflict("title").DoUpdate("author_id")
 			for verb, err := range map[string]error{
-				"Create":          posts.Create(ctx, withComments("a")),
-				"belongs-to":      posts.Create(ctx, &rwcPost{Title: "a", Author: &rwcAuthor{Name: "Ada"}}),
-				"Save":            posts.Save(ctx, withComments("a")),
-				"Upsert":          posts.Upsert(ctx, withComments("a"), oc),
-				"CreateInBatches": posts.CreateInBatches(ctx, []*rwcPost{{Title: "b"}, withComments("a")}, 1),
-				"UpsertInBatches": posts.UpsertInBatches(ctx, []*rwcPost{{Title: "b"}, withComments("a")}, oc, 1),
+				"Create":     posts.Create(ctx, withComments("a")),
+				"belongs-to": posts.Create(ctx, &rwcPost{Title: "a", Author: &rwcAuthor{Name: "Ada"}}),
+				"Save":       posts.Save(ctx, withComments("a")),
+				"Upsert":     posts.Upsert(ctx, withComments("a"), oc),
+				"CreateMany": posts.CreateMany(ctx, []*rwcPost{{Title: "b"}, withComments("a")}, 1),
+				"UpsertMany": posts.UpsertMany(ctx, []*rwcPost{{Title: "b"}, withComments("a")}, 1, oc),
 			} {
 				if err == nil || !strings.Contains(err.Error(), "leave the field out with Omit(") {
 					t.Errorf("%s: err = %v", verb, err)

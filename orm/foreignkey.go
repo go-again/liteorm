@@ -59,7 +59,7 @@ func parseForeignKeyAction(text string) (a ForeignKeyAction, ok bool) {
 // readConstraint sets what the options of rel's tag say about its foreign key constraint.
 // The constraint: option asks for one whatever its value, apart from `-`, which refuses it
 // even under WithForeignKeys. The value may name the actions as `OnDelete:CASCADE`, and so
-// do the onDelete: and onUpdate: options of an orm tag, which ask for the constraint too.
+// do the ondelete: and onupdate: options of an orm tag, which ask for the constraint too.
 func (rel *Relation) readConstraint(kind scan.TagKind, opts map[scan.OptKey]string) error {
 	value, tagged := opts[scan.OptConstraint]
 	actions, err := scan.ConstraintActions(value)
@@ -469,7 +469,7 @@ func driftedForeignKeys(ctx context.Context, sess liteorm.Session, tables []tabl
 // liveForeignKeys returns the constraints of the catalog by lower-cased table name, whose
 // case some servers don't keep.
 func liveForeignKeys(ctx context.Context, sess liteorm.Session) (map[string][]ForeignKey, error) {
-	all, err := IntrospectForeignKeys(ctx, sess)
+	all, err := foreignKeysOf(ctx, sess)
 	if err != nil {
 		return nil, err
 	}

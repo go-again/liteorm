@@ -53,7 +53,7 @@ func u32Use(t *testing.T, db *liteorm.DB, id uint32) {
 	if err := orm.NewRepo[u32Item](db).Create(ctx, &u32Item{ID: id, OwnerID: owner.ID, TagID: &tag.ID, Size: id}); err != nil {
 		t.Fatal(err)
 	}
-	if err := orm.Attach(ctx, db, "Tags", owner, tag); err != nil {
+	if err := orm.Attach(ctx, db, owner, "Tags", tag); err != nil {
 		t.Fatal(err)
 	}
 	item, err := orm.NewRepo[u32Item](db).Preload("Owner").Preload("Tag").Filter(query.Col[uint32]("size").Eq(id)).First(ctx)
@@ -74,7 +74,7 @@ func u32Types(t *testing.T, db *liteorm.DB) map[string]string {
 	t.Helper()
 	out := map[string]string{}
 	for _, table := range u32Tables {
-		cols, err := orm.IntrospectColumns(t.Context(), db, table)
+		cols, err := orm.IntrospectColumnTypes(t.Context(), db, table)
 		if err != nil {
 			t.Fatal(err)
 		}

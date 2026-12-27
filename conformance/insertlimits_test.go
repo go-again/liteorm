@@ -48,7 +48,7 @@ func TestBulkInsertAtDialectLimitsAllBackends(t *testing.T) {
 				for i := range vs {
 					vs[i] = &limitWide{A: "a", H: "h"}
 				}
-				return orm.NewRepo[limitWide](tx).CreateInBatches(ctx, vs, 0)
+				return orm.NewRepo[limitWide](tx).CreateMany(ctx, vs, 0)
 			})
 			if err != nil {
 				t.Fatal(err)

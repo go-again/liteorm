@@ -82,7 +82,7 @@ func SetCompression[T any](ctx context.Context, sess liteorm.Session, row *T, fi
 	if err != nil {
 		return err
 	}
-	id := reflect.ValueOf(row).Elem().FieldByIndex(b.lf.Index).Int()
+	id := reflect.ValueOf(row).Elem().FieldByIndex(b.lf.GoIndex).Int()
 	if id == 0 {
 		return ErrNotAllocated
 	}

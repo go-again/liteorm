@@ -26,14 +26,14 @@ page, _ := query.Select[User](db).OrderBy(query.Asc(id)).Limit(pageSize).Offset(
 ```go
 // orm: hooks and auto timestamps per row, keys read back where the dialect has RETURNING.
 users := []*User{{Name: "a"}, {Name: "b"}, {Name: "c"}}
-_ = orm.NewRepo[User](db).CreateInBatches(ctx, users, 500)
+_ = orm.NewRepo[User](db).CreateMany(ctx, users, 500)
 
 // query: no hooks, no keys read back; Postgres COPY on a *DB.
 rows := []User{{Name: "d"}, {Name: "e"}}
 _ = query.NewRepo[User](db).InsertMany(ctx, rows)
 ```
 
-See [bulk insert](query-writing.md#bulk-insert) and [batches](crud.md#batches-createinbatches-and-findinbatches).
+See [bulk insert](query-writing.md#bulk-insert) and [batches](crud.md#batches-createmany-and-findinbatches).
 
 ## Upsert (insert or update on conflict)
 
@@ -117,7 +117,7 @@ Keep the loop: an update of no row means that somebody else has the key, or that
 ## Fetch many rows by primary key
 
 ```go
-users, _ := orm.NewRepo[User](db).GetByKeys(ctx, 1, 2, 3) // one WHERE id IN (...) query
+users, _ := orm.NewRepo[User](db).GetMany(ctx, 1, 2, 3) // one WHERE id IN (...) query
 ```
 
 ## Process a large table without loading it all
@@ -159,7 +159,7 @@ Filter and order the batched children query (still one query, N+1-safe):
 ```go
 orm.Load[Author, Post](ctx, db, authors, "Posts",
 	orm.LoadWhere("published_at IS NOT NULL"),
-	orm.LoadOrderBy("published_at DESC"))
+	orm.LoadOrderBy(query.Desc(query.Col[time.Time]("published_at"))))
 ```
 
 ## Pull a single column into a slice

@@ -53,7 +53,7 @@ type biaOwn struct {
 
 func (biaOwn) TableName() string { return "bia_own" }
 
-// TestBulkIfAbsent: CreateInBatchesIfAbsent and InsertManyIfAbsent store the rows that aren't
+// TestBulkIfAbsent: CreateManyIfAbsent and InsertManyIfAbsent store the rows that aren't
 // there and return how many those are, in one statement and in several, in a transaction, on
 // a pinned connection, and beside a trigger that writes rows of its own.
 func TestBulkIfAbsent(t *testing.T) {
@@ -85,14 +85,14 @@ func TestBulkIfAbsent(t *testing.T) {
 					for i := range vs {
 						ps[i] = &vs[i]
 					}
-					return orm.NewRepo[biaBeat](sess).CreateInBatchesIfAbsent(ctx, ps, 0, cols...)
+					return orm.NewRepo[biaBeat](sess).CreateManyIfAbsent(ctx, ps, 0, cols...)
 				},
 				"orm, batches of 2": func(sess liteorm.Session, vs []biaBeat, cols ...string) (int64, error) {
 					ps := make([]*biaBeat, len(vs))
 					for i := range vs {
 						ps[i] = &vs[i]
 					}
-					return orm.NewRepo[biaBeat](sess).CreateInBatchesIfAbsent(ctx, ps, 2, cols...)
+					return orm.NewRepo[biaBeat](sess).CreateManyIfAbsent(ctx, ps, 2, cols...)
 				},
 				"query": func(sess liteorm.Session, vs []biaBeat, cols ...string) (int64, error) {
 					for i := range vs {
@@ -175,7 +175,7 @@ func TestBulkIfAbsent(t *testing.T) {
 						t.Errorf("%d, %v; want %d", n, err, want)
 					}
 				}
-				if n, err := orm.NewRepo[biaOwn](b.db).CreateInBatchesIfAbsent(ctx, []*biaOwn{{"a"}, {"b"}}, 0, "code"); err != nil || n != 1 {
+				if n, err := orm.NewRepo[biaOwn](b.db).CreateManyIfAbsent(ctx, []*biaOwn{{"a"}, {"b"}}, 0, "code"); err != nil || n != 1 {
 					t.Errorf("orm: %d, %v; want 1", n, err)
 				}
 			})
@@ -184,11 +184,11 @@ func TestBulkIfAbsent(t *testing.T) {
 				var seen []string
 				ctx := context.WithValue(ctx, biaSeen{}, &seen)
 				repo := orm.NewRepo[biaHooked](b.db)
-				if n, err := repo.CreateInBatchesIfAbsent(ctx, []*biaHooked{{Hash: "a"}, {Hash: "b"}}, 0, "hash"); err != nil || n != 2 {
+				if n, err := repo.CreateManyIfAbsent(ctx, []*biaHooked{{Hash: "a"}, {Hash: "b"}}, 0, "hash"); err != nil || n != 2 {
 					t.Fatalf("%d, %v; want 2", n, err)
 				}
 				vs := []*biaHooked{{Hash: "b"}, {Hash: "c"}, {Hash: "c"}, {Hash: "d"}}
-				if n, err := repo.CreateInBatchesIfAbsent(ctx, vs, 3, "hash"); err != nil || n != 2 {
+				if n, err := repo.CreateManyIfAbsent(ctx, vs, 3, "hash"); err != nil || n != 2 {
 					t.Errorf("%d, %v; want 2", n, err)
 				}
 				if want := []string{"a", "b", "c", "d"}; !slices.Equal(seen, want) {
@@ -198,7 +198,7 @@ func TestBulkIfAbsent(t *testing.T) {
 					t.Errorf("the keys are %d, %d, %d and %d; want those of c and d alone", vs[0].ID, vs[1].ID, vs[2].ID, vs[3].ID)
 				}
 				vs = []*biaHooked{{Hash: "e"}, {Hash: "fail"}}
-				if n, err := repo.CreateInBatchesIfAbsent(ctx, vs, 0, "hash"); err == nil || n != 0 || vs[0].ID != 0 {
+				if n, err := repo.CreateManyIfAbsent(ctx, vs, 0, "hash"); err == nil || n != 0 || vs[0].ID != 0 {
 					t.Errorf("a failing hook: %d, %v, key %d; want an error and neither count nor key", n, err, vs[0].ID)
 				}
 				if n, err := repo.Count(ctx); err != nil || n != 4 {
@@ -237,7 +237,7 @@ func TestBulkIfAbsentConcurrent(t *testing.T) {
 						var n int64
 						var err error
 						if i%2 == 0 {
-							n, err = orm.NewRepo[biaBeat](b.db).CreateInBatchesIfAbsent(ctx, ps, 0, "hash")
+							n, err = orm.NewRepo[biaBeat](b.db).CreateManyIfAbsent(ctx, ps, 0, "hash")
 						} else {
 							n, err = query.NewRepo[biaBeat](b.db).InsertManyIfAbsent(ctx, vs, "hash")
 						}

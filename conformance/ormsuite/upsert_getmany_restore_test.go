@@ -32,8 +32,8 @@ func TestORMUpsert(t *testing.T) {
 	}
 }
 
-// TestGetByKeys covers batch get by a list of primary keys.
-func TestGetByKeys(t *testing.T) {
+// TestGetMany covers batch get by a list of primary keys.
+func TestGetMany(t *testing.T) {
 	useDB(t)
 	ctx := context.Background()
 	repo := orm.NewRepo[User](DB)
@@ -44,17 +44,17 @@ func TestGetByKeys(t *testing.T) {
 		ids = append(ids, u.ID)
 	}
 
-	got, err := repo.GetByKeys(ctx, ids[0], ids[2])
+	got, err := repo.GetMany(ctx, ids[0], ids[2])
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(got) != 2 {
-		t.Errorf("GetByKeys returned %d, want 2", len(got))
+		t.Errorf("GetMany returned %d, want 2", len(got))
 	}
 
 	// Empty key list is an empty result, not an error.
-	if rows, err := repo.GetByKeys(ctx); err != nil || len(rows) != 0 {
-		t.Errorf("GetByKeys() = %v rows, err=%v, want 0/nil", len(rows), err)
+	if rows, err := repo.GetMany(ctx); err != nil || len(rows) != 0 {
+		t.Errorf("GetMany() = %v rows, err=%v, want 0/nil", len(rows), err)
 	}
 
 	// Soft-delete one: it drops out of the default scope.
@@ -62,13 +62,13 @@ func TestGetByKeys(t *testing.T) {
 	if err := repo.Delete(ctx, mid); err != nil {
 		t.Fatal(err)
 	}
-	if rows, _ := repo.GetByKeys(ctx, ids[0], ids[1], ids[2]); len(rows) != 2 {
-		t.Errorf("GetByKeys after soft-delete = %d, want 2 (deleted one excluded)", len(rows))
+	if rows, _ := repo.GetMany(ctx, ids[0], ids[1], ids[2]); len(rows) != 2 {
+		t.Errorf("GetMany after soft-delete = %d, want 2 (deleted one excluded)", len(rows))
 	}
 
 	// Composite-PK model is rejected.
-	if _, err := orm.NewRepo[Membership](DB).GetByKeys(ctx, 1, 2); err == nil {
-		t.Error("GetByKeys on a composite-PK model should error")
+	if _, err := orm.NewRepo[Membership](DB).GetMany(ctx, 1, 2); err == nil {
+		t.Error("GetMany on a composite-PK model should error")
 	}
 }
 

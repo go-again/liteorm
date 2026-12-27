@@ -38,10 +38,10 @@ func (ukName) TableName() string { return "uk_names" }
 func upserts[T any](b liveDB) map[string]func(v *T, oc query.OnConflictSpec) error {
 	ctx, o, q := context.Background(), orm.NewRepo[T](b.db), query.NewRepo[T](b.db)
 	return map[string]func(v *T, oc query.OnConflictSpec) error{
-		"orm Upsert":          func(v *T, oc query.OnConflictSpec) error { return o.Upsert(ctx, v, oc) },
-		"orm UpsertInBatches": func(v *T, oc query.OnConflictSpec) error { return o.UpsertInBatches(ctx, []*T{v}, oc, 0) },
-		"query Upsert":        func(v *T, oc query.OnConflictSpec) error { return q.Upsert(ctx, v, oc) },
-		"query UpsertMany":    func(v *T, oc query.OnConflictSpec) error { return q.UpsertMany(ctx, []T{*v}, oc) },
+		"orm Upsert":       func(v *T, oc query.OnConflictSpec) error { return o.Upsert(ctx, v, oc) },
+		"orm UpsertMany":   func(v *T, oc query.OnConflictSpec) error { return o.UpsertMany(ctx, []*T{v}, 0, oc) },
+		"query Upsert":     func(v *T, oc query.OnConflictSpec) error { return q.Upsert(ctx, v, oc) },
+		"query UpsertMany": func(v *T, oc query.OnConflictSpec) error { return q.UpsertMany(ctx, []T{*v}, oc) },
 	}
 }
 

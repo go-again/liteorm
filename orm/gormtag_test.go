@@ -156,7 +156,7 @@ func TestUnexportedEmbedFlattens(t *testing.T) {
 		t.Errorf("relation Items = %+v, want has-many on owner_id", rel)
 	}
 	v := reflect.New(s.Type).Elem()
-	v.FieldByIndex(s.PK.Index).SetInt(5)
+	v.FieldByIndex(s.PK.GoIndex).SetInt(5)
 	if got := v.Interface().(unexportedEmbedModel).ID; got != 5 {
 		t.Errorf("ID set through the embed = %d, want 5", got)
 	}

@@ -61,7 +61,7 @@ type elNoted struct {
 	ID        int64
 	AuthorID  int64        `orm:"author_id"`
 	Body      string       `orm:"body"`
-	DeletedAt sql.NullTime `orm:"deleted_at,soft_delete"`
+	DeletedAt sql.NullTime `orm:"deleted_at,softdelete"`
 }
 
 func (elNoted) TableName() string { return "el_noted" }

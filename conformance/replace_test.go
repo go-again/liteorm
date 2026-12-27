@@ -146,7 +146,7 @@ func TestReplaceAllBackends(t *testing.T) {
 				for i := range list {
 					list[i] = &RpPath{Path: []int{i + 1000, 7}}
 				}
-				post, err := orm.Assoc[RpPost, RpPath](b.db, "Paths", &RpPost{ID: 3})
+				post, err := orm.AssociationOf[RpPost, RpPath](b.db, &RpPost{ID: 3}, "Paths")
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -162,11 +162,11 @@ func TestReplaceAllBackends(t *testing.T) {
 					t.Skip("the insert needs the key here")
 				}
 				execAll(t, b.db, "DROP TABLE rp_post_nums", "CREATE TABLE rp_post_nums (rp_post_id BIGINT NOT NULL, rp_num_id BIGINT NOT NULL, note VARCHAR(10) DEFAULT 'new' NOT NULL)")
-				post, err := orm.Assoc[RpPost, RpNum](b.db, "Nums", &RpPost{ID: 1})
+				post, err := orm.AssociationOf[RpPost, RpNum](b.db, &RpPost{ID: 1}, "Nums")
 				if err != nil {
 					t.Fatal(err)
 				}
-				if err := post.Append(t.Context(), &RpNum{ID: 1}, &RpNum{ID: 2}); err != nil {
+				if err := post.Attach(t.Context(), &RpNum{ID: 1}, &RpNum{ID: 2}); err != nil {
 					t.Fatal(err)
 				}
 				if err := post.Replace(t.Context(), &RpNum{ID: 2}, &RpNum{ID: 3}, &RpNum{ID: 3}); err != nil {
@@ -218,14 +218,14 @@ func replaceKeepsLinks[C any](t *testing.T, db *liteorm.DB, count *rowCounter, f
 	} {
 		t.Run(name, func(t *testing.T) {
 			execAll(t, db, "DELETE FROM "+table)
-			post, err := orm.Assoc[RpPost, C](db, field, &RpPost{ID: 1})
+			post, err := orm.AssociationOf[RpPost, C](db, &RpPost{ID: 1}, field)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := post.Append(ctx, targets(0, c.linked, false)...); err != nil {
+			if err := post.Attach(ctx, targets(0, c.linked, false)...); err != nil {
 				t.Fatal(err)
 			}
-			if err := orm.Attach(ctx, db, field, &RpPost{ID: 2}, targets(0, 2, false)...); err != nil {
+			if err := orm.Attach(ctx, db, &RpPost{ID: 2}, field, targets(0, 2, false)...); err != nil {
 				t.Fatal(err)
 			}
 			execAll(t, db, "UPDATE "+table+" SET note = 'old'")
@@ -279,7 +279,7 @@ func replaceKeepsChildren(t *testing.T, db *liteorm.DB, count *rowCounter) {
 	}
 	t.Run("NOT NULL key", func(t *testing.T) {
 		execAll(t, db, "INSERT INTO rp_parts (id, post_id) VALUES (1, 1), (2, 1), (3, 2)")
-		parts, err := orm.Assoc[RpPost, RpPart](db, "Parts", &RpPost{ID: 1})
+		parts, err := orm.AssociationOf[RpPost, RpPart](db, &RpPost{ID: 1}, "Parts")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -306,14 +306,14 @@ func replaceKeepsChildren(t *testing.T, db *liteorm.DB, count *rowCounter) {
 		for i := range all {
 			all[i] = &RpMark{ID: int64(i + 1)}
 		}
-		if err := orm.NewRepo[RpMark](db).CreateInBatches(ctx, all, 0); err != nil {
+		if err := orm.NewRepo[RpMark](db).CreateMany(ctx, all, 0); err != nil {
 			t.Fatal(err)
 		}
-		marks, err := orm.Assoc[RpPost, RpMark](db, "Marks", &RpPost{ID: 1})
+		marks, err := orm.AssociationOf[RpPost, RpMark](db, &RpPost{ID: 1}, "Marks")
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := marks.Append(ctx, all[:1500]...); err != nil {
+		if err := marks.Attach(ctx, all[:1500]...); err != nil {
 			t.Fatal(err)
 		}
 		count.take()
@@ -349,7 +349,7 @@ func replaceTakesTurns(t *testing.T, db *liteorm.DB) {
 		return got
 	}
 	replace := func(sess liteorm.Session, nums ...int64) error {
-		a, err := orm.Assoc[RpPost, RpNum](sess, "Nums", &RpPost{ID: 9})
+		a, err := orm.AssociationOf[RpPost, RpNum](sess, &RpPost{ID: 9}, "Nums")
 		if err != nil {
 			return err
 		}
@@ -386,7 +386,7 @@ func replaceTakesTurns(t *testing.T, db *liteorm.DB) {
 	}
 	// Two calls that each keep the child the other detaches.
 	marks := func(sess liteorm.Session, ids ...int64) error {
-		a, err := orm.Assoc[RpPost, RpMark](sess, "Marks", &RpPost{ID: 9})
+		a, err := orm.AssociationOf[RpPost, RpMark](sess, &RpPost{ID: 9}, "Marks")
 		if err != nil {
 			return err
 		}

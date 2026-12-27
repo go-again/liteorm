@@ -109,7 +109,7 @@ func TestJSONNull(t *testing.T) {
 				{"null values", func(id int64) error {
 					return rows.Create(ctx, &jnRow{ID: id, Raw: json.RawMessage("null"), Ptr: &jnNothing{Name: "a"}})
 				}},
-				{"CreateInBatches", func(id int64) error { return rows.CreateInBatches(ctx, []*jnRow{{ID: id}, full(id + 100)}, 10) }},
+				{"CreateMany", func(id int64) error { return rows.CreateMany(ctx, []*jnRow{{ID: id}, full(id + 100)}, 10) }},
 				{"Insert", func(id int64) error { return ins.Insert(ctx, &jnRow{ID: id}) }},
 				{"InsertMany", func(id int64) error { return ins.InsertMany(ctx, []jnRow{{ID: id}, *full(id + 100)}) }},
 				{"Update", func(id int64) error {
@@ -118,11 +118,11 @@ func TestJSONNull(t *testing.T) {
 					}
 					return rows.Update(ctx, &jnRow{ID: id})
 				}},
-				{"Updates", func(id int64) error {
+				{"UpdateOnly", func(id int64) error {
 					if err := rows.Create(ctx, full(id)); err != nil {
 						return err
 					}
-					return rows.Updates(ctx, &jnRow{ID: id}, "list", "map_col", "any_col", "raw_col", "ptr", "gorm_col", "must", "must_gorm")
+					return rows.UpdateOnly(ctx, &jnRow{ID: id}, "list", "map_col", "any_col", "raw_col", "ptr", "gorm_col", "must", "must_gorm")
 				}},
 				{"Save", func(id int64) error {
 					if err := rows.Save(ctx, full(id)); err != nil {

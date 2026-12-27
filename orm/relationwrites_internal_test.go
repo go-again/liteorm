@@ -68,8 +68,8 @@ func TestInsertRefusesUnwrittenRelations(t *testing.T) {
 			for verb, write := range map[string]func(*Repo[rwOwner], *rwOwner) error{
 				"Create": func(r *Repo[rwOwner], v *rwOwner) error { return r.Create(ctx, v) },
 				"Upsert": func(r *Repo[rwOwner], v *rwOwner) error { return r.Upsert(ctx, v, query.OnConflict("name")) },
-				"CreateInBatches: element 1": func(r *Repo[rwOwner], v *rwOwner) error {
-					return r.CreateInBatches(ctx, []*rwOwner{&ok, v}, 1)
+				"CreateMany: element 1": func(r *Repo[rwOwner], v *rwOwner) error {
+					return r.CreateMany(ctx, []*rwOwner{&ok, v}, 1)
 				},
 			} {
 				v := tc.v
@@ -92,7 +92,7 @@ func TestInsertRefusesUnwrittenRelations(t *testing.T) {
 				if err := write(NewRepo[rwOwner](sess).Omit(tc.omit), &v); err != nil {
 					t.Errorf("%s with Omit: %v", verb, err)
 				}
-				if err := write(NewRepo[rwOwner](sess).Select("Name", "RwTeamID"), &v); err != nil {
+				if err := write(NewRepo[rwOwner](sess).Only("Name", "RwTeamID"), &v); err != nil {
 					t.Errorf("%s with Select: %v", verb, err)
 				}
 			}
@@ -133,9 +133,9 @@ func TestInsertChecksRelationsAfterHooks(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "rwHooked.Parts (has-many)") || len(sess.stmts) != 0 {
 		t.Errorf("Create: err = %v, statements %q", err, sess.stmts)
 	}
-	err = NewRepo[rwHooked](sess).CreateInBatches(t.Context(), []*rwHooked{{}}, 0)
+	err = NewRepo[rwHooked](sess).CreateMany(t.Context(), []*rwHooked{{}}, 0)
 	if err == nil || !strings.Contains(err.Error(), "element 0: rwHooked.Parts (has-many)") || len(sess.stmts) != 0 {
-		t.Errorf("CreateInBatches: err = %v, statements %q", err, sess.stmts)
+		t.Errorf("CreateMany: err = %v, statements %q", err, sess.stmts)
 	}
 }
 
@@ -146,7 +146,7 @@ func TestOmitRelationName(t *testing.T) {
 	}
 	for name, r := range map[string]*Repo[rwOwner]{
 		"Omit of an unknown name":  NewRepo[rwOwner](sess).Omit("Itemz"),
-		"Select of a relation":     NewRepo[rwOwner](sess).Select("Items"),
+		"Select of a relation":     NewRepo[rwOwner](sess).Only("Items"),
 		"Omit of a relation table": NewRepo[rwOwner](sess).Omit("rw_owner_tags"),
 	} {
 		if err := r.Create(t.Context(), &rwOwner{}); err == nil || !strings.Contains(err.Error(), "has no field or column") {

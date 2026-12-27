@@ -19,7 +19,7 @@ type Item struct {
 	Rank      sql.NullInt64 `orm:"rank"`
 	CreatedAt time.Time     `orm:"created_at,notnull,autocreatetime"`
 	UpdatedAt time.Time     `orm:"updated_at,notnull,autoupdatetime"`
-	DeletedAt *time.Time    `orm:"deleted_at,soft_delete"`
+	DeletedAt *time.Time    `orm:"deleted_at,softdelete"`
 }
 
 func (Item) TableName() string { return "rnd_items" }
@@ -53,7 +53,7 @@ type Member struct {
 	Team    int64        `orm:"team,notnull,uniqueindex:member_email"`
 	Name    string       `orm:"name,notnull"`
 	Level   *int64       `orm:"level"`
-	Removed sql.NullTime `orm:"removed,soft_delete"`
+	Removed sql.NullTime `orm:"removed,softdelete"`
 }
 
 func (Member) TableName() string { return "rnd_members" }

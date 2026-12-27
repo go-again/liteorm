@@ -14,13 +14,13 @@ import (
 
 // Association is a typed write handle over the relation `field` of one owner *P
 // whose target type is C, for every relation whose foreign key is not on the
-// owner — has-many, has-one, and many-to-many — exposing Append, Replace,
-// Delete, Clear, and Count. (For a to-one has-one, Replace is the natural
+// owner — has-many, has-one, and many-to-many — exposing Attach, Replace,
+// Detach, Clear, and Count. (For a to-one has-one, Replace is the natural
 // setter: it detaches the old target and points the new one at the owner.)
 //
 // It never cascade-saves target rows: targets are linked by their existing
-// primary keys, so create them first with a Repo. For has-many/has-one, Delete and
-// Clear detach by setting the target's foreign key to NULL (the column must be
+// primary keys, so create them first with a Repo. For has-many/has-one, Detach and
+// Clear set the target's foreign key to NULL (the column must be
 // nullable); they never delete target rows. These methods write the database;
 // call orm.Load to refresh the owner's field afterward.
 type Association[P any, C any] struct {
@@ -38,20 +38,20 @@ type associationCore struct {
 	cs    *Schema
 }
 
-// Assoc opens an association handle for owner's `field`. It errors when the field
+// AssociationOf opens an association handle for owner's `field`. It errors when the field
 // is not a has-many, has-one, or many-to-many relation whose target type is C.
 // Belongs-to is a single foreign key on the owner — set that field and Update the
 // owner instead of using an association handle.
-func Assoc[P any, C any](sess liteorm.Session, field string, owner *P) (*Association[P, C], error) {
-	core, err := newAssociation(sess, field, reflect.ValueOf(owner), reflect.TypeFor[C]())
+func AssociationOf[P any, C any](sess liteorm.Session, owner *P, field string) (*Association[P, C], error) {
+	core, err := newAssociation(sess, reflect.ValueOf(owner), field, reflect.TypeFor[C]())
 	if err != nil {
 		return nil, err
 	}
 	return &Association[P, C]{core: core}, nil
 }
 
-// newAssociation is Assoc for owner, a *P, and the target type c.
-func newAssociation(sess liteorm.Session, field string, owner reflect.Value, c reflect.Type) (a associationCore, err error) {
+// newAssociation is AssociationOf for owner, a *P, and the target type c.
+func newAssociation(sess liteorm.Session, owner reflect.Value, field string, c reflect.Type) (a associationCore, err error) {
 	p := owner.Type().Elem()
 	ps, err := schemaOf(p)
 	if err != nil {
@@ -126,10 +126,10 @@ func (a *associationCore) ownerKeyVal(op string) (any, error) {
 		return nil, nilOwner(a.on(op), a.ps.Type)
 	}
 	f := a.ps.fieldByColumn(a.rel.OwnerKey)
-	return fieldOrZero(a.owner, f.Index).Interface(), nil
+	return fieldOrZero(a.owner, f.GoIndex).Interface(), nil
 }
 
-// on names op on this association for an error: "Append on User.Posts".
+// on names op on this association for an error: "Attach on User.Posts".
 func (a *associationCore) on(op string) string {
 	return op + " on " + a.ps.Type.Name() + "." + a.rel.GoName
 }
@@ -145,7 +145,7 @@ func (a *associationCore) targetPKValues(op string, targets []reflect.Value) ([]
 		if !t.IsValid() {
 			return nil, nilTarget(a.on(op), i, a.cs.Type)
 		}
-		vals[i] = fieldOrZero(t, a.cs.PK.Index).Interface()
+		vals[i] = fieldOrZero(t, a.cs.PK.GoIndex).Interface()
 	}
 	return vals, nil
 }
@@ -185,7 +185,7 @@ func linkOwnerKey(op string, kf *Field, p reflect.Type, owner reflect.Value) (an
 	if !owner.IsValid() {
 		return nil, nilOwner(op, p)
 	}
-	fv := fieldOrZero(owner, kf.Index)
+	fv := fieldOrZero(owner, kf.GoIndex)
 	if fv.IsZero() {
 		return nil, fmt.Errorf("orm: %s: the owner has a zero key %q; create it before linking to it", op, kf.Column)
 	}
@@ -201,7 +201,7 @@ func linkKeys(op string, kf *Field, c reflect.Type, targets []reflect.Value) ([]
 		if !t.IsValid() {
 			return nil, nilTarget(op, i, c)
 		}
-		fv := fieldOrZero(t, kf.Index)
+		fv := fieldOrZero(t, kf.GoIndex)
 		if fv.IsZero() {
 			return nil, fmt.Errorf("orm: %s: target %d has a zero key %q; create it before linking it", op, i, kf.Column)
 		}
@@ -237,7 +237,7 @@ func (a *associationCore) setTargets(op string, target reflect.Value, cols []sql
 		if f == nil {
 			continue
 		}
-		if err := assignKey(allocFieldByIndex(target, f.Index), reflect.ValueOf(c.Arg), holdsUUID(f)); err != nil {
+		if err := assignKey(allocFieldByIndex(target, f.GoIndex), reflect.ValueOf(c.Arg), holdsUUID(f)); err != nil {
 			return fmt.Errorf("orm: %s: field %s: %w", a.on(op), f.GoName, err)
 		}
 	}
@@ -249,11 +249,11 @@ func (a *associationCore) setTargets(op string, target reflect.Value, cols []sql
 func (a *associationCore) copyLink(target, row reflect.Value) {
 	for _, c := range a.linkColumns(nil) {
 		if f := a.cs.fieldByColumn(c.Column); f != nil {
-			v := fieldOrZero(row, f.Index)
-			if _, err := target.FieldByIndexErr(f.Index); err != nil && v.IsZero() {
+			v := fieldOrZero(row, f.GoIndex)
+			if _, err := target.FieldByIndexErr(f.GoIndex); err != nil && v.IsZero() {
 				continue // in a nil embedded pointer, which reads as zero
 			}
-			allocFieldByIndex(target, f.Index).Set(v)
+			allocFieldByIndex(target, f.GoIndex).Set(v)
 		}
 	}
 }
@@ -328,8 +328,8 @@ func (a *associationCore) detachSet() []sqlgen.SetClause {
 	return set
 }
 
-// Append links targets to the owner. For many-to-many it inserts junction rows
-// (idempotent, like Attach); for has-many and has-one it points each target's
+// Attach links targets to the owner. For many-to-many it inserts junction rows
+// (idempotent, like the function Attach); for has-many and has-one it points each target's
 // foreign key at the owner. Both sides must already exist: a nil or zero-key
 // owner, or a nil or zero-key target (named by its position), is an error
 // returned before anything is written. For has-many and has-one it also sets the
@@ -338,8 +338,8 @@ func (a *associationCore) detachSet() []sqlgen.SetClause {
 // takes several statements (more links than one statement can bind, or one for each
 // many-to-many link on SQL Server) runs in one transaction on a *liteorm.DB,
 // so a rejected link leaves none of them.
-func (a *Association[P, C]) Append(ctx context.Context, targets ...*C) error {
-	return a.core.link(ctx, "Append", a.core.structs(targets))
+func (a *Association[P, C]) Attach(ctx context.Context, targets ...*C) error {
+	return a.core.link(ctx, "Attach", a.core.structs(targets))
 }
 
 // structs returns the structs of targets, a []*C, with an invalid Value for a nil one.
@@ -406,7 +406,7 @@ func (a *associationCore) link(ctx context.Context, op string, targets []reflect
 	return nil
 }
 
-// Delete detaches the given targets from the owner; it never deletes a target
+// Detach unlinks the given targets from the owner; it never deletes a target
 // row (use Repo.Delete for that). For many-to-many it removes the junction
 // rows; for has-many and has-one it nulls the target's foreign key (only for
 // rows that currently belong to this owner). A nil owner or a nil target (named
@@ -417,25 +417,25 @@ func (a *associationCore) link(ctx context.Context, op string, targets []reflect
 // row has, which takes a query of its own, so that a later Update of the struct leaves the
 // row's link alone. In a caller's transaction the structs keep these values when it is
 // rolled back.
-func (a *Association[P, C]) Delete(ctx context.Context, targets ...*C) error {
-	return a.core.delete(ctx, a.core.structs(targets))
+func (a *Association[P, C]) Detach(ctx context.Context, targets ...*C) error {
+	return a.core.detach(ctx, a.core.structs(targets))
 }
 
-func (a *associationCore) delete(ctx context.Context, targets []reflect.Value) error {
+func (a *associationCore) detach(ctx context.Context, targets []reflect.Value) error {
 	if len(targets) == 0 {
 		return nil
 	}
-	ownerKey, err := a.ownerKeyVal("Delete")
+	ownerKey, err := a.ownerKeyVal("Detach")
 	if err != nil {
 		return err
 	}
 	if a.rel.Kind == RelManyToMany {
 		if i := indexNil(targets); i >= 0 {
-			return nilTarget(a.on("Delete"), i, a.cs.Type)
+			return nilTarget(a.on("Detach"), i, a.cs.Type)
 		}
 		return detach(ctx, a.sess, a.rel.GoName, linkEnds{a.ps.Type, a.cs.Type, a.owner, targets})
 	}
-	pkVals, err := a.targetPKValues("Delete", targets)
+	pkVals, err := a.targetPKValues("Detach", targets)
 	if err != nil {
 		return err
 	}
@@ -501,7 +501,7 @@ func (a *associationCore) targetIDs(targets []reflect.Value) (ids []any, distinc
 	seen := map[any]bool{}
 	ids = make([]any, len(targets))
 	for i, t := range targets {
-		if ids[i], err = norm(fieldOrZero(t, a.cs.PK.Index)); err != nil {
+		if ids[i], err = norm(fieldOrZero(t, a.cs.PK.GoIndex)); err != nil {
 			return nil, 0, err
 		}
 		seen[ids[i]] = true
@@ -535,7 +535,7 @@ func (a *associationCore) linksOf(ctx context.Context, sess liteorm.Session, pks
 		}
 		for i := range got.Len() {
 			row := got.Index(i)
-			id, err := norm(fieldOrZero(row, a.cs.PK.Index))
+			id, err := norm(fieldOrZero(row, a.cs.PK.GoIndex))
 			if err != nil {
 				return nil, err
 			}

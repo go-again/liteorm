@@ -381,6 +381,9 @@ func init() {
 		b := of(sel, t)
 		rows, err := b.query(ctx)
 		return rows, b.readMode(), err
+	}, func(sel any, t reflect.Type) ([]string, error) {
+		q, err := of(sel, t).resolved()
+		return q.OrderBy, err
 	})
 }
 

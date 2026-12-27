@@ -462,9 +462,9 @@ func (g *generator) op(depth int) *op {
 		weight int
 		verb   verb
 	}{
-		{14, ormCreate}, {8, ormCreateBatch}, {4, ormCreateIfAbsent}, {8, ormSave}, {8, ormUpdate}, {5, ormUpdates}, {6, ormDelete},
+		{14, ormCreate}, {8, ormCreateBatch}, {4, ormCreateIfAbsent}, {8, ormSave}, {8, ormUpdate}, {5, ormUpdateOnly}, {6, ormDelete},
 		{3, ormForceDelete}, {4, ormRestore}, {4, ormDeleteMatching}, {4, ormFirstOrCreate}, {2, ormFirstOrInit}, {7, ormUpsert}, {5, ormUpsertBatch},
-		{4, ormGet}, {3, ormGetByKeys}, {8, ormFind}, {4, ormFirst}, {4, ormCount}, {3, ormExists}, {4, ormFindInBatches},
+		{4, ormGet}, {3, ormGetMany}, {8, ormFind}, {4, ormFirst}, {4, ormCount}, {3, ormExists}, {4, ormFindInBatches},
 		{4, queryInsert}, {5, queryInsertMany}, {2, queryInsertIfAbsent}, {4, queryRepoUpdate}, {2, queryRepoDelete}, {2, queryGet}, {3, queryFind},
 		{4, queryUpsert}, {3, queryUpsertMany}, {4, ormBatchIfAbsent}, {4, queryManyIfAbsent}, {7, queryUpdate}, {4, queryUpdateReturning}, {3, queryDelete}, {2, queryDeleteReturning},
 		{8, queryAll}, {3, queryFirst}, {3, queryCount}, {3, queryExists}, {4, queryIter}, {3, queryPluck}, {2, querySum}, {2, queryAvg}, {2, queryMin},
@@ -533,7 +533,7 @@ func (g *generator) op(depth int) *op {
 		if g.chance(3) {
 			paging(100)
 		}
-	case ormUpdates:
+	case ormUpdateOnly:
 		o.rows = []row{g.changedRow(s)}
 		o.update = g.subset(s.pickCols(func(i int, c *column) bool { return !c.pk && !c.noUpdate }))
 		view(1)
@@ -551,7 +551,7 @@ func (g *generator) op(depth int) *op {
 		o.keys = []row{g.key(s)}
 		view(2)
 		paging(20)
-	case ormGetByKeys:
+	case ormGetMany:
 		if len(s.keys) > 1 {
 			o.verb = ormFind
 			break

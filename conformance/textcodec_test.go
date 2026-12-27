@@ -121,18 +121,18 @@ func TestTextCodecColumns(t *testing.T) {
 			if _, err := nodes.Filter(addr.Gt(v4)).Find(ctx); err == nil || !strings.Contains(err.Error(), "order") {
 				t.Errorf("an order of text forms: %v, want an error", err)
 			}
-			if rows, err := nodes.GetByKeys(ctx, a, z); err != nil || len(rows) != 2 {
-				t.Errorf("GetByKeys = %+v, %v", rows, err)
+			if rows, err := nodes.GetMany(ctx, a, z); err != nil || len(rows) != 2 {
+				t.Errorf("GetMany = %+v, %v", rows, err)
 			}
 			joined, err := query.Select[txPort](db).InnerJoin("tx_nodes", "tx_nodes.id = tx_ports.node_id").Filter(node.Eq(a)).All(ctx)
 			if err != nil || len(joined) != 2 || *joined[0].NodeID != a {
 				t.Errorf("a join = %+v, %v; want two ports of a", joined, err)
 			}
 
-			groups, err := orm.Assoc[txNode, txGroup](db, "Groups", &got)
+			groups, err := orm.AssociationOf[txNode, txGroup](db, &got, "Groups")
 			must(err)
 			must(orm.NewRepo[txGroup](db).Create(ctx, &txGroup{ID: txKey{"g"}}))
-			must(groups.Append(ctx, &txGroup{ID: txKey{"g"}}))
+			must(groups.Attach(ctx, &txGroup{ID: txKey{"g"}}))
 			all, err := nodes.Preload("Ports").Preload("Groups").OrderBy(query.Asc(id)).Find(ctx)
 			if err != nil || len(all) != 2 || len(all[0].Ports) != 2 || len(all[1].Ports) != 1 || len(all[0].Groups) != 1 || all[0].Groups[0].ID != (txKey{"g"}) || len(all[1].Groups) != 0 {
 				t.Errorf("preloaded = %+v, %v", all, err)

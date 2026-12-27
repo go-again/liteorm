@@ -81,7 +81,7 @@ err := orm.AutoMigrate[Order](ctx, sess, orm.WithForeignKeys())
 type Order struct {
 	ID         int64
 	CustomerID int64     `orm:"customer_id"`
-	Customer   *Customer `orm:"fk:customer_id,onDelete:cascade"` // or constraint:fk
+	Customer   *Customer `orm:"fk:customer_id,ondelete:cascade"` // or constraint:fk
 }
 ```
 
@@ -128,16 +128,16 @@ Adoption refuses, before touching anything, when the rename would lose track of 
 
 - `orm.LOB` content stores that exist under the previous table's name, or under an empty current table's name — a store is named after the table (`<table>_<column>`), so renaming the table alone would orphan its content. A model whose LOB fields have no store yet adopts normally, and `AutoMigrate` then provisions the stores under the new name;
 - search sidecar tables that exist under the previous table's name, or under an empty current table's name — the FTS5/vec0 tables and their triggers are bound to the table name. Drop them with `orm.DropSearchIndexes`, called with the model as declared under the table name the sidecars belong to (a copy of the model with the previous `TableName()` for the previous table's), adopt, and let `AutoMigrate` provision them again. A model that declares search indexes but has no sidecars yet adopts normally. Either way a newly provisioned sidecar starts empty: it indexes rows written from then on, so fill it from the adopted rows with [`search.Rebuild`](sqlite-search.md#indexing-existing-rows);
-- a polymorphic relation whose type value defaults to the owner's table name, while child rows still carry the old name — pin it with `polymorphicValue:<old name>` on the relation tag and the adoption goes ahead.
+- a polymorphic relation whose type value defaults to the owner's table name, while child rows still carry the old name — pin it with `polymorphicvalue:<old name>` on the relation tag and the adoption goes ahead.
 
 Move those tables with a reviewable migration instead.
 
 ## Inspecting and diffing the live schema
 
-`orm.IntrospectColumns` lists the names and types of the existing columns of a table through the dialect's introspection capability, as `orm.ColumnInfo` values; `orm.IntrospectColumnsFull` fills in each column's nullability, default and primary-key position too. Both return an empty slice for a table that does not exist.
+`orm.IntrospectColumnTypes` lists the names and types of the existing columns of a table through the dialect's introspection capability, as `orm.ColumnInfo` values; `orm.IntrospectColumns` fills in each column's nullability, default and primary-key position too. Both return an empty slice for a table that does not exist. `orm.IntrospectAllColumns` and `orm.IntrospectAllForeignKeys` read every table in one query, as maps by table name. Where a dialect can't tell, each of the `Introspect` functions returns an error that matches `liteorm.ErrUnsupported`; the four dialects of LiteORM can.
 
 ```go
-cols, err := orm.IntrospectColumns(ctx, sess, "users")
+cols, err := orm.IntrospectColumnTypes(ctx, sess, "users")
 for _, c := range cols {
 	fmt.Println(c.Name, c.Type)
 }
@@ -409,7 +409,7 @@ var migrations = []migrate.GoMigration{
 		return users.FindInBatches(ctx, 500, func(batch []User) error {
 			for i := range batch {
 				batch[i].Name = strings.TrimSpace(batch[i].Name)
-				if err := users.Updates(ctx, &batch[i], "name"); err != nil {
+				if err := users.UpdateOnly(ctx, &batch[i], "name"); err != nil {
 					return err
 				}
 			}

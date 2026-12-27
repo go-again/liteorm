@@ -49,7 +49,7 @@ func objectStore[T any](sess liteorm.Session, row *T, field string) (*blobstore.
 	if err != nil {
 		return nil, 0, err
 	}
-	id := reflect.ValueOf(row).Elem().FieldByIndex(b.lf.Index).Int()
+	id := reflect.ValueOf(row).Elem().FieldByIndex(b.lf.GoIndex).Int()
 	if id == 0 {
 		return nil, 0, ErrNotAllocated
 	}

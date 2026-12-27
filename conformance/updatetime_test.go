@@ -50,12 +50,12 @@ func TestInsertKeepsUpdateTime(t *testing.T) {
 	}
 	upsertMany := func(sess liteorm.Session, d *utDoc) error {
 		other := &utDoc{Code: "other"}
-		return docs(sess).UpsertInBatches(ctx, []*utDoc{other, d}, byCode, 0)
+		return docs(sess).UpsertMany(ctx, []*utDoc{other, d}, 0, byCode)
 	}
 	inserts := []step{
 		{"Create", func(sess liteorm.Session, d *utDoc) error { return docs(sess).Create(ctx, d) }, own},
-		{"CreateInBatches", func(sess liteorm.Session, d *utDoc) error {
-			return docs(sess).CreateInBatches(ctx, []*utDoc{{Code: "other"}, d}, 0)
+		{"CreateMany", func(sess liteorm.Session, d *utDoc) error {
+			return docs(sess).CreateMany(ctx, []*utDoc{{Code: "other"}, d}, 0)
 		}, own},
 		{"CreateWithRelations", func(sess liteorm.Session, d *utDoc) error { return docs(sess).CreateWithRelations(ctx, d) }, own},
 		{"Save, zero key", func(sess liteorm.Session, d *utDoc) error { return docs(sess).Save(ctx, d) }, own},
@@ -64,16 +64,16 @@ func TestInsertKeepsUpdateTime(t *testing.T) {
 			return err
 		}, own},
 		{"Upsert", upsert(byCode), own},
-		{"UpsertInBatches", upsertMany, own},
+		{"UpsertMany", upsertMany, own},
 	}
 	updates := []step{ // of the row that exists
 		{"Update", func(sess liteorm.Session, d *utDoc) error { return docs(sess).Update(ctx, d) }, now},
-		{"Updates", func(sess liteorm.Session, d *utDoc) error {
-			return docs(sess).Updates(ctx, d, "name", "updated", "millis")
+		{"UpdateOnly", func(sess liteorm.Session, d *utDoc) error {
+			return docs(sess).UpdateOnly(ctx, d, "name", "updated", "millis")
 		}, now},
 		{"Save", func(sess liteorm.Session, d *utDoc) error { return docs(sess).Save(ctx, d) }, now},
 		{"Upsert", upsert(byCode), now},
-		{"UpsertInBatches", upsertMany, now},
+		{"UpsertMany", upsertMany, now},
 		{"Upsert, DoUpdate", upsert(byCode.DoUpdate("name", "updated", "millis")), now},
 		{"Upsert, Set", upsert(byCode.DoUpdate("name", "millis").Set(updated.ToRaw("?", updated.Proposed()))), own},
 	}

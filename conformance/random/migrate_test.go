@@ -518,7 +518,7 @@ func (m *migration) fork() *migration {
 
 // partly takes over the columns that a failed migration to sh has added.
 func (m *migration) partly(ctx context.Context, sh shape) error {
-	cols, err := orm.IntrospectColumns(ctx, m.db, "rnd_shapes")
+	cols, err := orm.IntrospectColumnTypes(ctx, m.db, "rnd_shapes")
 	if err != nil {
 		return err
 	}

@@ -53,14 +53,14 @@ func TestAssociationClearWithoutSingleKey(t *testing.T) {
 				}
 			}
 			slots := func(i int) *orm.Association[asrShelf, asrSlot] {
-				a, err := orm.Assoc[asrShelf, asrSlot](b.db, "Slots", &shelves[i])
+				a, err := orm.AssociationOf[asrShelf, asrSlot](b.db, &shelves[i], "Slots")
 				if err != nil {
 					t.Fatal(err)
 				}
 				return a
 			}
 			notes := func(i int) *orm.Association[asrShelf, asrNote] {
-				a, err := orm.Assoc[asrShelf, asrNote](b.db, "Notes", &shelves[i])
+				a, err := orm.AssociationOf[asrShelf, asrNote](b.db, &shelves[i], "Notes")
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -82,7 +82,7 @@ func TestAssociationClearWithoutSingleKey(t *testing.T) {
 			}
 			slot := &shelves[1].Slots[0]
 			for name, call := range map[string]func(context.Context, ...*asrSlot) error{
-				"Append": slots(1).Append, "Delete": slots(1).Delete, "Replace": slots(1).Replace,
+				"Attach": slots(1).Attach, "Detach": slots(1).Detach, "Replace": slots(1).Replace,
 			} {
 				if err := call(ctx, slot); err == nil {
 					t.Errorf("%s of a target with a composite key: no error", name)

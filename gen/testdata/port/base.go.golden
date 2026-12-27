@@ -12,7 +12,7 @@ import (
 type Base struct {
 	ID        uint       `orm:"id,pk,autoincrement,omitzero"`
 	TLSMode   string     `orm:"tls_mode"`
-	DeletedAt *time.Time `orm:"deleted_at,index,soft_delete" json:"deleted_at"`
+	DeletedAt *time.Time `orm:"deleted_at,index,softdelete" json:"deleted_at"`
 }
 
 type Alias = Base

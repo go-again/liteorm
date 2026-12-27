@@ -42,8 +42,8 @@ func TestMatchedRowsAllBackends(t *testing.T) {
 			if err := repo.Save(ctx, row); err != nil {
 				t.Errorf("Save of an unchanged row: %v", err)
 			}
-			if err := repo.Updates(ctx, row, "name"); err != nil {
-				t.Errorf("Updates of an unchanged column: %v", err)
+			if err := repo.UpdateOnly(ctx, row, "name"); err != nil {
+				t.Errorf("UpdateOnly of an unchanged column: %v", err)
 			}
 			if err := repo.Restore(ctx, row); err != nil {
 				t.Errorf("Restore of a live row: %v", err)

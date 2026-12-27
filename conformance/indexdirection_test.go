@@ -98,21 +98,21 @@ type (
 		Grp       int64
 		Due       *int64
 		Code      string       `gorm:"type:varchar(20);not null"`
-		DeletedAt sql.NullTime `orm:"deleted_at,soft_delete"`
+		DeletedAt sql.NullTime `orm:"deleted_at,softdelete"`
 	}
 	iddOrm struct {
 		ID        int64
 		Grp       int64        `orm:"grp,index:idd_pair:1"`
 		Due       *int64       `orm:"due,index:idd_pair:2:desc,index::desc"`
 		Code      string       `orm:"code,type:varchar(20),notnull,uniqueindex:idd_code:desc"`
-		DeletedAt sql.NullTime `orm:"deleted_at,soft_delete"`
+		DeletedAt sql.NullTime `orm:"deleted_at,softdelete"`
 	}
 	iddGorm struct {
 		ID        int64
 		Grp       int64        `gorm:"index:idd_pair,priority:1"`
 		Due       *int64       `gorm:"index:idd_pair,priority:2,sort:desc;index:,sort:desc"`
 		Code      string       `gorm:"type:varchar(20);not null;uniqueIndex:idd_code,sort:desc"`
-		DeletedAt sql.NullTime `orm:"deleted_at,soft_delete"`
+		DeletedAt sql.NullTime `orm:"deleted_at,softdelete"`
 	}
 )
 
@@ -278,7 +278,7 @@ func TestReplaceUnrestorableIndex(t *testing.T) {
 				if after := indexKeyRows(t, db, "irp_item"); !slices.EqualFunc(after, before, equalRows) {
 					t.Errorf("the refused call changed the indexes: %v -> %v", before, after)
 				}
-				if cols, err := orm.IntrospectColumns(ctx, db, "irp_item"); err != nil || len(cols) != 3 {
+				if cols, err := orm.IntrospectColumnTypes(ctx, db, "irp_item"); err != nil || len(cols) != 3 {
 					t.Errorf("the refused call changed the columns: %+v, %v", cols, err)
 				}
 				reported := 0

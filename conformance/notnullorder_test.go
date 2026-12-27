@@ -33,7 +33,7 @@ type nnoBeat struct {
 	At        nnoTime    `gorm:"not null;index:nno_who_at,priority:2"`
 	Seen      *time.Time `orm:"seen,notnull,index"`
 	Note      *string    `gorm:"size:40;index"`
-	DeletedAt *time.Time `orm:"deleted_at,soft_delete,notnull"` // stays nullable
+	DeletedAt *time.Time `orm:"deleted_at,softdelete,notnull"` // stays nullable
 }
 
 func (nnoBeat) TableName() string { return "nno_beats" }

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"liteorm.org/orm"
+	"liteorm.org/query"
 )
 
 // rhRow has After hooks that change the key in the struct.
@@ -73,7 +74,7 @@ func TestCreateWithRelationsKeyHook(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			byID := orm.LoadOrderBy("id")
+			byID := orm.LoadOrderBy(query.Asc(query.Col[int64]("id")))
 			albums, err := orm.NewRepo[rhAlbum](b.db).Preload("Tags", byID).Preload("Photos", byID).
 				Preload("Photos.Crops", byID).Preload("Photos.Tags", byID).Find(ctx)
 			if err != nil {

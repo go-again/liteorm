@@ -21,11 +21,11 @@ type (
 	}
 	fkiNoAction struct {
 		ID, UserID int64
-		User       *fkiUser `orm:"fk:user_id,onDelete:no action,onUpdate:NO ACTION"`
+		User       *fkiUser `orm:"fk:user_id,ondelete:no action,onupdate:NO ACTION"`
 	}
 	fkiRestrict struct {
 		ID, UserID int64
-		User       *fkiUser `orm:"fk:user_id,onDelete:restrict,onUpdate:restrict"`
+		User       *fkiUser `orm:"fk:user_id,ondelete:restrict,onupdate:restrict"`
 	}
 	fkiCascade struct {
 		ID, UserID int64
@@ -43,7 +43,7 @@ type (
 	}
 	fkiMixed struct {
 		ID, UserID int64
-		User       *fkiUser `orm:"fk:user_id,onUpdate:cascade"`
+		User       *fkiUser `orm:"fk:user_id,onupdate:cascade"`
 	}
 )
 
@@ -93,7 +93,7 @@ func TestIntrospectForeignKeyActions(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				all, err := orm.IntrospectForeignKeys(ctx, db)
+				all, err := orm.IntrospectAllForeignKeys(ctx, db)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -154,7 +154,7 @@ func TestIntrospectForeignKeyNames(t *testing.T) {
 			execAll(t, db, "CREATE TABLE fkm_areas (region INT NOT NULL, id INT NOT NULL, one INT NOT NULL UNIQUE, PRIMARY KEY (region, id))",
 				"CREATE TABLE fkm_parts (id INT NOT NULL PRIMARY KEY, area INT, region INT, one INT, "+
 					"CONSTRAINT fkm_zone FOREIGN KEY (region, area) REFERENCES fkm_areas (region, id), CONSTRAINT "+string(db.Dialect().QuoteIdent(nil, "fkm Alone"))+" FOREIGN KEY (one) REFERENCES fkm_areas (one))")
-			all, err := orm.IntrospectForeignKeys(t.Context(), db)
+			all, err := orm.IntrospectAllForeignKeys(t.Context(), db)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -202,7 +202,7 @@ func TestIntrospectForeignKeyShapes(t *testing.T) {
 		"SELECT 'c', 'x', 'p', 'id', 'CASCADE', 'SET NULL'":         acts,
 		"SELECT 'c', 'x', 'p', 'id', 'CASCADE', 'SET NULL', 'fk_x'": named,
 	} {
-		all, err := orm.IntrospectForeignKeys(t.Context(), liteorm.New(db.Querier(), foreignKeyShape{sqliteForwarder{db.Dialect()}, query}))
+		all, err := orm.IntrospectAllForeignKeys(t.Context(), liteorm.New(db.Querier(), foreignKeyShape{sqliteForwarder{db.Dialect()}, query}))
 		if err != nil || !slices.Equal(all["c"], []orm.ForeignKey{want}) {
 			t.Errorf("%s: %+v, %v; want %+v", query, all, err, want)
 		}
@@ -215,7 +215,7 @@ func TestIntrospectForeignKeyWithoutColumn(t *testing.T) {
 	db := liveBackends(t)[0].db
 	execAll(t, db, "CREATE TABLE p (a INTEGER, b INTEGER, PRIMARY KEY (b, a))",
 		"CREATE TABLE c (x INTEGER, y INTEGER, z INTEGER REFERENCES gone, FOREIGN KEY (x, y) REFERENCES p ON DELETE CASCADE)")
-	all, err := orm.IntrospectForeignKeys(t.Context(), db)
+	all, err := orm.IntrospectAllForeignKeys(t.Context(), db)
 	if err != nil {
 		t.Fatal(err)
 	}

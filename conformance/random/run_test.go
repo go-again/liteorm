@@ -109,7 +109,7 @@ func (st *state) ambiguous(o *op) bool {
 
 // writes tells whether the conditions of o go into a statement that changes rows.
 func (o *op) writes() bool {
-	return slices.Contains([]verb{ormSave, ormUpdate, ormUpdates, ormDelete, ormForceDelete, ormRestore, ormDeleteMatching,
+	return slices.Contains([]verb{ormSave, ormUpdate, ormUpdateOnly, ormDelete, ormForceDelete, ormRestore, ormDeleteMatching,
 		queryUpdate, queryUpdateReturning, queryDelete, queryDeleteReturning}, o.verb)
 }
 

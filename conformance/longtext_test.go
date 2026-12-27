@@ -78,7 +78,7 @@ func TestLongTextOfCodec(t *testing.T) {
 			if ch, err := orm.Diff[ltDoc](ctx, b.db); err != nil || !ch.Empty() {
 				t.Errorf("Diff of the table just made: %+v, %v", ch, err)
 			}
-			cols, err := orm.IntrospectColumnsFull(ctx, b.db, "lt_docs")
+			cols, err := orm.IntrospectColumns(ctx, b.db, "lt_docs")
 			if err != nil {
 				t.Fatal(err)
 			}

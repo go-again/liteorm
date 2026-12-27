@@ -66,7 +66,7 @@ func TestStrictScanAllBackends(t *testing.T) {
 				if err := orm.NewRepo[shelfBook](db).Create(ctx, &shelfBook{ShelfID: s.ID, Title: "b"}); err != nil {
 					t.Fatal(err)
 				}
-				if err := orm.Attach(ctx, db, "Tags", &s, &tag); err != nil {
+				if err := orm.Attach(ctx, db, &s, "Tags", &tag); err != nil {
 					t.Fatal(err)
 				}
 

@@ -74,9 +74,9 @@ func TestNullIntoCodecFieldAllBackends(t *testing.T) {
 			if err := query.NewRepo[stopRow](db).Insert(ctx, &stop); err != nil {
 				t.Fatal(err)
 			}
-			times, err := orm.Assoc[stopRoute, stopTime](db, "Times", &route)
+			times, err := orm.AssociationOf[stopRoute, stopTime](db, &route, "Times")
 			if err == nil {
-				err = times.Append(ctx, &stopTime{ID: stop.ID})
+				err = times.Attach(ctx, &stopTime{ID: stop.ID})
 			}
 			if err != nil {
 				t.Fatal(err)

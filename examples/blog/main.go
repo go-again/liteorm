@@ -226,11 +226,11 @@ func seed(ctx context.Context, db *liteorm.DB) error {
 		if len(drafts[i].tags) == 0 {
 			continue
 		}
-		rel, err := orm.Assoc[Post, Tag](db, "Tags", &drafts[i].post)
+		rel, err := orm.AssociationOf[Post, Tag](db, &drafts[i].post, "Tags")
 		if err != nil {
 			return err
 		}
-		if err := rel.Append(ctx, drafts[i].tags...); err != nil {
+		if err := rel.Attach(ctx, drafts[i].tags...); err != nil {
 			return err
 		}
 	}

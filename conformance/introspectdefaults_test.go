@@ -44,15 +44,15 @@ func TestIntrospectedDefaults(t *testing.T) {
 			}
 			execAll(t, db, ddl+")")
 
-			one, err := orm.IntrospectColumnsFull(ctx, db, table)
+			one, err := orm.IntrospectColumns(ctx, db, table)
 			if err != nil {
 				t.Fatal(err)
 			}
-			every, ok, err := orm.IntrospectAllColumnsFull(ctx, db)
-			if err != nil || !ok {
-				t.Fatalf("IntrospectAllColumnsFull = %v, %v", ok, err)
+			every, err := orm.IntrospectAllColumns(ctx, db)
+			if err != nil {
+				t.Fatal(err)
 			}
-			for from, cols := range map[string][]orm.ColumnInfo{"IntrospectColumnsFull": one, "IntrospectAllColumnsFull": every[table]} {
+			for from, cols := range map[string][]orm.ColumnInfo{"IntrospectColumns": one, "IntrospectAllColumns": every[table]} {
 				seen := 0
 				for _, c := range cols {
 					w, exact := want[c.Name]

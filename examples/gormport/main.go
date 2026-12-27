@@ -46,7 +46,7 @@ type PortedUser struct {
 	IsAdmin   bool       `orm:"is_admin,default:false,omitzero"`
 	CreatedAt time.Time  `orm:"created_at,autocreatetime"`
 	UpdatedAt time.Time  `orm:"updated_at,autoupdatetime"`
-	DeletedAt *time.Time `orm:"deleted_at,soft_delete"`
+	DeletedAt *time.Time `orm:"deleted_at,softdelete"`
 }
 
 func (PortedUser) TableName() string { return "users" }

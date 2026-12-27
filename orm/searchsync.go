@@ -132,7 +132,7 @@ func syncSearchRow(ctx context.Context, sess liteorm.Session, mv reflect.Value, 
 		if spec.Kind != dialect.SearchVector || spec.Sync != dialect.SearchSyncHooks {
 			continue // trigger-synced (or non-vector) indexes maintain themselves
 		}
-		kv, err := held.FieldByIndexErr(s.PK.Index)
+		kv, err := held.FieldByIndexErr(s.PK.GoIndex)
 		if err != nil {
 			continue // the key sits in a nil embedded pointer: no row to sync
 		}
@@ -181,7 +181,7 @@ func syncSearchDelete(ctx context.Context, sess liteorm.Session, s *Schema, rv r
 	if !ok {
 		return nil
 	}
-	kv, err := rv.FieldByIndexErr(s.PK.Index)
+	kv, err := rv.FieldByIndexErr(s.PK.GoIndex)
 	if err != nil {
 		return nil // the key sits in a nil embedded pointer: no row to remove
 	}

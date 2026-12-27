@@ -22,7 +22,7 @@ type idFlag struct {
 	Slug      string       `gorm:"size:40;uniqueIndex:ux_id_flag_pair"`
 	Tag       string       `gorm:"size:40;uniqueIndex:ux_id_flag_tag,includeDeleted"`
 	Note      string       `orm:"note,size:40"`
-	DeletedAt sql.NullTime `orm:"deleted_at,soft_delete"`
+	DeletedAt sql.NullTime `orm:"deleted_at,softdelete"`
 }
 
 func (idFlag) TableName() string { return "id_flags" }
@@ -35,7 +35,7 @@ type idFlagLive struct {
 	Slug      string       `orm:"slug,size:40,uniqueindex:ux_id_flag_pair"`
 	Tag       string       `orm:"tag,size:40,uniqueindex:ux_id_flag_tag"`
 	Note      string       `orm:"note,size:40"`
-	DeletedAt sql.NullTime `orm:"deleted_at,soft_delete"`
+	DeletedAt sql.NullTime `orm:"deleted_at,softdelete"`
 }
 
 func (idFlagLive) TableName() string { return "id_flags" }

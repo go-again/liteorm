@@ -65,7 +65,7 @@ func TestEmitMigrationRoundTrip(t *testing.T) {
 	}
 
 	// The price column now exists, and the model no longer diffs.
-	cols, err := orm.IntrospectColumns(ctx, db, "gadgets")
+	cols, err := orm.IntrospectColumnTypes(ctx, db, "gadgets")
 	if err != nil {
 		t.Fatal(err)
 	}

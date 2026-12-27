@@ -19,8 +19,8 @@ type Event[T any] struct {
 	Sess  liteorm.Session // the session the operation runs on: a transaction when it runs in one
 	Model *T              // the model being written or read, or the part of it that a hook of an embedded struct is for; a Before hook's changes to it are written
 	// Columns is the set of columns the write touches — the resolved write set
-	// after any Select/Omit. It is populated on the create and update paths
-	// (Create, Update, Upsert, CreateInBatches, UpsertInBatches, CreateWithRelations, and
+	// after any Only/Omit. It is populated on the create and update paths
+	// (Create, Update, Upsert, CreateMany, UpsertMany, CreateWithRelations, and
 	// Restore's soft-delete column followed by its autoupdatetime columns) so a hook can see what is being
 	// written, and is nil on read and delete hooks. It is read-only advisory:
 	// mutating it does not change which columns are written.
@@ -52,8 +52,8 @@ type Event[T any] struct {
 // Before/AfterCreate / Before/AfterUpdate); AfterFind fires after a read
 // hydrates a row, on the orm repository read paths and in the loads of relations.
 type (
-	// BeforeCreateHook fires before a row is inserted (Create, CreateInBatches,
-	// CreateWithRelations, Upsert, UpsertInBatches, and the insert of Save and
+	// BeforeCreateHook fires before a row is inserted (Create, CreateMany,
+	// CreateWithRelations, Upsert, UpsertMany, and the insert of Save and
 	// FirstOrCreate), after BeforeSave.
 	BeforeCreateHook[T any] interface {
 		BeforeCreate(ctx context.Context, ev *Event[T]) error
@@ -62,7 +62,7 @@ type (
 	AfterCreateHook[T any] interface {
 		AfterCreate(ctx context.Context, ev *Event[T]) error
 	}
-	// BeforeUpdateHook fires before a row is updated (Update, Updates, Restore
+	// BeforeUpdateHook fires before a row is updated (Update, UpdateOnly, Restore
 	// and the update of Save), after BeforeSave.
 	BeforeUpdateHook[T any] interface {
 		BeforeUpdate(ctx context.Context, ev *Event[T]) error
@@ -91,7 +91,7 @@ type (
 	AfterSaveHook[T any] interface {
 		AfterSave(ctx context.Context, ev *Event[T]) error
 	}
-	// AfterFindHook fires after a read hydrates a row (Get, GetByKeys, First,
+	// AfterFindHook fires after a read hydrates a row (Get, GetMany, First,
 	// Find, FindInBatches, and a row FirstOrCreate or FirstOrInit finds), and for each
 	// related row that Load, LoadPath or a Preloader reads.
 	//

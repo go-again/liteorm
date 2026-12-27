@@ -6,7 +6,7 @@ For exhaustive API detail, see the reference at [pkg.go.dev/liteorm.org/orm](htt
 
 ## Opting in
 
-Add a timestamp field tagged `soft_delete`. It must be a nullable time — `sql.NullTime`, `*time.Time`, `sql.Null[time.Time]`, or the like of a type of your own such as `*LocalTime` with `type LocalTime time.Time` — null while the row is live, set to the deletion time once it's soft-deleted. Any other type, a plain `time.Time` included, is a schema error, as is a [codec](field-codecs.md) on the field: a plain `time.Time` would insert its zero value instead of NULL, so every new row would read as deleted.
+Add a timestamp field tagged `softdelete`. It must be a nullable time — `sql.NullTime`, `*time.Time`, `sql.Null[time.Time]`, or the like of a type of your own such as `*LocalTime` with `type LocalTime time.Time` — null while the row is live, set to the deletion time once it's soft-deleted. Any other type, a plain `time.Time` included, is a schema error, as is a [codec](field-codecs.md) on the field: a plain `time.Time` would insert its zero value instead of NULL, so every new row would read as deleted.
 
 ```go
 import "database/sql"
@@ -15,19 +15,19 @@ type Post struct {
 	ID        int64
 	Title     string
 	Slug      string       `orm:"slug,unique"`
-	DeletedAt sql.NullTime `orm:"deleted_at,soft_delete"`
+	DeletedAt sql.NullTime `orm:"deleted_at,softdelete"`
 }
 
 func (Post) TableName() string { return "posts" }
 ```
 
-A field of type `gorm.DeletedAt`, the one in an embedded `gorm.Model` included, needs no tag: its type opts the model in. LiteORM knows the type by its name and doesn't depend on gorm. `soft_delete:false` on the field, `softDelete:false` in a gorm tag, makes it an ordinary column, so that `Delete` removes the row.
+A field of type `gorm.DeletedAt`, the one in an embedded `gorm.Model` included, needs no tag: its type opts the model in. LiteORM knows the type by its name and doesn't depend on gorm. `softdelete:false` on the field, `softDelete:false` in a gorm tag, makes it an ordinary column, so that `Delete` removes the row.
 
 These are schema errors, because it isn't clear what a delete should do:
 
 - two soft-delete columns in one model;
 - a `gorm.DeletedAt` with a `zeroValue:` in its tag, which marks live rows with a time instead of `NULL`;
-- another type that changes gorm's queries or deletes, through a `QueryClauses` or `DeleteClauses` method, such as the numeric `DeletedAt` of `gorm.io/plugin/soft_delete`. With `soft_delete:false` it is an ordinary column, and the conditions on it are yours to write. The same goes for a type that changes gorm's updates or inserts, through `UpdateClauses` or `CreateClauses`, such as the [version of `gorm.io/plugin/optimisticlock`](from-gorm.md#whats-different-and-why).
+- another type that changes gorm's queries or deletes, through a `QueryClauses` or `DeleteClauses` method, such as the numeric `DeletedAt` of `gorm.io/plugin/soft_delete`. With `softdelete:false` it is an ordinary column, and the conditions on it are yours to write. The same goes for a type that changes gorm's updates or inserts, through `UpdateClauses` or `CreateClauses`, such as the [version of `gorm.io/plugin/optimisticlock`](from-gorm.md#whats-different-and-why).
 
 In JSON a `*time.Time` is `null` or the time, while a `sql.NullTime` is an object with the fields `Time` and `Valid`, so prefer the pointer in a model you marshal.
 
@@ -35,7 +35,7 @@ That single field changes the behavior of `Delete`, of every read on the model's
 
 ## Deleting and the default scope
 
-`Delete` on a soft-delete model issues an `UPDATE` that stamps the timestamp column — it does not remove the row — and sets the struct's soft-delete field to the same deletion time, so the value you hold reads as deleted and the `AfterDelete` hook sees the stamp. By default, reads then exclude that row: `Find`, `Get`, and the repository's other reads only see rows whose delete timestamp is null. Relation reads do the same: when the model is the target of a relation, `orm.Load`, `orm.LoadPath`, and an `Assoc` handle's `Count` skip its soft-deleted rows, and `orm.LoadIncludeDeleted()` includes them in a load. A repository's scope doesn't carry into a load: comments loaded for posts read through `posts.IncludeDeleted()` still skip deleted comments unless you pass `orm.LoadIncludeDeleted()`. The `Assoc` writes act on links rather than live rows, so `Clear`, `Delete` and `Replace` detach soft-deleted children too.
+`Delete` on a soft-delete model issues an `UPDATE` that stamps the timestamp column — it does not remove the row — and sets the struct's soft-delete field to the same deletion time, so the value you hold reads as deleted and the `AfterDelete` hook sees the stamp. By default, reads then exclude that row: `Find`, `Get`, and the repository's other reads only see rows whose delete timestamp is null. Relation reads do the same: when the model is the target of a relation, `orm.Load`, `orm.LoadPath`, and an `AssociationOf` handle's `Count` skip its soft-deleted rows, and `orm.LoadIncludeDeleted()` includes them in a load. A repository's scope doesn't carry into a load: comments loaded for posts read through `posts.IncludeDeleted()` still skip deleted comments unless you pass `orm.LoadIncludeDeleted()`. The `AssociationOf` writes act on links rather than live rows, so `Clear`, `Detach` and `Replace` detach soft-deleted children too.
 
 ```go
 posts := orm.NewRepo[Post](db)
@@ -100,7 +100,7 @@ posts.Restore(ctx, &p) // un-delete: deleted_at back to NULL, row live again
 
 ## Foreign keys see no delete
 
-To the database a soft delete is an `UPDATE` of a time column, so a [foreign key](indexes-constraints.md#what-happens-to-the-referring-rows) to the row neither refuses it nor does what its `onDelete:` says: the referring rows stay as they are, and refer to a row that reads leave out. Soft-delete them in the same transaction if they should go too, for which `DeleteMatching` is made:
+To the database a soft delete is an `UPDATE` of a time column, so a [foreign key](indexes-constraints.md#what-happens-to-the-referring-rows) to the row neither refuses it nor does what its `ondelete:` says: the referring rows stay as they are, and refer to a row that reads leave out. Soft-delete them in the same transaction if they should go too, for which `DeleteMatching` is made:
 
 ```go
 err := liteorm.Transaction(ctx, db, func(tx *liteorm.Tx) error {
@@ -138,7 +138,7 @@ err := posts.Upsert(ctx, &Post{Title: "Iterators, revisited", Slug: "iterators-a
 
 This behavior comes from how `AutoMigrate` emits the index, so models you migrate with it get the fix automatically. See [migrations](migrations.md) for more on how schema is created and kept in sync.
 
-A table whose unique index predates soft delete — created before the model gained its `soft_delete` column, or by another tool — keeps that **full** unique index: `AutoMigrate` doesn't add a second unique index on the same columns or, unless asked, drop the old one. On such a table a soft-deleted value is not reusable. `AutoMigrate` logs a warning that says so, `orm.WithReplaceChangedIndexes()` makes it replace the full index with the one over live rows, and `orm.GenerateMigration` emits the same `DROP INDEX` + `CREATE UNIQUE INDEX ... WHERE deleted_at IS NULL` for review; see [changed indexes](migrations.md#changed-indexes).
+A table whose unique index predates soft delete — created before the model gained its `softdelete` column, or by another tool — keeps that **full** unique index: `AutoMigrate` doesn't add a second unique index on the same columns or, unless asked, drop the old one. On such a table a soft-deleted value is not reusable. `AutoMigrate` logs a warning that says so, `orm.WithReplaceChangedIndexes()` makes it replace the full index with the one over live rows, and `orm.GenerateMigration` emits the same `DROP INDEX` + `CREATE UNIQUE INDEX ... WHERE deleted_at IS NULL` for review; see [changed indexes](migrations.md#changed-indexes).
 
 ### Keeping the value of a deleted row taken
 
@@ -150,7 +150,7 @@ type Post struct {
 	Slug      string       `orm:"slug,uniqueindex::includedeleted"` // ux_posts_slug
 	Site      int64        `orm:"site,uniqueindex:ux_posts_path:1:includedeleted"`
 	Path      string       `orm:"path,uniqueindex:ux_posts_path:2"`
-	DeletedAt sql.NullTime `orm:"deleted_at,soft_delete"`
+	DeletedAt sql.NullTime `orm:"deleted_at,softdelete"`
 }
 ```
 

@@ -39,23 +39,23 @@ func TestINListsAreChunkedUnderBindLimit(t *testing.T) {
 		{"Load polymorphic", func(s *recordSession) error { return Load[elAuthor, elToy](ctx, s, authors, "Toys") }},
 		{"Load many-to-many", func(s *recordSession) error { return Load[elAuthor, elTag](ctx, s, authors, "Tags") }},
 		{"LoadPath", func(s *recordSession) error { return LoadPath(ctx, s, authors, "Posts") }},
-		{"GetByKeys", func(s *recordSession) error {
-			_, err := NewRepo[elAuthor](s).GetByKeys(ctx, keys...)
+		{"GetMany", func(s *recordSession) error {
+			_, err := NewRepo[elAuthor](s).GetMany(ctx, keys...)
 			return err
 		}},
-		{"Association.Append", func(s *recordSession) error {
-			a, err := Assoc[elAuthor, elPost](s, "Posts", owner)
+		{"Association.Attach", func(s *recordSession) error {
+			a, err := AssociationOf[elAuthor, elPost](s, owner, "Posts")
 			if err != nil {
 				return err
 			}
-			return a.Append(ctx, posts...)
+			return a.Attach(ctx, posts...)
 		}},
-		{"Association.Delete", func(s *recordSession) error {
-			a, err := Assoc[elAuthor, elPost](s, "Posts", owner)
+		{"Association.Detach", func(s *recordSession) error {
+			a, err := AssociationOf[elAuthor, elPost](s, owner, "Posts")
 			if err != nil {
 				return err
 			}
-			return a.Delete(ctx, posts...)
+			return a.Detach(ctx, posts...)
 		}},
 	}
 	for _, c := range cases {

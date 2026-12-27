@@ -106,7 +106,7 @@ func TestCreateWithRelationsChecks(t *testing.T) {
 		}()), "crTeam.Rooms[0].Pets[0]: this crPet is in the graph already"},
 		"key of another type":     {NewRepo[crCoded](sess).CreateWithRelations(ctx, &crCoded{Code: "x", Rooms: []crRoom{{}}}), "crCoded.Rooms[0]: field TeamID: a int8 cannot hold the string key x"},
 		"foreign key not written": {NewRepo[crLocked](sess).CreateWithRelations(ctx, &crLocked{Notes: []crNote{{}}}), `crLocked.Notes[0]: an insert doesn't write the foreign key "locked_id"`},
-		"Select":                  {teams.Select("Name").CreateWithRelations(ctx, &crTeam{}), "use Omit"},
+		"Only":                    {teams.Only("Name").CreateWithRelations(ctx, &crTeam{}), "use Omit"},
 		"nested Omit":             {teams.Omit("Members.Pets").CreateWithRelations(ctx, team), `no field or column "Members.Pets"`},
 	} {
 		if tc.err == nil || !strings.Contains(tc.err.Error(), tc.want) {

@@ -12,7 +12,7 @@ type upsertDeleted struct {
 	ID        int64      `orm:"id,pk"`
 	Slug      string     `orm:"slug,size:40,unique"`
 	Title     string     `orm:"title"`
-	DeletedAt *time.Time `orm:"deleted_at,soft_delete"`
+	DeletedAt *time.Time `orm:"deleted_at,softdelete"`
 }
 
 func (upsertDeleted) TableName() string { return "upsert_deleted" }

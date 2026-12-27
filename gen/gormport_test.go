@@ -62,7 +62,7 @@ func TestPortGormContent(t *testing.T) {
 		{"Ignore", "-:all", false, "-"},
 		{"Cache", "-:migration", false, "cache,nomigrate"},
 		{"CacheKey", "-:migration;size:64", false, "cache_key,nomigrate,size:64"},
-		{"DeletedAt", "", true, "deleted_at,soft_delete"},
+		{"DeletedAt", "", true, "deleted_at,softdelete"},
 		// a field whose gorm tag reduces to just the default column → no tag.
 		{"Title", "column:title", false, "title"},
 		{"Tags", "column:tags;serializer:json", false, "tags,codec:json"},
@@ -184,8 +184,8 @@ func TestPortSource(t *testing.T) {
 		"`orm:\"id,pk,omitzero\"`", // uint id → pk (autoincrement is implicit for int pk)
 		"`orm:\"email,uniqueindex::includedeleted,notnull\" json:\"email\"`", // gorm→orm, json preserved
 		"`orm:\"name,size:255\"`",
-		"DeletedAt *time.Time",                 // type rewritten
-		"orm:\"deleted_at,index,soft_delete\"", // tag gains soft_delete
+		"DeletedAt *time.Time",                // type rewritten
+		"orm:\"deleted_at,index,softdelete\"", // tag gains softdelete
 		"`orm:\"m2m:user_roles\"`",
 	}
 	for _, w := range wants {
@@ -958,7 +958,7 @@ type Gadget struct {
 	}
 	s := strings.Join(strings.Fields(string(out)), " ")
 	for _, w := range []string{
-		"Gone *time.Time `orm:\"gone,soft_delete\"`",
+		"Gone *time.Time `orm:\"gone,softdelete\"`",
 		"func (Widget) TableName() string { return \"widgets\" }",
 	} {
 		if !strings.Contains(s, w) {
@@ -1010,7 +1010,7 @@ func TestPortSourceGormModel(t *testing.T) {
 	}
 	var got []string
 	for _, f := range s.Fields {
-		got = append(got, f.Column+" "+model.FieldByIndex(f.Index).Type.String())
+		got = append(got, f.Column+" "+model.FieldByIndex(f.GoIndex).Type.String())
 	}
 	if want := []string{"id uint", "created_at time.Time", "updated_at time.Time", "deleted_at *time.Time", "key string"}; !slices.Equal(got, want) {
 		t.Errorf("columns %q, want %q", got, want)
@@ -1423,7 +1423,7 @@ func TestPortSourceNonColumnFields(t *testing.T) {
 		"Home":     `orm:"embedded,embeddedprefix:home_"`,
 		"Info":     `orm:"info,codec:json"`,
 		"Company":  `orm:"fk:CompanyID,references:ID"`,
-		"Employer": `orm:"onDelete:cascade,fk:api_user_id"`,
+		"Employer": `orm:"ondelete:cascade,fk:api_user_id"`,
 	}
 	for field, w := range want {
 		if got := tags[field]; got != w {
@@ -2012,12 +2012,12 @@ func TestPortDeletedAtOmitEmpty(t *testing.T) {
 // TestPortDeletedAtOff: a gorm.DeletedAt whose soft delete the tag turns off is an ordinary
 // column to orm, before the port and after it.
 func TestPortDeletedAtOff(t *testing.T) {
-	src := "package models\n\ntype A struct {\n\tID uint\n\tKey string `gorm:\"uniqueIndex\"`\n\tDeletedAt gorm.DeletedAt `gorm:\"index;softDelete:false\"`\n}\n\ntype B struct {\n\tID uint\n\tKey string `gorm:\"uniqueIndex\"`\n\tDeletedAt gorm.DeletedAt `orm:\"deleted_at,soft_delete:false\"`\n}\n"
+	src := "package models\n\ntype A struct {\n\tID uint\n\tKey string `gorm:\"uniqueIndex\"`\n\tDeletedAt gorm.DeletedAt `gorm:\"index;softDelete:false\"`\n}\n\ntype B struct {\n\tID uint\n\tKey string `gorm:\"uniqueIndex\"`\n\tDeletedAt gorm.DeletedAt `orm:\"deleted_at,softdelete:false\"`\n}\n"
 	out, _, err := PortSource([]byte(src))
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"*time.Time `orm:\"deleted_at,index\"`", "*time.Time `orm:\"deleted_at,soft_delete:false\"`"} {
+	for _, want := range []string{"*time.Time `orm:\"deleted_at,index\"`", "*time.Time `orm:\"deleted_at,softdelete:false\"`"} {
 		if !strings.Contains(string(out), want) {
 			t.Errorf("missing %s in\n%s", want, out)
 		}
@@ -2042,7 +2042,7 @@ func TestPortSourceConstraints(t *testing.T) {
 		"}\n"
 	tags, out := portedTags(t, src, "Post")
 	for field, want := range map[string]string{
-		"A": "onDelete:set null,onUpdate:cascade", "B": "onDelete:set null", "C": "constraint:fk", "D": "constraint:-", "Tags": "onDelete:cascade",
+		"A": "ondelete:set null,onupdate:cascade", "B": "ondelete:set null", "C": "constraint:fk", "D": "constraint:-", "Tags": "ondelete:cascade",
 	} {
 		if !strings.Contains(tags[field], want) || strings.Contains(tags[field], "fk_post") {
 			t.Errorf("field %s: tag %s, want %s in it\n%s", field, tags[field], want, out)

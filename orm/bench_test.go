@@ -103,7 +103,7 @@ func BenchmarkCreateInBatches(b *testing.B) {
 			ctx, repo := context.Background(), NewRepo[benchDoc](keySession{d, len(docs)})
 			b.ReportAllocs()
 			for b.Loop() {
-				if err := repo.CreateInBatches(ctx, docs, 0); err != nil {
+				if err := repo.CreateMany(ctx, docs, 0); err != nil {
 					b.Fatal(err)
 				}
 			}

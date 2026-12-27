@@ -11,7 +11,7 @@ type stampedOnCreate struct {
 	ID        int64      `orm:"id,pk,auto"`
 	Changed   int64      `gorm:"column:changed;autoUpdateTime;<-:create"`
 	Seen      int64      `gorm:"column:seen;autoUpdateTime"`
-	DeletedAt *time.Time `orm:"deleted_at,soft_delete"`
+	DeletedAt *time.Time `orm:"deleted_at,softdelete"`
 }
 
 func (stampedOnCreate) TableName() string { return "stamped_on_create" }

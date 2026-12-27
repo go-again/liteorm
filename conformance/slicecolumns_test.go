@@ -113,7 +113,7 @@ func TestSliceFieldsGetArrayColumns(t *testing.T) {
 			if err == nil || !strings.HasPrefix(err.Error(), "orm: model scOddBytes: field Sum: ") || !strings.Contains(err.Error(), "type:") {
 				t.Errorf("AutoMigrate of a [4]byte = %v, want an error that names the field", err)
 			}
-			if cols, err := orm.IntrospectColumns(ctx, db, "sc_odd"); len(cols) > 0 {
+			if cols, err := orm.IntrospectColumnTypes(ctx, db, "sc_odd"); len(cols) > 0 {
 				t.Errorf("the table was created: %v, %v", cols, err)
 			}
 			execAll(t, db, "CREATE TABLE sc_odd (id BIGSERIAL PRIMARY KEY, sum SMALLINT[] NOT NULL)")

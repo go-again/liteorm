@@ -41,7 +41,7 @@ func WriteFrom[T any](ctx context.Context, sess liteorm.Session, row *T, field s
 		return 0, err
 	}
 	rv := reflect.ValueOf(row).Elem()
-	fv := rv.FieldByIndex(b.lf.Index)
+	fv := rv.FieldByIndex(b.lf.GoIndex)
 	fresh := fv.Int() == 0
 	id, err := ensure[T](ctx, sess, st, rv, b, createOpts...)
 	if err != nil {
@@ -70,7 +70,7 @@ func deallocate[T any](ctx context.Context, sess liteorm.Session, c creator, rv 
 	if err := detached(ctx, func(ctx context.Context) error { return persistID[T](ctx, sess, rv, b, 0) }); err != nil {
 		return fmt.Errorf("lob: clear object id: %w", err)
 	}
-	fv := rv.FieldByIndex(b.lf.Index)
+	fv := rv.FieldByIndex(b.lf.GoIndex)
 	fv.SetInt(0)
 	err := detached(ctx, func(ctx context.Context) error { return c.Delete(ctx, id) })
 	if err == nil {

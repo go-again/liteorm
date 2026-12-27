@@ -14,7 +14,7 @@ type ucSoft struct {
 	Tenant    int64  `orm:"tenant,uniqueindex:uc_soft_pair"`
 	Code      string `orm:"code,uniqueindex:uc_soft_pair"`
 	Name      string
-	DeletedAt sql.NullTime `orm:"deleted_at,soft_delete"`
+	DeletedAt sql.NullTime `orm:"deleted_at,softdelete"`
 }
 
 type ucAll struct {
@@ -22,7 +22,7 @@ type ucAll struct {
 	Email     string       `orm:"email,uniqueindex::includedeleted"`
 	Tenant    int64        `orm:"tenant,uniqueindex:uc_all_pair,uniqueindex:uc_all_live"`
 	Code      string       `orm:"code,uniqueindex:uc_all_pair:includedeleted,uniqueindex:uc_all_live"`
-	DeletedAt sql.NullTime `orm:"deleted_at,soft_delete"`
+	DeletedAt sql.NullTime `orm:"deleted_at,softdelete"`
 }
 
 type ucHard struct {

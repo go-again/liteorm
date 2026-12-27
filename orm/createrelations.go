@@ -33,13 +33,13 @@ import (
 // "Flag.Segments[1].Constraints[0]". The create hooks fire for each row inserted, before
 // its children exist, and a Before hook sees the key of its owner. A hook-synced search
 // index (see SyncHooks) of any of the rows is written in the same transaction. For large
-// lists, name the field in Omit and use CreateInBatches.
+// lists, name the field in Omit and use CreateMany.
 //
 // A struct reached twice through the same pointer is one row: a many-to-many target is
 // linked each time, and a second owner for a has-many or has-one child is an error.
 //
 // Omit leaves out columns and relation fields of v; those of its related rows can't be
-// named. Select is an error.
+// named. Only is an error.
 //
 // On a *liteorm.DB a failure leaves no row written, and the structs get back the primary
 // and foreign keys they had before the call. In a caller's transaction the caller decides
@@ -57,8 +57,8 @@ func (r *repoCore) createWithRelations(ctx context.Context, v any) error {
 	if err != nil {
 		return err
 	}
-	if len(r.selectCols) > 0 {
-		return fmt.Errorf("orm: %s: Select names the columns of a single row; use Omit to leave out a column or relation of %s", verb, r.model)
+	if r.onlyCols != nil {
+		return fmt.Errorf("orm: %s: Only names the columns of a single row; use Omit to leave out a column or relation of %s", verb, r.model)
 	}
 	s, err := r.schema()
 	if err != nil {
@@ -125,9 +125,9 @@ type graphRow struct {
 // when f sits in a nil embedded pointer.
 func (r *graphRow) key(f *Field) reflect.Value {
 	if r.stored.IsValid() {
-		return fieldOrZero(r.stored, f.Index)
+		return fieldOrZero(r.stored, f.GoIndex)
 	}
-	return fieldOrZero(r.rv, f.Index)
+	return fieldOrZero(r.rv, f.GoIndex)
 }
 
 // graphLink is the junction rows of one many-to-many field.
@@ -157,7 +157,7 @@ func (g *graphInsert) related(row *graphRow, rel *Relation) (rvs []reflect.Value
 	if row == g.root && slices.Contains(g.omit, rel.GoName) {
 		return nil, nil, nil
 	}
-	fv, err := row.rv.FieldByIndexErr(rel.Index)
+	fv, err := row.rv.FieldByIndexErr(rel.GoIndex)
 	if err != nil || !holdsRelated(fv) {
 		return nil, nil, nil
 	}
@@ -264,7 +264,7 @@ func (g *graphInsert) checkRow(row *graphRow) error {
 			return nil // its zero may be no key at all
 		}
 	}
-	if err := assignKey(allocFieldByIndex(dst, fk.Index), key, holdsUUID(fk)); err != nil {
+	if err := assignKey(allocFieldByIndex(dst, fk.GoIndex), key, holdsUUID(fk)); err != nil {
 		return g.errf(row.path, "field %s: %w", fk.GoName, err)
 	}
 	return nil
@@ -389,7 +389,7 @@ func (g *graphInsert) setOwner(row *graphRow) error {
 	set := func(col string, v reflect.Value) error {
 		f := row.s.fieldByColumn(col)
 		g.saveKey(row.rv, f)
-		if err := assignKey(allocFieldByIndex(row.rv, f.Index), v, holdsUUID(f)); err != nil {
+		if err := assignKey(allocFieldByIndex(row.rv, f.GoIndex), v, holdsUUID(f)); err != nil {
 			return g.errf(row.path, "field %s: %w", f.GoName, err)
 		}
 		return nil
@@ -515,8 +515,8 @@ func (g *graphInsert) countRows(ctx context.Context, l *graphLink, keys []any) (
 
 // saveKey records the value of rv's field f, of a key or an auto-increment column.
 func (g *graphInsert) saveKey(rv reflect.Value, f *Field) {
-	saved := savedKey{rv: rv, index: f.Index}
-	if fv, err := rv.FieldByIndexErr(f.Index); err == nil {
+	saved := savedKey{rv: rv, index: f.GoIndex}
+	if fv, err := rv.FieldByIndexErr(f.GoIndex); err == nil {
 		saved.value = reflect.New(fv.Type()).Elem()
 		saved.value.Set(fv)
 	}

@@ -123,7 +123,7 @@ func TestRelatedAfterFind(t *testing.T) {
 				team := afTeam{Name: name, LeadID: ann.ID}
 				must(orm.NewRepo[afTeam](b.db).Create(ctx, &team))
 				must(orm.NewRepo[afRoom](b.db).Create(ctx, &afRoom{TeamID: team.ID}))
-				must(orm.Attach(ctx, b.db, "Members", &team, ann, bob))
+				must(orm.Attach(ctx, b.db, &team, "Members", ann, bob))
 			}
 			read := func() []afTeam {
 				t.Helper()
@@ -147,13 +147,13 @@ func TestRelatedAfterFind(t *testing.T) {
 				t.Errorf("leads %+v and %+v, want a finished row each", teams[0].Lead, teams[1].Lead)
 			}
 			teams = read()
-			must(orm.Load[afTeam, afPerson](ctx, b.db, teams, "Members", orm.LoadOrderBy("af_people.id")))
+			must(orm.Load[afTeam, afPerson](ctx, b.db, teams, "Members", orm.LoadOrderBy(query.RawOrderTerm("af_people.id"))))
 			ran("Load of a many-to-many", "person ann", "person bob")
 			must(orm.Load[afTeam, afRoom](ctx, b.db, teams, "Rooms"))
 			ran("Load of a model without the hook")
 
 			teams = read()
-			must(orm.LoadPath(ctx, b.db, teams, "Members.Pets", orm.LoadOrderBy("id")))
+			must(orm.LoadPath(ctx, b.db, teams, "Members.Pets", orm.LoadOrderBy(query.Asc(query.Col[int64]("id")))))
 			ran("LoadPath", "pet rex", "pet tom", "person ann", "person bob")
 			for _, team := range teams {
 				if len(team.Members) != 2 || team.Members[0].Shown == "" || len(team.Members[0].Pets) != 1 {

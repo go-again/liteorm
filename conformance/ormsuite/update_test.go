@@ -39,15 +39,15 @@ func TestUpdatesSelectOmit(t *testing.T) {
 	u := &User{Name: "upd-cols", Age: 1, Active: true}
 	mustCreate(t, u)
 
-	// Updates writes only the named columns.
+	// UpdateOnly writes only the named columns.
 	u.Age = 9
 	u.Active = false // should NOT persist (not in the column list)
-	if err := repo.Updates(ctx, u, "age"); err != nil {
+	if err := repo.UpdateOnly(ctx, u, "age"); err != nil {
 		t.Fatal(err)
 	}
 	got, _ := repo.Get(ctx, u.ID)
 	if got.Age != 9 || !got.Active {
-		t.Errorf("Updates(\"age\"): age=%d active=%v, want 9/true", got.Age, got.Active)
+		t.Errorf("UpdateOnly(\"age\"): age=%d active=%v, want 9/true", got.Age, got.Active)
 	}
 
 	// Omit excludes a column from a full update.

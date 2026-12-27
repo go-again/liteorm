@@ -20,7 +20,7 @@ type rbPlain struct {
 	ID        int64
 	Title     string
 	Embedding []byte
-	DeletedAt sql.NullTime `orm:"deleted_at,soft_delete"`
+	DeletedAt sql.NullTime `orm:"deleted_at,softdelete"`
 }
 
 func (rbPlain) TableName() string { return "rb_docs" }

@@ -144,7 +144,7 @@ func TestSetKey(t *testing.T) {
 			}
 		})
 
-		t.Run(string(b.id)+"/CreateInBatches", func(t *testing.T) {
+		t.Run(string(b.id)+"/CreateMany", func(t *testing.T) {
 			repo := migrate(t)
 			var vs []*skGorm
 			for i, id := range []uint32{120, 110, 0, 0, 130, 0, 105} { // the set keys are out of order
@@ -154,7 +154,7 @@ func TestSetKey(t *testing.T) {
 				}
 				vs = append(vs, v)
 			}
-			if err := repo.CreateInBatches(ctx, vs, 5); err != nil {
+			if err := repo.CreateMany(ctx, vs, 5); err != nil {
 				t.Fatal(err)
 			}
 			rows, err := repo.OrderBy(query.Asc(query.Col[int]("n"))).Find(ctx)
@@ -176,7 +176,7 @@ func TestSetKey(t *testing.T) {
 
 			// One statement for each kind of key, all or nothing.
 			free, taken := &skGorm{Name: "free"}, &skGorm{ID: 120, Name: "taken"}
-			if err := repo.CreateInBatches(ctx, []*skGorm{free, taken}, 0); !errors.Is(err, liteorm.ErrUnique) || free.ID != 0 || taken.ID != 120 {
+			if err := repo.CreateMany(ctx, []*skGorm{free, taken}, 0); !errors.Is(err, liteorm.ErrUnique) || free.ID != 0 || taken.ID != 120 {
 				t.Errorf("a batch with a taken key: %v; keys %d and %d", err, free.ID, taken.ID)
 			}
 			if n, err := repo.Count(ctx); err != nil || n != int64(len(vs)) {
@@ -185,7 +185,7 @@ func TestSetKey(t *testing.T) {
 
 			keys := orm.NewRepo[skORM](db) // no other column to read back
 			five, three := skORM{ID: new(int64(5)), Name: "five"}, skORM{ID: new(int64(3)), Name: "three"}
-			if err := keys.CreateInBatches(ctx, []*skORM{&five, &three}, 0); err != nil || *five.ID != 5 || *three.ID != 3 {
+			if err := keys.CreateMany(ctx, []*skORM{&five, &three}, 0); err != nil || *five.ID != 5 || *three.ID != 3 {
 				t.Errorf("keys %d and %d, %v; want 5 and 3", *five.ID, *three.ID, err)
 			}
 			if got, err := keys.Get(ctx, 3); err != nil || got.Name != "three" {
@@ -300,12 +300,12 @@ func TestSetKeyUntagged(t *testing.T) {
 			}
 			byName := func(name string) query.Predicate { return query.Col[string]("name").Eq(name) }
 			for verb, insert := range map[string]func() error{
-				"CreateInBatches": func() error {
-					return repo.CreateInBatches(ctx, []*skBare{row(120, "batch a", 3), row(110, "batch b", 4)}, 0)
+				"CreateMany": func() error {
+					return repo.CreateMany(ctx, []*skBare{row(120, "batch a", 3), row(110, "batch b", 4)}, 0)
 				},
-				"mixed CreateInBatches": func() error {
+				"mixed CreateMany": func() error {
 					mixed := row(0, "mixed zero", 5)
-					err := repo.CreateInBatches(ctx, []*skBare{row(130, "mixed set", 6), mixed}, 0)
+					err := repo.CreateMany(ctx, []*skBare{row(130, "mixed set", 6), mixed}, 0)
 					_, del := query.Delete[skBare](db).Filter(byName("mixed zero")).Exec(ctx)
 					return errors.Join(err, del)
 				},
@@ -362,8 +362,8 @@ func TestSetKeyFailure(t *testing.T) {
 				"Create": func(sess liteorm.Session) error {
 					return orm.NewRepo[skGorm](sess).Create(ctx, &skGorm{ID: 1000, Name: "dup"})
 				},
-				"CreateInBatches": func(sess liteorm.Session) error {
-					return orm.NewRepo[skGorm](sess).CreateInBatches(ctx, []*skGorm{{ID: 1001, Name: "new"}, {ID: 1000, Name: "dup"}}, 0)
+				"CreateMany": func(sess liteorm.Session) error {
+					return orm.NewRepo[skGorm](sess).CreateMany(ctx, []*skGorm{{ID: 1001, Name: "new"}, {ID: 1000, Name: "dup"}}, 0)
 				},
 				"Upsert": func(sess liteorm.Session) error {
 					return orm.NewRepo[skGorm](sess).Upsert(ctx, &skGorm{ID: 1000, Name: "dup"}, query.OnConflict("name"))

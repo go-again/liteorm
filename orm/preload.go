@@ -22,11 +22,11 @@ type preload struct {
 // several separated by dots for the relations of related rows.
 //
 //	group, err := orm.NewRepo[UserGroup](db).
-//		Preload("Users", orm.LoadOrderBy("username")).
+//		Preload("Users", orm.LoadOrderBy(query.Asc(Username))).
 //		Preload("Users.Roles").
 //		Get(ctx, id)
 //
-// It applies to Find, First, Get, GetByKeys, FindInBatches (batch by batch) and a row that
+// It applies to Find, First, Get, GetMany, FindInBatches (batch by batch) and a row that
 // FirstOrCreate or FirstOrInit finds. Count, Exists and the writes ignore it, so the row
 // FirstOrCreate inserts is as the caller filled it. For rows read another way, by a join of
 // the query package for one, use a Preloader.

@@ -62,8 +62,8 @@ func TestHooksShareAnEvent(t *testing.T) {
 		{"Create", func() error { return repo.Create(ctx, doc) }, "BeforeSave BeforeCreate AfterCreate AfterSave", 1},
 		{"Update", func() error { return repo.Update(ctx, doc) }, "BeforeSave BeforeUpdate AfterUpdate of a AfterSave", 1},
 		{"Delete", func() error { return repo.Delete(ctx, doc) }, "BeforeDelete AfterDelete", 1},
-		{"CreateInBatches", func() error {
-			return NewRepo[heDoc](keySession{sqlgen.SQLite, 2}).CreateInBatches(ctx, []*heDoc{{Title: "a"}, {Title: "b"}}, 10)
+		{"CreateMany", func() error {
+			return NewRepo[heDoc](keySession{sqlgen.SQLite, 2}).CreateMany(ctx, []*heDoc{{Title: "a"}, {Title: "b"}}, 10)
 		}, "BeforeSave BeforeCreate BeforeSave BeforeCreate AfterCreate AfterSave AfterCreate AfterSave", 2},
 	} {
 		heCalls = nil

@@ -16,7 +16,7 @@ type ckNote struct {
 	CreatedAt time.Time    `orm:"created_at,autocreatetime"`
 	UpdatedAt time.Time    `orm:"updated_at,autoupdatetime"`
 	Seen      int64        `orm:"seen,autoupdatetime:milli"`
-	DeletedAt sql.NullTime `orm:"deleted_at,soft_delete"`
+	DeletedAt sql.NullTime `orm:"deleted_at,softdelete"`
 }
 
 func (ckNote) TableName() string { return "ck_notes" }

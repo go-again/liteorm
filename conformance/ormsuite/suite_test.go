@@ -232,11 +232,11 @@ func seedUser(t *testing.T, name string, c Config) *User {
 			mustCreate(t, &u.Languages[i])
 			ptrs[i] = &u.Languages[i]
 		}
-		rel, err := orm.Assoc[User, Language](DB, "Languages", u)
+		rel, err := orm.AssociationOf[User, Language](DB, u, "Languages")
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := rel.Append(ctx, ptrs...); err != nil {
+		if err := rel.Attach(ctx, ptrs...); err != nil {
 			t.Fatal(err)
 		}
 	}

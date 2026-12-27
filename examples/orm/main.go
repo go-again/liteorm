@@ -106,7 +106,7 @@ type Post struct {
 	Views       int64
 	CreatedAt   time.Time    `orm:"created_at,autocreatetime"`
 	UpdatedAt   time.Time    `orm:"updated_at,autoupdatetime"`
-	DeletedAt   sql.NullTime `orm:"deleted_at,soft_delete"`
+	DeletedAt   sql.NullTime `orm:"deleted_at,softdelete"`
 	Author      *Author      // belongs-to: FK author_id on Post
 	Tags        []Tag        `orm:"m2m:post_tags"` // many-to-many via post_tags
 	Comments    []Comment    // has-many: FK post_id on Comment
@@ -176,18 +176,18 @@ func run() error {
 	_ = posts.Create(ctx, &p3)
 	fmt.Printf("post %d slug=%q created_at set=%v\n", p1.ID, p1.Slug, !p1.CreatedAt.IsZero())
 
-	// ---- many-to-many: tags + the Assoc write handle ----
-	section("Many-to-many (Assoc handle)")
+	// ---- many-to-many: tags + the AssociationOf write handle ----
+	section("Many-to-many (AssociationOf handle)")
 	goTag := Tag{Name: "golang"}
 	dbTag := Tag{Name: "databases"}
 	eduTag := Tag{Name: "education"}
 	for _, t := range []*Tag{&goTag, &dbTag, &eduTag} {
 		_ = tags.Create(ctx, t)
 	}
-	p1Tags, _ := orm.Assoc[Post, Tag](db, "Tags", &p1)
-	_ = p1Tags.Append(ctx, &goTag, &dbTag) // insert junction rows (idempotent)
-	p3Tags, _ := orm.Assoc[Post, Tag](db, "Tags", &p3)
-	_ = p3Tags.Append(ctx, &eduTag)
+	p1Tags, _ := orm.AssociationOf[Post, Tag](db, &p1, "Tags")
+	_ = p1Tags.Attach(ctx, &goTag, &dbTag) // insert junction rows (idempotent)
+	p3Tags, _ := orm.AssociationOf[Post, Tag](db, &p3, "Tags")
+	_ = p3Tags.Attach(ctx, &eduTag)
 	n, _ := p1Tags.Count(ctx)
 	fmt.Printf("linked tags via post_tags; p1 has %d tags\n", n)
 
@@ -255,17 +255,17 @@ func run() error {
 	for _, at := range []*Attachment{readme, diagram, avatar} {
 		_ = attachments.Create(ctx, at)
 	}
-	postFiles, _ := orm.Assoc[Post, Attachment](db, "Attachments", &p1)
-	_ = postFiles.Append(ctx, readme, diagram) // stamps owner_id + owner_type="posts"
-	authorFiles, _ := orm.Assoc[Author, Attachment](db, "Attachments", &ada)
-	_ = authorFiles.Append(ctx, avatar) // owner_type="authors"
+	postFiles, _ := orm.AssociationOf[Post, Attachment](db, &p1, "Attachments")
+	_ = postFiles.Attach(ctx, readme, diagram) // stamps owner_id + owner_type="posts"
+	authorFiles, _ := orm.AssociationOf[Author, Attachment](db, &ada, "Attachments")
+	_ = authorFiles.Attach(ctx, avatar) // owner_type="authors"
 	pf, _ := postFiles.Count(ctx)
 	af, _ := authorFiles.Count(ctx)
 	fmt.Printf("  p1 has %d attachments, Ada has %d (same table, scoped by owner_type)\n", pf, af)
 	withFiles := []Post{p1}
 	_ = orm.Load[Post, Attachment](ctx, db, withFiles, "Attachments") // only this post's files
 	fmt.Printf("  loaded p1 attachments: %v\n", attachmentNames(withFiles[0].Attachments))
-	_ = postFiles.Delete(ctx, diagram) // detach one (nulls owner_id/owner_type), row survives
+	_ = postFiles.Detach(ctx, diagram) // detach one (nulls owner_id/owner_type), row survives
 	after, _ := postFiles.Count(ctx)
 	orphan, _ := attachments.Get(ctx, diagram.ID)
 	fmt.Printf("  after Delete: p1 has %d; detached %q still exists (owner_id set=%v)\n", after, orphan.Filename, orphan.OwnerID.Valid)
@@ -295,8 +295,8 @@ func run() error {
 	_ = posts.Update(ctx, &p1)
 	fmt.Printf("  views=%d  updated_at advanced past created_at: %v\n", p1.Views, p1.UpdatedAt.After(p1.CreatedAt))
 
-	// ---- Write conveniences: Save / FirstOrCreate / Updates / Select-Omit / batches ----
-	section("Write conveniences (Save / FirstOrCreate / Updates / batches)")
+	// ---- Write conveniences: Save / FirstOrCreate / UpdateOnly / Only-Omit / batches ----
+	section("Write conveniences (Save / FirstOrCreate / UpdateOnly / batches)")
 	// Save upserts by identity: zero PK inserts, non-zero updates.
 	fresh := Post{AuthorID: ada.ID, Title: "Saved post"}
 	_ = posts.Save(ctx, &fresh) // PK zero → INSERT
@@ -309,21 +309,21 @@ func run() error {
 	created, _ := authors.FirstOrCreate(ctx, &existingAda, query.Col[string]("email").Eq("ada@x.io"))
 	fmt.Printf("  FirstOrCreate(ada): created=%v (already existed)\n", created)
 
-	// Updates / Omit: write a chosen subset of columns.
+	// UpdateOnly / Omit: write a chosen subset of columns.
 	fresh.Title, fresh.Views = "Renamed", 999
-	_ = posts.Updates(ctx, &fresh, "Views")     // only views written; title untouched in DB
+	_ = posts.UpdateOnly(ctx, &fresh, "Views")  // only views written; title untouched in DB
 	_ = posts.Omit("Views").Update(ctx, &fresh) // everything except views
 	reread, _ := posts.Get(ctx, fresh.ID)
-	fmt.Printf("  Updates(\"Views\")+Omit(\"Views\"): title=%q views=%d\n", reread.Title, reread.Views)
+	fmt.Printf("  UpdateOnly(\"Views\")+Omit(\"Views\"): title=%q views=%d\n", reread.Title, reread.Views)
 
-	// CreateInBatches: one multi-row INSERT per chunk, keys read back.
+	// CreateMany: one multi-row INSERT per chunk, keys read back.
 	batch := []*Post{
 		{AuthorID: grace.ID, Title: "Batch one"},
 		{AuthorID: grace.ID, Title: "Batch two"},
 		{AuthorID: grace.ID, Title: "Batch three"},
 	}
-	_ = posts.CreateInBatches(ctx, batch, 2)
-	fmt.Printf("  CreateInBatches: inserted %d posts, ids %d,%d,%d\n", len(batch), batch[0].ID, batch[1].ID, batch[2].ID)
+	_ = posts.CreateMany(ctx, batch, 2)
+	fmt.Printf("  CreateMany: inserted %d posts, ids %d,%d,%d\n", len(batch), batch[0].ID, batch[1].ID, batch[2].ID)
 
 	// ---- Filtered reads + a reusable scope (composes the query builder) ----
 	section("Filtered reads + reusable scope")
@@ -346,7 +346,7 @@ func run() error {
 	for line := range strings.SplitSeq(up, "\n") {
 		fmt.Printf("  %s\n", line)
 	}
-	if cols, _ := orm.IntrospectColumns(ctx, db, "posts"); hasCol(cols, "legacy_flag") {
+	if cols, _ := orm.IntrospectColumnTypes(ctx, db, "posts"); hasCol(cols, "legacy_flag") {
 		fmt.Println("  (legacy_flag still present — the generator did NOT execute it)")
 	}
 

@@ -44,8 +44,8 @@ type (
 		ID     int64
 		Name   string
 		TeamID *int64
-		Team   *mfkTeam  `orm:"fk:team_id,onDelete:set null"`
-		Notes  []mfkNote `orm:"fk:user_id,onDelete:cascade"`
+		Team   *mfkTeam  `orm:"fk:team_id,ondelete:set null"`
+		Notes  []mfkNote `orm:"fk:user_id,ondelete:cascade"`
 		Tags   []mfkTag  `orm:"m2m:mfk_links,constraint:fk"`
 	}
 	mfkTeam struct {
@@ -109,7 +109,7 @@ func mfkDrop(t *testing.T, b liveDB) {
 // mfkKeys returns the constraints of the mfk_ tables, each as table.column to table.column.
 func mfkKeys(t *testing.T, db *liteorm.DB) []string {
 	t.Helper()
-	all, err := orm.IntrospectForeignKeys(t.Context(), db)
+	all, err := orm.IntrospectAllForeignKeys(t.Context(), db)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -159,7 +159,7 @@ func TestMissingForeignKeys(t *testing.T) {
 					}
 				}
 				tables, terr := orm.IntrospectTables(ctx, db)
-				cols, cerr := orm.IntrospectColumns(ctx, db, "mfk_notes")
+				cols, cerr := orm.IntrospectColumnTypes(ctx, db, "mfk_notes")
 				if terr != nil || cerr != nil || slices.Contains(tables, "gained") || slices.Contains(tables, "mfk_tags") || len(cols) != 2 {
 					t.Errorf("after the error: tables %q, columns %+v, %v, %v; want nothing changed", tables, cols, terr, cerr)
 				}
@@ -279,7 +279,7 @@ type (
 		ID     int64
 		Region int64    `orm:"region,notnull"`
 		AreaID int64    `orm:"area_id,notnull"`
-		Area   *mfkArea `orm:"fk:area_id,references:id,onDelete:cascade"`
+		Area   *mfkArea `orm:"fk:area_id,references:id,ondelete:cascade"`
 	}
 	mfkPlainPart struct {
 		ID     int64
@@ -290,7 +290,7 @@ type (
 		ID     int64
 		Region int64    `orm:"region,notnull"`
 		AreaID int64    `orm:"area_id,notnull"`
-		Area   *mfkArea `orm:"fk:area_id,references:id,onDelete:set null"`
+		Area   *mfkArea `orm:"fk:area_id,references:id,ondelete:set null"`
 	}
 )
 
@@ -436,13 +436,13 @@ func TestForeignKeyOfNamesake(t *testing.T) {
 		}
 		execAll(t, db, "CREATE SCHEMA mfk_other", "CREATE TABLE mfk_other.mfk_areas (id BIGINT NOT NULL PRIMARY KEY)",
 			"CREATE TABLE mfk_other.mfk_parts (id BIGINT NOT NULL PRIMARY KEY, area_id BIGINT NOT NULL REFERENCES mfk_other.mfk_areas (id) ON DELETE CASCADE)")
-		if fks, err := orm.IntrospectForeignKeys(t.Context(), db); err != nil || len(fks["mfk_parts"]) != 0 {
+		if fks, err := orm.IntrospectAllForeignKeys(t.Context(), db); err != nil || len(fks["mfk_parts"]) != 0 {
 			t.Errorf("the foreign keys of dbo.mfk_parts = %+v, %v; want none", fks["mfk_parts"], err)
 		}
 		if err := orm.AutoMigrate[mfkPart](t.Context(), db, orm.WithMissingForeignKeys()); err != nil {
 			t.Fatal(err)
 		}
-		if fks, err := orm.IntrospectForeignKeys(t.Context(), db); err != nil || len(fks["mfk_parts"]) == 0 {
+		if fks, err := orm.IntrospectAllForeignKeys(t.Context(), db); err != nil || len(fks["mfk_parts"]) == 0 {
 			t.Errorf("the foreign keys of dbo.mfk_parts = %+v, %v; want the added one", fks["mfk_parts"], err)
 		}
 	}
@@ -453,7 +453,7 @@ type mfkMoved struct {
 	ID     int64
 	Region int64    `orm:"region,notnull"`
 	AreaID int64    `orm:"area_id,notnull"`
-	Area   *mfkArea `orm:"fk:area_id,references:id,onDelete:cascade"`
+	Area   *mfkArea `orm:"fk:area_id,references:id,ondelete:cascade"`
 }
 
 func (mfkMoved) TableName() string            { return "mfk_moved" }

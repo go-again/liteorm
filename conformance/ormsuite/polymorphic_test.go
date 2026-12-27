@@ -9,7 +9,7 @@ import (
 
 // TestPolymorphicAssociation exercises a toys table owned by both User and Pet
 // through (owner_id, owner_type): each owner sees only its own toys, and the
-// Assoc handle stamps and clears both columns.
+// AssociationOf handle stamps and clears both columns.
 func TestPolymorphicAssociation(t *testing.T) {
 	useDB(t)
 	ctx := context.Background()
@@ -26,23 +26,23 @@ func TestPolymorphicAssociation(t *testing.T) {
 		mustCreate(t, toy)
 	}
 
-	// Append stamps owner_id + owner_type for each owner kind.
-	userToys, err := orm.Assoc[User, Toy](DB, "Toys", u)
+	// Attach stamps owner_id + owner_type for each owner kind.
+	userToys, err := orm.AssociationOf[User, Toy](DB, u, "Toys")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := userToys.Append(ctx, ball, bone); err != nil {
+	if err := userToys.Attach(ctx, ball, bone); err != nil {
 		t.Fatalf("append to user: %v", err)
 	}
-	petToys, err := orm.Assoc[Pet, Toy](DB, "Toys", pet)
+	petToys, err := orm.AssociationOf[Pet, Toy](DB, pet, "Toys")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := petToys.Append(ctx, mouse); err != nil {
+	if err := petToys.Attach(ctx, mouse); err != nil {
 		t.Fatalf("append to pet: %v", err)
 	}
 
-	// In-memory: Append set owner_type on the targets.
+	// In-memory: Attach set owner_type on the targets.
 	if ball.OwnerType != "users" || mouse.OwnerType != "pets" {
 		t.Errorf("owner_type not stamped in memory: ball=%q mouse=%q", ball.OwnerType, mouse.OwnerType)
 	}
@@ -81,7 +81,7 @@ func TestPolymorphicAssociation(t *testing.T) {
 	}
 
 	// Delete unlinks one toy (nulls owner_id + owner_type) without deleting the row.
-	if err := userToys.Delete(ctx, bone); err != nil {
+	if err := userToys.Detach(ctx, bone); err != nil {
 		t.Fatalf("delete: %v", err)
 	}
 	if n, _ := userToys.Count(ctx); n != 1 {

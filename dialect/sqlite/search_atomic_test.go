@@ -19,7 +19,7 @@ import (
 type atomicDoc struct {
 	ID        int64
 	Slug      string       `orm:"slug,unique"`
-	DeletedAt sql.NullTime `orm:"deleted_at,soft_delete"`
+	DeletedAt sql.NullTime `orm:"deleted_at,softdelete"`
 	Embedding []float32    `orm:"-"`
 }
 
@@ -75,17 +75,17 @@ func TestSearchSidecarWriteIsAtomic(t *testing.T) {
 			d := &atomicDoc{Slug: "a", Embedding: emb}
 			return []*atomicDoc{d}, r.Create(ctx, d)
 		}},
-		{"CreateInBatches", func(r *orm.Repo[atomicDoc], _ *atomicDoc) ([]*atomicDoc, error) {
+		{"CreateMany", func(r *orm.Repo[atomicDoc], _ *atomicDoc) ([]*atomicDoc, error) {
 			ds := []*atomicDoc{{Slug: "a", Embedding: emb}, {Slug: "b", Embedding: emb}, {Slug: "c", Embedding: emb}}
-			return ds, r.CreateInBatches(ctx, ds, 2)
+			return ds, r.CreateMany(ctx, ds, 2)
 		}},
 		{"Upsert", func(r *orm.Repo[atomicDoc], _ *atomicDoc) ([]*atomicDoc, error) {
 			d := &atomicDoc{Slug: "a", Embedding: emb}
 			return []*atomicDoc{d}, r.Upsert(ctx, d, query.OnConflict("slug"))
 		}},
-		{"UpsertInBatches", func(r *orm.Repo[atomicDoc], _ *atomicDoc) ([]*atomicDoc, error) {
+		{"UpsertMany", func(r *orm.Repo[atomicDoc], _ *atomicDoc) ([]*atomicDoc, error) {
 			ds := []*atomicDoc{{Slug: "a", Embedding: emb}, {Slug: "b", Embedding: emb}}
-			return ds, r.UpsertInBatches(ctx, ds, query.OnConflict("slug"), 2)
+			return ds, r.UpsertMany(ctx, ds, 2, query.OnConflict("slug"))
 		}},
 		{"Update", func(r *orm.Repo[atomicDoc], kept *atomicDoc) ([]*atomicDoc, error) {
 			kept.Slug = "changed"
@@ -230,7 +230,7 @@ func TestSearchSidecarUpsertInBatches(t *testing.T) {
 		t.Fatal(err)
 	}
 	ds := []*atomicDoc{{Slug: "a", Embedding: []float32{0, 1, 0}}, {Slug: "kept", Embedding: []float32{0, 0, 1}}}
-	if err := repo.UpsertInBatches(ctx, ds, query.OnConflict("slug").DoUpdate("slug"), 0); err != nil {
+	if err := repo.UpsertMany(ctx, ds, 0, query.OnConflict("slug").DoUpdate("slug")); err != nil {
 		t.Fatal(err)
 	}
 	if ds[0].ID == 0 || ds[1].ID != kept.ID {

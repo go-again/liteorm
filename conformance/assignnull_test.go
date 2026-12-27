@@ -186,7 +186,7 @@ func TestAssignNullToBytes(t *testing.T) {
 					}
 				}
 			}
-			held, err := orm.Assoc[anFolder, anFile](b.db, "Files", &folder)
+			held, err := orm.AssociationOf[anFolder, anFile](b.db, &folder, "Files")
 			if err != nil {
 				t.Fatal(err)
 			}

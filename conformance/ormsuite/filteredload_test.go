@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"liteorm.org/orm"
+	"liteorm.org/query"
 )
 
 // TestFilteredEagerLoad covers LoadWhere/LoadOrderBy: the batched children query
@@ -20,7 +21,7 @@ func TestFilteredEagerLoad(t *testing.T) {
 
 	// Ordered descending.
 	ordered := []User{*u}
-	if err := orm.Load[User, Pet](ctx, DB, ordered, "Pets", orm.LoadOrderBy("name DESC")); err != nil {
+	if err := orm.Load[User, Pet](ctx, DB, ordered, "Pets", orm.LoadOrderBy(query.Desc(query.Col[string]("name")))); err != nil {
 		t.Fatal(err)
 	}
 	got := ordered[0].Pets

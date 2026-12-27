@@ -18,8 +18,8 @@ import (
 	"liteorm.org/internal/unsupported"
 )
 
-// ColumnInfo describes a live database column. [IntrospectColumns] fills Name
-// and Type only; [IntrospectColumnsFull] and [IntrospectAllColumnsFull] fill
+// ColumnInfo describes a live database column. [IntrospectColumnTypes] fills Name
+// and Type only; [IntrospectColumns] and [IntrospectAllColumns] fill
 // every field where the dialect reports them.
 type ColumnInfo struct {
 	Name    string // the column name
@@ -83,17 +83,17 @@ func listed[E any](list []E, err error) ([]E, error) {
 	return list, err
 }
 
-// IntrospectColumnsFull lists the columns of table with their nullability,
+// IntrospectColumns lists the columns of table with their nullability,
 // default and primary-key position, in table order, via the dialect's
-// [dialect.ColumnIntrospector], for schema browsers and admin tooling. On a
-// dialect that does not implement it, it is [IntrospectColumns]: name and type
-// only. The type is the catalog's full column type, which on MySQL carries the
+// [dialect.ColumnIntrospector], for schema browsers and admin tooling. A dialect
+// without it is an error that matches liteorm.ErrUnsupported; [IntrospectColumnTypes]
+// may still list names and types there. The type is the catalog's full column type, which on MySQL carries the
 // length or display width ("varchar(64)"). A default the catalog can't report in
 // full is read from the table, in one more query.
-func IntrospectColumnsFull(ctx context.Context, sess liteorm.Session, table string) ([]ColumnInfo, error) {
+func IntrospectColumns(ctx context.Context, sess liteorm.Session, table string) ([]ColumnInfo, error) {
 	ci, ok := sess.Dialect().(dialect.ColumnIntrospector)
 	if !ok {
-		return IntrospectColumns(ctx, sess, table)
+		return nil, unsupported.Mark(fmt.Errorf("orm: dialect %q does not support column introspection beyond names and types", sess.Dialect().Name()))
 	}
 	rows, err := sess.Query(ctx, ci.ColumnsFullQuery(table))
 	if err != nil {
@@ -127,21 +127,21 @@ func IntrospectColumnsFull(ctx context.Context, sess liteorm.Session, table stri
 	return listed(out, nil)
 }
 
-// IntrospectAllColumnsFull returns rich column metadata for EVERY base table in a
+// IntrospectAllColumns returns rich column metadata for EVERY base table in a
 // single query via the dialect's [dialect.AllColumnsIntrospector], keyed by table
-// name — so a schema browser scales to hundreds of tables with one round trip. The
-// bool is false (with no error) when the dialect does not implement the capability,
-// signaling the caller to fall back to per-table [IntrospectColumnsFull]. A
+// name — so a schema browser scales to hundreds of tables with one round trip. A dialect
+// without the capability is an error that matches liteorm.ErrUnsupported; read table by
+// table with [IntrospectColumns] there. A
 // default the catalog can't report in full is read from its table, in one more
 // query for each table that has one.
-func IntrospectAllColumnsFull(ctx context.Context, sess liteorm.Session) (map[string][]ColumnInfo, bool, error) {
+func IntrospectAllColumns(ctx context.Context, sess liteorm.Session) (map[string][]ColumnInfo, error) {
 	ai, ok := sess.Dialect().(dialect.AllColumnsIntrospector)
 	if !ok {
-		return nil, false, nil
+		return nil, unsupported.Mark(fmt.Errorf("orm: dialect %q does not support column introspection of all tables", sess.Dialect().Name()))
 	}
 	rows, err := sess.Query(ctx, ai.AllColumnsFullQuery())
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
 	out := map[string][]ColumnInfo{}
@@ -153,7 +153,7 @@ func IntrospectAllColumnsFull(ctx context.Context, sess liteorm.Session) (map[st
 			pk             int64
 		)
 		if err := rows.Scan(&tbl, &name, &typ, &notnull, &dflt, &pk); err != nil {
-			return nil, false, err
+			return nil, err
 		}
 		c := ColumnInfo{Name: name, Type: typ, NotNull: notnull != 0, PKPos: int(pk)}
 		if dflt.Valid {
@@ -163,14 +163,14 @@ func IntrospectAllColumnsFull(ctx context.Context, sess liteorm.Session) (map[st
 		out[tbl] = append(out[tbl], c)
 	}
 	if err := closeRows(rows); err != nil {
-		return nil, false, err
+		return nil, err
 	}
 	for _, tbl := range slices.Sorted(maps.Keys(out)) {
 		if err := readLossyDefaults(ctx, sess, tbl, out[tbl]); err != nil {
-			return nil, false, err
+			return nil, err
 		}
 	}
-	return out, true, nil
+	return out, nil
 }
 
 // closeRows closes rows once read to the end, so another query can run on the
@@ -225,14 +225,15 @@ func readLossyDefaults(ctx context.Context, sess liteorm.Session, table string, 
 	return closeRows(rows)
 }
 
-// IntrospectForeignKeys returns the foreign keys of EVERY base table in a single
+// IntrospectAllForeignKeys returns the foreign keys of EVERY base table in a single
 // query via the dialect's [dialect.ForeignKeyIntrospector], keyed by referencing
-// table name, the columns of one constraint in its order. Returns an empty map (no error) when the dialect does not implement
-// the capability — foreign-key overlays are additive.
-func IntrospectForeignKeys(ctx context.Context, sess liteorm.Session) (map[string][]ForeignKey, error) {
+// table name, the columns of one constraint in its order. The map is empty when no table
+// has one. A dialect without the capability is an error that matches
+// liteorm.ErrUnsupported.
+func IntrospectAllForeignKeys(ctx context.Context, sess liteorm.Session) (map[string][]ForeignKey, error) {
 	fi, ok := sess.Dialect().(dialect.ForeignKeyIntrospector)
 	if !ok {
-		return map[string][]ForeignKey{}, nil
+		return nil, unsupported.Mark(fmt.Errorf("orm: dialect %q does not support foreign-key introspection", sess.Dialect().Name()))
 	}
 	rows, err := sess.Query(ctx, fi.ForeignKeysQuery())
 	if err != nil {
@@ -258,12 +259,12 @@ func IntrospectForeignKeys(ctx context.Context, sess liteorm.Session) (map[strin
 	return out, rows.Err()
 }
 
-// IntrospectColumns lists the names and types of the existing columns of table,
+// IntrospectColumnTypes lists the names and types of the existing columns of table,
 // in table order, via the dialect's [dialect.Introspector] capability; the other
-// fields of each ColumnInfo are zero (see [IntrospectColumnsFull]). The type is
+// fields of each ColumnInfo are zero (see [IntrospectColumns]). The type is
 // the one AutoMigrate and [Diff] compare against the model. It returns an
 // empty slice if the table does not exist.
-func IntrospectColumns(ctx context.Context, sess liteorm.Session, table string) ([]ColumnInfo, error) {
+func IntrospectColumnTypes(ctx context.Context, sess liteorm.Session, table string) ([]ColumnInfo, error) {
 	intro, ok := sess.Dialect().(dialect.Introspector)
 	if !ok {
 		return nil, unsupported.Mark(fmt.Errorf("orm: dialect %q does not support introspection", sess.Dialect().Name()))
@@ -472,6 +473,23 @@ func liveRowsKeys(exprs []string, syn sqlSyntax) (cols []string, prefix []int, s
 	return cols, prefix, scope, len(cols) > 0
 }
 
+// columnsOf lists the columns of table as IntrospectColumns does, and with names and types
+// alone on a dialect that tells no more.
+func columnsOf(ctx context.Context, sess liteorm.Session, table string) ([]ColumnInfo, error) {
+	if _, ok := sess.Dialect().(dialect.ColumnIntrospector); !ok {
+		return IntrospectColumnTypes(ctx, sess, table)
+	}
+	return IntrospectColumns(ctx, sess, table)
+}
+
+// foreignKeysOf is IntrospectAllForeignKeys, with no key on a dialect that can't tell.
+func foreignKeysOf(ctx context.Context, sess liteorm.Session) (map[string][]ForeignKey, error) {
+	if _, ok := sess.Dialect().(dialect.ForeignKeyIntrospector); !ok {
+		return nil, nil
+	}
+	return IntrospectAllForeignKeys(ctx, sess)
+}
+
 // tryIntrospect lists the columns of table for AutoMigrate. No columns and no
 // error means the table is to be created: it does not exist, or the dialect
 // has no [dialect.Introspector] to tell. A failed catalog read is an error
@@ -480,7 +498,7 @@ func tryIntrospect(ctx context.Context, sess liteorm.Session, table string) ([]C
 	if _, ok := sess.Dialect().(dialect.Introspector); !ok {
 		return nil, nil
 	}
-	cols, err := IntrospectColumns(ctx, sess, table)
+	cols, err := IntrospectColumnTypes(ctx, sess, table)
 	if err != nil {
 		return nil, fmt.Errorf("orm: reading the columns of %q: %w", table, err)
 	}
@@ -574,7 +592,7 @@ func Diff[T any](ctx context.Context, sess liteorm.Session) (Changes, error) {
 // diffSchema is Diff for a resolved schema; it also returns the index plan so
 // GenerateMigration can render the index changes.
 func diffSchema(ctx context.Context, sess liteorm.Session, s *Schema) (Changes, indexPlan, error) {
-	existing, err := IntrospectColumns(ctx, sess, s.Table)
+	existing, err := IntrospectColumnTypes(ctx, sess, s.Table)
 	if err != nil {
 		return Changes{}, indexPlan{}, err
 	}
@@ -810,7 +828,7 @@ func dropColumnSteps(ctx context.Context, sess liteorm.Session, s *Schema, ch Ch
 	d := sess.Dialect()
 	hasDefault := map[string]bool{}
 	if _, ok := d.(defaultDropper); ok && len(ch.Removed) > 0 {
-		cols, err := IntrospectColumnsFull(ctx, sess, s.Table)
+		cols, err := columnsOf(ctx, sess, s.Table)
 		if err != nil {
 			return nil, err
 		}

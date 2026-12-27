@@ -31,7 +31,7 @@ type Account struct {
 	CompanyID int64        `orm:"company_id"`
 	CreatedAt time.Time    `orm:"created_at,autocreatetime"`
 	UpdatedAt time.Time    `orm:"updated_at,autoupdatetime"`
-	DeletedAt sql.NullTime `orm:"deleted_at,soft_delete"`
+	DeletedAt sql.NullTime `orm:"deleted_at,softdelete"`
 	Orders    []Order      // has-many; FK account_id on Order
 	Company   *Company     // belongs-to; FK company_id on Account
 	Profile   *Profile     // has-one; FK account_id on Profile (owner lacks the key)
@@ -433,15 +433,15 @@ func ormScenarios(t *testing.T, db *liteorm.DB) {
 			t.Fatalf("FirstOrCreate should create: created=%v id=%d err=%v", created, fresh.ID, err)
 		}
 
-		// Updates / Omit: only the chosen columns are written. The note still holds
-		// the value the create hook stamped ("hooked"); Updates("name") must leave it.
+		// UpdateOnly / Omit: only the chosen columns are written. The note still holds
+		// the value the create hook stamped ("hooked"); UpdateOnly("name") must leave it.
 		fresh.Name = "renamed"
 		fresh.Note = "should-not-persist"
-		if err := repo.Updates(ctx, &fresh, "name"); err != nil {
+		if err := repo.UpdateOnly(ctx, &fresh, "name"); err != nil {
 			t.Fatal(err)
 		}
 		if got, _ := repo.Get(ctx, fresh.ID); got.Name != "renamed" || got.Note != "hooked" {
-			t.Errorf("Updates(\"name\") wrote the wrong columns: name=%q note=%q", got.Name, got.Note)
+			t.Errorf("UpdateOnly(\"name\") wrote the wrong columns: name=%q note=%q", got.Name, got.Note)
 		}
 		fresh.Note = "kept"
 		if err := repo.Update(ctx, &fresh); err != nil { // persist the note
@@ -456,7 +456,7 @@ func ormScenarios(t *testing.T, db *liteorm.DB) {
 			t.Errorf("Omit(\"Note\") should not have written note: name=%q note=%q", got.Name, got.Note)
 		}
 
-		// CreateInBatches: chunked multi-row insert, keys read back where supported.
+		// CreateMany: chunked multi-row insert, keys read back where supported.
 		clean(t, db)
 		batch := []*Account{
 			{Name: "b1", Email: "b1@x.io"},
@@ -465,11 +465,11 @@ func ormScenarios(t *testing.T, db *liteorm.DB) {
 			{Name: "b4", Email: "b4@x.io"},
 			{Name: "b5", Email: "b5@x.io"},
 		}
-		if err := repo.CreateInBatches(ctx, batch, 2); err != nil {
+		if err := repo.CreateMany(ctx, batch, 2); err != nil {
 			t.Fatal(err)
 		}
 		if all, _ := repo.Find(ctx); len(all) != 5 {
-			t.Errorf("CreateInBatches inserted %d rows, want 5", len(all))
+			t.Errorf("CreateMany inserted %d rows, want 5", len(all))
 		}
 		// Generated keys are captured on RETURNING/OUTPUT dialects (every backend
 		// here except MySQL, which has neither).
@@ -477,7 +477,7 @@ func ormScenarios(t *testing.T, db *liteorm.DB) {
 		if feat.Has(dialect.FeatReturning) || feat.Has(dialect.FeatOutput) {
 			for i, v := range batch {
 				if v.ID == 0 {
-					t.Errorf("CreateInBatches row %d: PK not captured back", i)
+					t.Errorf("CreateMany row %d: PK not captured back", i)
 				}
 			}
 		}
@@ -553,8 +553,8 @@ func ormScenarios(t *testing.T, db *liteorm.DB) {
 		}
 
 		// Belongs-to is rejected by the association handle (it is a single FK).
-		if _, err := orm.Assoc[Account, Company](db, "Company", &a); err == nil {
-			t.Error("Assoc on a belongs-to relation should error")
+		if _, err := orm.AssociationOf[Account, Company](db, &a, "Company"); err == nil {
+			t.Error("AssociationOf on a belongs-to relation should error")
 		}
 
 		// --- has-many: Orders, FK account_id on orders ---
@@ -566,20 +566,20 @@ func ormScenarios(t *testing.T, db *liteorm.DB) {
 				t.Fatal(err)
 			}
 		}
-		hm, err := orm.Assoc[Account, Order](db, "Orders", &a)
+		hm, err := orm.AssociationOf[Account, Order](db, &a, "Orders")
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := hm.Append(ctx, &o1, &o2); err != nil {
+		if err := hm.Attach(ctx, &o1, &o2); err != nil {
 			t.Fatal(err)
 		}
-		if o1.AccountID != a.ID { // Append writes the FK back into the target in memory
-			t.Errorf("Append did not set in-memory FK: o1.AccountID=%d want %d", o1.AccountID, a.ID)
+		if o1.AccountID != a.ID { // Attach writes the FK back into the target in memory
+			t.Errorf("Attach did not set in-memory FK: o1.AccountID=%d want %d", o1.AccountID, a.ID)
 		}
 		if n, _ := hm.Count(ctx); n != 2 {
-			t.Errorf("has-many Count after Append = %d, want 2", n)
+			t.Errorf("has-many Count after Attach = %d, want 2", n)
 		}
-		if err := hm.Delete(ctx, &o1); err != nil { // detach o1 (account_id → NULL)
+		if err := hm.Detach(ctx, &o1); err != nil { // detach o1 (account_id → NULL)
 			t.Fatal(err)
 		}
 		if o1.AccountID != 0 {
@@ -610,20 +610,20 @@ func ormScenarios(t *testing.T, db *liteorm.DB) {
 				t.Fatal(err)
 			}
 		}
-		m2m, err := orm.Assoc[Account, Role](db, "Roles", &a)
+		m2m, err := orm.AssociationOf[Account, Role](db, &a, "Roles")
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := m2m.Append(ctx, &admin, &user); err != nil {
+		if err := m2m.Attach(ctx, &admin, &user); err != nil {
 			t.Fatal(err)
 		}
-		if err := m2m.Append(ctx, &admin); err != nil { // idempotent re-link
+		if err := m2m.Attach(ctx, &admin); err != nil { // idempotent re-link
 			t.Fatal(err)
 		}
 		if n, _ := m2m.Count(ctx); n != 2 {
-			t.Errorf("m2m Count after Append = %d, want 2", n)
+			t.Errorf("m2m Count after Attach = %d, want 2", n)
 		}
-		if err := m2m.Delete(ctx, &user); err != nil {
+		if err := m2m.Detach(ctx, &user); err != nil {
 			t.Fatal(err)
 		}
 		if n, _ := m2m.Count(ctx); n != 1 {
@@ -714,7 +714,7 @@ func ormScenarios(t *testing.T, db *liteorm.DB) {
 		if err := profiles.Create(ctx, &p2); err != nil { // created detached
 			t.Fatal(err)
 		}
-		rel, err := orm.Assoc[Account, Profile](db, "Profile", &a)
+		rel, err := orm.AssociationOf[Account, Profile](db, &a, "Profile")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -755,7 +755,7 @@ func ormScenarios(t *testing.T, db *liteorm.DB) {
 		if err := roleRepo.Create(ctx, &user); err != nil {
 			t.Fatal(err)
 		}
-		if err := orm.Attach[Account, Role](ctx, db, "Roles", &a, &admin, &user); err != nil {
+		if err := orm.Attach[Account, Role](ctx, db, &a, "Roles", &admin, &user); err != nil {
 			t.Fatal(err)
 		}
 		accs, err := repo.Find(ctx)
@@ -785,7 +785,7 @@ func ormScenarios(t *testing.T, db *liteorm.DB) {
 		if err := orm.AutoMigrate[Widget](ctx, db); err != nil { // id, name, color -> ADD color
 			t.Fatal(err)
 		}
-		cols, err := orm.IntrospectColumns(ctx, db, "widgets")
+		cols, err := orm.IntrospectColumnTypes(ctx, db, "widgets")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -815,7 +815,7 @@ func ormScenarios(t *testing.T, db *liteorm.DB) {
 			t.Errorf("GenerateMigration up = %q, want a destructive DROP of legacy", up)
 		}
 		// The generator must NOT execute: legacy is still present.
-		after, _ := orm.IntrospectColumns(ctx, db, "widgets")
+		after, _ := orm.IntrospectColumnTypes(ctx, db, "widgets")
 		if !hasCol(after, "legacy") {
 			t.Error("GenerateMigration must not execute SQL (legacy was dropped)")
 		}

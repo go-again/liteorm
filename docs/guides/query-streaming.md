@@ -29,7 +29,7 @@ The sequence is fixed when you call `Iter`, and nothing is sent until you range 
 
 ### All, Iter or FindInBatches
 
-`All(ctx)` materializes every row into a slice — fine for a bounded result, wasteful for a large scan you process one row at a time. The `orm` repository has no `Iter`; its large-scan read is `FindInBatches`, which walks the table by primary-key keyset and hands your function one slice per batch, honoring the soft-delete scope and any composed scopes (see [batches](crud.md#batches-createinbatches-and-findinbatches)).
+`All(ctx)` materializes every row into a slice — fine for a bounded result, wasteful for a large scan you process one row at a time. The `orm` repository has no `Iter`; its large-scan read is `FindInBatches`, which walks the table by primary-key keyset and hands your function one slice per batch, honoring the soft-delete scope and any composed scopes (see [batches](crud.md#batches-createmany-and-findinbatches)).
 
 | I want… | Use |
 | --- | --- |

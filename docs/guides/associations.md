@@ -85,7 +85,7 @@ type Pet struct {
 }
 ```
 
-`polymorphic:Owner` derives the two columns from the `Owner` prefix — `owner_id` and `owner_type` — and the type value written for each owner defaults to that owner's table name (`users`, `pets`). Override the columns with `polymorphicId` / `polymorphicType`, which are enough without `polymorphic` when both are given, and the constant with `polymorphicValue`. Loading, `Count`, and the `Assoc` writes are all scoped to the owner type automatically, so a user's `Load` never sees a pet's toys. A slice field is polymorphic has-many; a single struct/pointer field is polymorphic has-one.
+`polymorphic:Owner` derives the two columns from the `Owner` prefix — `owner_id` and `owner_type` — and the type value written for each owner defaults to that owner's table name (`users`, `pets`). Override the columns with `polymorphicid` / `polymorphictype`, which are enough without `polymorphic` when both are given, and the constant with `polymorphicvalue`. Loading, `Count`, and the `AssociationOf` writes are all scoped to the owner type automatically, so a user's `Load` never sees a pet's toys. A slice field is polymorphic has-many; a single struct/pointer field is polymorphic has-one.
 
 This is the forward direction (owner → its polymorphic children), which covers the common case. The inverse — a `Toy.Owner` field resolving back to *either* a `User` or a `Pet` at runtime — is out of scope: LiteORM's generics-first, no-runtime-dispatch design doesn't model it cleanly. Load the owner explicitly by its concrete type.
 
@@ -114,7 +114,7 @@ type Order struct {
 
 ### Constraints and cascading deletes
 
-A relation is a pair of plain columns, and nothing in the database ties the rows together. A `constraint:fk`, `onDelete:` or `onUpdate:` option on the field, whichever side it is on, adds a `FOREIGN KEY` to a new table, so that deleting an author can delete or detach the posts; see [foreign keys are opt-in](indexes-constraints.md#foreign-keys-are-opt-in).
+A relation is a pair of plain columns, and nothing in the database ties the rows together. A `constraint:fk`, `ondelete:` or `onupdate:` option on the field, whichever side it is on, adds a `FOREIGN KEY` to a new table, so that deleting an author can delete or detach the posts; see [foreign keys are opt-in](indexes-constraints.md#foreign-keys-are-opt-in).
 
 ### Relations read as gorm reads them
 
@@ -162,10 +162,10 @@ To narrow or order the loaded children, pass `orm.LoadWhere` / `orm.LoadOrderBy`
 // each author's published posts, newest first — still one query
 orm.Load[Author, Post](ctx, db, authors, "Posts",
 	orm.LoadWhere("published_at IS NOT NULL"),
-	orm.LoadOrderBy("published_at DESC"))
+	orm.LoadOrderBy(query.Desc(PublishedAt)))
 ```
 
-They work for every kind of relation and name the columns of the related table. A many-to-many load joins the join table, so qualify a column that both tables have, as in `orm.LoadWhere("tags.id > ?", 10)`. The options constrain the one fetch — they do not impose a per-parent limit (a true "top N per parent" needs a window or lateral query, which eager loading doesn't generate; write it with the [query builder](query-advanced.md)).
+They work for every kind of relation and name the columns of the related table. `LoadOrderBy` takes the terms of the builder's [`OrderBy`](query-reading.md#ordering-and-pagination): a typed column (here `PublishedAt := query.Col[time.Time]("published_at")`) is checked against the related model and is always the one of its table, `NULL`s come first ascending and last descending on every backend, and `query.RawOrderTerm` takes SQL as written. A many-to-many load joins the join table, so in raw SQL qualify a column that both tables have, as in `orm.LoadWhere("tags.id > ?", 10)`. The options constrain the one fetch — they do not impose a per-parent limit (a true "top N per parent" needs a window or lateral query, which eager loading doesn't generate; write it with the [query builder](query-advanced.md)).
 
 ### Loading relations with the read
 
@@ -175,12 +175,12 @@ They work for every kind of relation and name the columns of the related table. 
 post, err := orm.NewRepo[Post](db).
 	Preload("Author").
 	Preload("Tags").
-	Preload("Comments", orm.LoadOrderBy("created_at")).
+	Preload("Comments", orm.LoadOrderBy(query.Asc(CreatedAt))).
 	Preload("Comments.Author").
 	Get(ctx, id)
 ```
 
-- **Which calls.** `Find`, `First`, `Get`, `GetByKeys`, `FindInBatches` (for each batch), and a row that `FirstOrCreate` or `FirstOrInit` finds. `Count`, `Exists` and writes ignore it.
+- **Which calls.** `Find`, `First`, `Get`, `GetMany`, `FindInBatches` (for each batch), and a row that `FirstOrCreate` or `FirstOrInit` finds. `Count`, `Exists` and writes ignore it.
 - **Queries.** One for the rows and one for each relation, however many rows there are, as with `Load`. The conditions, the order, the limit and a row lock of the view apply to its own rows only.
 - **The way back.** Each row gets related rows of its own, never ones it shares with another. A path that goes back where it came from, such as `Preload("Author.Posts")` on posts, therefore copies all posts of an author for each of them, and memory grows with the square of their number. Leave out the way back, or load those posts once and look them up by key.
 - **Soft delete.** Deleted related rows are left out, on a view with `IncludeDeleted()` too, unless the path has `orm.LoadIncludeDeleted()`.
@@ -212,7 +212,7 @@ orm.Load[Author, Post](ctx, db, authors, "Posts")                            // 
 orm.Load[Author, Post](ctx, db, authors, "Posts", orm.LoadIncludeDeleted()) // deleted posts too
 ```
 
-`Assoc(...).Count` follows the same rule, so it agrees with what `Load` returns. The parent repository's scope doesn't carry over: loading children for parents read through `repo.IncludeDeleted()` still skips soft-deleted children unless you pass `orm.LoadIncludeDeleted()`.
+`AssociationOf(...).Count` follows the same rule, so it agrees with what `Load` returns. The parent repository's scope doesn't carry over: loading children for parents read through `repo.IncludeDeleted()` still skips soft-deleted children unless you pass `orm.LoadIncludeDeleted()`.
 
 ### Key types
 
@@ -258,8 +258,8 @@ Relations that several paths go through are loaded once, whatever the order of t
 ```go
 // each author's posts by date, each post's comments by age: two queries
 orm.NewPreloader[Author](db).
-	With("Posts", orm.LoadOrderBy("published_at")).
-	With("Posts.Comments", orm.LoadOrderBy("created_at")).
+	With("Posts", orm.LoadOrderBy(query.Asc(PublishedAt))).
+	With("Posts.Comments", orm.LoadOrderBy(query.Asc(CreatedAt))).
 	Load(ctx, authors)
 ```
 
@@ -296,10 +296,10 @@ It runs in one transaction, fills in the foreign keys (and the type column of a 
 - **Hooks.** The create [hooks](hooks.md) and the automatic times run for each inserted row, just before and after its own statement: a `Before*` hook sees the foreign key of its owner, and an `After*` hook runs before the row's children exist. Linked rows fire none.
 - **Errors** name the row, as in `Post.Comments[1]`, and wrap the database's error. A nil element, a has-many or has-one child with two owners, and a foreign key that can't hold the owner's key are errors before any SQL.
 - **Shared pointers.** A many-to-many target reached twice through one pointer is inserted once and linked each time, so graphs that point back at their owner work. Two structs with equal content are two rows.
-- **`Omit`** leaves out columns and relations of the model itself; those of the related rows can't be named. `Select` is an error.
+- **`Omit`** leaves out columns and relations of the model itself; those of the related rows can't be named. `Only` is an error.
 - **Search indexes.** A related row's hook-synced [search index](sqlite-search.md#how-writes-stay-in-sync) is written with it, in the same transaction.
 
-Every row takes a statement of its own. For a long list, name the field in `Omit` and insert it with `CreateInBatches`; `CreateWithRelations` has no version for a slice of owners either, so loop in a transaction.
+Every row takes a statement of its own. For a long list, name the field in `Omit` and insert it with `CreateMany`; `CreateWithRelations` has no version for a slice of owners either, so loop in a transaction.
 
 When the call fails on a `*liteorm.DB`, no row is written and the structs get their old keys back. In your own transaction your rollback decides, and the structs keep the keys they were given, as with `Create`. **So don't reuse them in a retry**: a tag that was inserted before the rollback now has a key, stands for an existing row and fails with `liteorm.ErrNoRows`. Under `TransactionRetry`, build the values inside the callback.
 
@@ -317,15 +317,15 @@ err := liteorm.Transaction(ctx, db, func(tx *liteorm.Tx) error {
 		post.Comments[i].PostID = post.ID
 		comments[i] = &post.Comments[i]
 	}
-	return orm.NewRepo[Comment](tx).CreateInBatches(ctx, comments, 500)
+	return orm.NewRepo[Comment](tx).CreateMany(ctx, comments, 500)
 })
 ```
 
-The refusal holds for `Create`, `Upsert`, `CreateInBatches`, `UpsertInBatches`, and `Save` and `FirstOrCreate` when they insert. It is checked again after the `Before*` [hooks](hooks.md), which may set a field; those that ran SQL have run it by then. A belongs-to struct whose foreign key is set is fine: only the key is written, also when the struct has another one. A write narrowed with `Select` says which columns it writes, so it isn't checked. `Update` and `Updates` never raise the error: a model loaded with its relations is saved as it is.
+The refusal holds for `Create`, `Upsert`, `CreateMany`, `UpsertMany`, and `Save` and `FirstOrCreate` when they insert. It is checked again after the `Before*` [hooks](hooks.md), which may set a field; those that ran SQL have run it by then. A belongs-to struct whose foreign key is set is fine: only the key is written, also when the struct has another one. A write narrowed with `Only` says which columns it writes, so it isn't checked. `Update` and `UpdateOnly` never raise the error: a model loaded with its relations is saved as it is.
 
 ### Linking existing rows
 
-`orm.Assoc[Owner, Target](sess, fieldName, &owner)` opens a typed write handle over any relation whose foreign key is *not* on the owner — has-many, has-one, or many-to-many — with the operations you'd reach for: `Append`, `Delete`, `Replace`, `Clear`, and `Count`. Create the rows on both sides first (so they have primary keys); the handle links them, it never cascade-saves a graph. `Append`, `Replace` and `orm.Attach` check this before they write anything: a nil owner or target, or one whose key is still zero, is an error naming the association (and the target's position), and no target in the call is linked (`Replace` leaves the existing links in place).
+`orm.AssociationOf[Owner, Target](sess, &owner, fieldName)` opens a typed write handle over any relation whose foreign key is *not* on the owner — has-many, has-one, or many-to-many — with the operations you'd reach for: `Attach`, `Detach`, `Replace`, `Clear`, and `Count`. Create the rows on both sides first (so they have primary keys); the handle links them, it never cascade-saves a graph. `Attach`, `Replace` and the function `orm.Attach` check this before they write anything: a nil owner or target, or one whose key is still zero, is an error naming the association (and the target's position), and no target in the call is linked (`Replace` leaves the existing links in place).
 
 ```go
 tags := orm.NewRepo[Tag](db)
@@ -334,34 +334,34 @@ dbTag := Tag{Name: "databases"}
 tags.Create(ctx, &goTag)
 tags.Create(ctx, &dbTag)
 
-rel, _ := orm.Assoc[Post, Tag](db, "Tags", &p1)
-rel.Append(ctx, &goTag, &dbTag) // link both tags to p1
+rel, _ := orm.AssociationOf[Post, Tag](db, &p1, "Tags")
+rel.Attach(ctx, &goTag, &dbTag) // link both tags to p1
 n, _ := rel.Count(ctx)          // 2
-rel.Delete(ctx, &goTag)         // unlink one (the tag row stays)
+rel.Detach(ctx, &goTag)         // unlink one (the tag row stays)
 rel.Replace(ctx, &dbTag)        // the set becomes exactly {dbTag}
 rel.Clear(ctx)                  // unlink all
 ```
 
-`Association.Delete` and `Clear` detach: they remove links and never delete a target row, whatever the relation kind. Deleting the rows themselves is `Repo.Delete`.
+`Detach` and `Clear` remove links and never delete a target row, whatever the relation kind. Deleting the rows themselves is `Repo.Delete`.
 
 The relation kinds behave as you'd expect:
 
-- **Many-to-many** — `Append` inserts junction rows (idempotent: re-linking an existing pair is a no-op that raises no error, so it is safe inside a transaction), `Delete` removes them, `Clear` removes every link for this owner. The target rows are never touched.
-- **Has-many** — `Append` points each target's foreign key at the owner; `Delete` and `Clear` *detach* by setting that foreign key back to `NULL` (so the column must be nullable). They never delete target rows — removing the rows themselves is a `Repo.Delete`, stated explicitly.
+- **Many-to-many** — `Attach` inserts junction rows (idempotent: re-linking an existing pair is a no-op that raises no error, so it is safe inside a transaction), `Detach` removes them, `Clear` removes every link for this owner. The target rows are never touched.
+- **Has-many** — `Attach` points each target's foreign key at the owner; `Detach` and `Clear` set that foreign key back to `NULL` (so the column must be nullable). They never delete target rows — removing the rows themselves is a `Repo.Delete`, stated explicitly.
 - **Has-one** — the same foreign-key path as has-many, but to-one: `Replace(target)` is the natural setter (it detaches the previous target and points the new one at the owner), `Clear` detaches it, and `Count` is 0 or 1.
-- **Polymorphic has-many / has-one** — as above, but `Append` also stamps the owner-type column, and `Delete` / `Clear` / `Count` are scoped to it, so writes for one owner type never touch another's rows.
+- **Polymorphic has-many / has-one** — as above, but `Attach` also stamps the owner-type column, and `Detach` / `Clear` / `Count` are scoped to it, so writes for one owner type never touch another's rows.
 
 `Replace` detaches the targets that aren't in the list and links the missing ones. A target that is linked and stays is not written: the other columns of its join-table row keep their values, and a has-many foreign key may be `NOT NULL` as long as no child has to be detached. The database compares the keys, so under a case-insensitive collation `"Go"` in the list keeps the link to `"go"`. Without targets, `Replace` is `Clear`.
 
-It is atomic: on a `*liteorm.DB` it runs in one transaction, so if a link is rejected the original ones stay in place. Inside your own transaction it runs on that transaction, and your commit or rollback decides. `Replace` calls for one owner take turns, and the set of the last one remains: on a backend with row locks each begins by locking links of the owner, for which a Postgres role needs `UPDATE` on that table. For an owner without links there is nothing to lock, so two calls at once may leave the targets of both. MySQL and SQL Server may fail one of several calls at once with `liteorm.ErrDeadlock`, SQL Server also an `Append` to a many-to-many; [`TransactionRetry`](transactions.md) runs it again.
+It is atomic: on a `*liteorm.DB` it runs in one transaction, so if a link is rejected the original ones stay in place. Inside your own transaction it runs on that transaction, and your commit or rollback decides. `Replace` calls for one owner take turns, and the set of the last one remains: on a backend with row locks each begins by locking links of the owner, for which a Postgres role needs `UPDATE` on that table. For an owner without links there is nothing to lock, so two calls at once may leave the targets of both. MySQL and SQL Server may fail one of several calls at once with `liteorm.ErrDeadlock`, SQL Server also an `Attach` to a many-to-many; [`TransactionRetry`](transactions.md) runs it again.
 
-A write that takes several statements runs in one transaction on a `*liteorm.DB` too, so a link the database rejects leaves none of the others: an `Append`, `Attach`, `Delete` or `Detach` over more targets than one statement can bind. On SQL Server a many-to-many `Append` or `Attach` inserts each link with its own statement, so there too several targets run in a transaction.
+A write that takes several statements runs in one transaction on a `*liteorm.DB` too, so a link the database rejects leaves none of the others: an `Attach` or `Detach` over more targets than one statement can bind. On SQL Server a many-to-many `Attach` inserts each link with its own statement, so there too several targets run in a transaction.
 
-Every write and `Count` needs an owner: a nil owner is an error, and so is a nil target, named by its position, returned before anything is written. `Append`, `Replace` and `Attach` also reject an owner or target with a zero key, since linking one that was never created would point rows at nothing.
+Every write and `Count` needs an owner: a nil owner is an error, and so is a nil target, named by its position, returned before anything is written. `Attach` and `Replace` also reject an owner or target with a zero key, since linking one that was never created would point rows at nothing.
 
-`Append` writes the foreign key back into the in-memory target structs for has-many and has-one, whether the field is a plain key, a pointer or a `sql.Null` type, so a later `Update` of the same struct keeps the link. `Delete` clears it there. A target whose row belongs to another owner is left alone, and its struct gets the foreign key of the row, so that updating the struct doesn't take the row from that owner. When you roll back your own transaction, the structs keep what the call gave them: read the rows again before you save one. A foreign-key field whose type cannot hold the owner's key is an error before anything is written. To refresh the owner's field after any write, call `orm.Load` with the same field name. `Count` does not count soft-deleted targets, but `Clear`, `Delete` and `Replace` detach soft-deleted targets too, since they act on links rather than on live rows. Belongs-to is a single foreign key on the owner, not managed here — set that field and `Update` the owner instead; `Assoc` returns an error for it.
+`Attach` writes the foreign key back into the in-memory target structs for has-many and has-one, whether the field is a plain key, a pointer or a `sql.Null` type, so a later `Update` of the same struct keeps the link. `Detach` clears it there. A target whose row belongs to another owner is left alone, and its struct gets the foreign key of the row, so that updating the struct doesn't take the row from that owner. When you roll back your own transaction, the structs keep what the call gave them: read the rows again before you save one. A foreign-key field whose type cannot hold the owner's key is an error before anything is written. To refresh the owner's field after any write, call `orm.Load` with the same field name. `Count` does not count soft-deleted targets, but `Clear`, `Detach` and `Replace` detach soft-deleted targets too, since they act on links rather than on live rows. Belongs-to is a single foreign key on the owner, not managed here — set that field and `Update` the owner instead; `AssociationOf` returns an error for it.
 
-`orm.Attach` / `orm.Detach` remain as the lower-level many-to-many link/unlink primitives (`Append` / `Delete` are built on them); reach for `Assoc` for the full surface.
+The functions `orm.Attach` and `orm.Detach` are the many-to-many case in one call, without a handle (its methods are built on them); reach for `AssociationOf` for the full surface.
 
 ## Where to next
 

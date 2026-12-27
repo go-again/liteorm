@@ -35,7 +35,7 @@ func (ilOrm) TableName() string { return "il" }
 type ilSoftDelete struct {
 	ID        int64
 	Key       string       `orm:"key,type:text,uniqueindex:ux_key:desc:length=20"`
-	DeletedAt sql.NullTime `orm:"deleted_at,soft_delete"`
+	DeletedAt sql.NullTime `orm:"deleted_at,softdelete"`
 }
 
 func (ilSoftDelete) TableName() string { return "il" }

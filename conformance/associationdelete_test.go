@@ -54,7 +54,7 @@ func TestAssociationDeleteKeepsOtherLinks(t *testing.T) {
 				}
 			}
 			kids := orm.NewRepo[asdKid](b.db)
-			rel, err := orm.Assoc[asdOwner, asdKid](b.db, "Kids", &one)
+			rel, err := orm.AssociationOf[asdOwner, asdKid](b.db, &one, "Kids")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -76,7 +76,7 @@ func TestAssociationDeleteKeepsOtherLinks(t *testing.T) {
 					}
 				}
 				kid.OwnerID = c.struct_
-				if err := rel.Delete(ctx, &kid, &own, &kid); err != nil {
+				if err := rel.Detach(ctx, &kid, &own, &kid); err != nil {
 					t.Fatalf("%s: %v", c.name, err)
 				}
 				if own.OwnerID != nil {
@@ -94,7 +94,7 @@ func TestAssociationDeleteKeepsOtherLinks(t *testing.T) {
 				}
 			}
 			unsaved := asdKid{Name: "new", OwnerID: &one.ID}
-			if err := rel.Delete(ctx, &unsaved); err != nil || unsaved.OwnerID != nil {
+			if err := rel.Detach(ctx, &unsaved); err != nil || unsaved.OwnerID != nil {
 				t.Errorf("a target without a row: owner %v, %v", unsaved.OwnerID, err)
 			}
 
@@ -103,11 +103,11 @@ func TestAssociationDeleteKeepsOtherLinks(t *testing.T) {
 			if err := notes.Create(ctx, &note); err != nil {
 				t.Fatal(err)
 			}
-			noteRel, err := orm.Assoc[asdOwner, asdNote](b.db, "Notes", &one)
+			noteRel, err := orm.AssociationOf[asdOwner, asdNote](b.db, &one, "Notes")
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := noteRel.Delete(ctx, &note); err != nil {
+			if err := noteRel.Detach(ctx, &note); err != nil {
 				t.Fatal(err)
 			}
 			if note.OwnerID.Int64 != one.ID || note.OwnerType != "others" {

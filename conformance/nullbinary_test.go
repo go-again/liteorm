@@ -101,9 +101,9 @@ func TestNullBinary(t *testing.T) {
 		run  func(db *liteorm.DB, repo *orm.Repo[nbRow]) error
 	}{
 		{"Create", func(_ *liteorm.DB, repo *orm.Repo[nbRow]) error { return repo.Create(ctx, &nbRow{ID: 3}) }},
-		{"CreateInBatches mixed", func(_ *liteorm.DB, repo *orm.Repo[nbRow]) error {
+		{"CreateMany mixed", func(_ *liteorm.DB, repo *orm.Repo[nbRow]) error {
 			f := nbFull(4)
-			return repo.CreateInBatches(ctx, []*nbRow{{ID: 3}, &f}, 10)
+			return repo.CreateMany(ctx, []*nbRow{{ID: 3}, &f}, 10)
 		}},
 		{"Save", func(_ *liteorm.DB, repo *orm.Repo[nbRow]) error { return repo.Save(ctx, &nbRow{ID: 1}) }},
 		{"Update", func(_ *liteorm.DB, repo *orm.Repo[nbRow]) error { return repo.Update(ctx, &nbRow{ID: 1}) }},
@@ -113,9 +113,9 @@ func TestNullBinary(t *testing.T) {
 		{"Upsert existing", func(_ *liteorm.DB, repo *orm.Repo[nbRow]) error {
 			return repo.Upsert(ctx, &nbRow{ID: 1}, query.OnConflict("id"))
 		}},
-		{"UpsertInBatches mixed", func(_ *liteorm.DB, repo *orm.Repo[nbRow]) error {
+		{"UpsertMany mixed", func(_ *liteorm.DB, repo *orm.Repo[nbRow]) error {
 			f := nbFull(4)
-			return repo.UpsertInBatches(ctx, []*nbRow{{ID: 1}, {ID: 3}, &f}, query.OnConflict("id"), 10)
+			return repo.UpsertMany(ctx, []*nbRow{{ID: 1}, {ID: 3}, &f}, 10, query.OnConflict("id"))
 		}},
 		{"query Insert", func(db *liteorm.DB, _ *orm.Repo[nbRow]) error {
 			return query.NewRepo[nbRow](db).Insert(ctx, &nbRow{ID: 3})
@@ -155,8 +155,8 @@ func TestNullBinary(t *testing.T) {
 		}},
 	}
 	nulled := map[string][]int64{
-		"Create": {3}, "CreateInBatches mixed": {3}, "Save": {1}, "Update": {1}, "Upsert new": {3}, "Upsert existing": {1},
-		"UpsertInBatches mixed": {1, 3}, "query Insert": {3}, "query InsertMany": {3}, "Set": {1}, "SQL of the caller": {1},
+		"Create": {3}, "CreateMany mixed": {3}, "Save": {1}, "Update": {1}, "Upsert new": {3}, "Upsert existing": {1},
+		"UpsertMany mixed": {1, 3}, "query Insert": {3}, "query InsertMany": {3}, "Set": {1}, "SQL of the caller": {1},
 	}
 	for _, b := range liveBackends(t) {
 		t.Run(string(b.id), func(t *testing.T) {

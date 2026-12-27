@@ -62,7 +62,7 @@ type ixcSoft struct {
 	B         string
 	Code      string `orm:"code,unique"`
 	X         string
-	DeletedAt sql.NullTime `orm:"deleted_at,soft_delete"`
+	DeletedAt sql.NullTime `orm:"deleted_at,softdelete"`
 }
 
 func (ixcSoft) TableName() string { return "ixc_items" }
@@ -86,7 +86,7 @@ type ixcSoftPair struct {
 	B         string `orm:"b,uniqueindex:ixc_sab"`
 	Code      string
 	X         string
-	DeletedAt sql.NullTime `orm:"deleted_at,soft_delete"`
+	DeletedAt sql.NullTime `orm:"deleted_at,softdelete"`
 }
 
 func (ixcSoftPair) TableName() string { return "ixc_items" }
@@ -164,7 +164,7 @@ type ixcSoftUniqueIndexed struct {
 	B         string
 	Code      string `orm:"code,unique,index"`
 	X         string
-	DeletedAt sql.NullTime `orm:"deleted_at,soft_delete"`
+	DeletedAt sql.NullTime `orm:"deleted_at,softdelete"`
 }
 
 func (ixcSoftUniqueIndexed) TableName() string { return "ixc_items" }

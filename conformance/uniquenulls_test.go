@@ -32,7 +32,7 @@ func (unAccount) TableName() string { return "un_accounts" }
 type unSoft struct {
 	ID        int64
 	Email     *string      `gorm:"type:varchar(100);unique"`
-	DeletedAt sql.NullTime `orm:"deleted_at,soft_delete"`
+	DeletedAt sql.NullTime `orm:"deleted_at,softdelete"`
 }
 
 func (unSoft) TableName() string { return "un_softs" }

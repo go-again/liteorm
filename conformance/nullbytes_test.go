@@ -81,7 +81,7 @@ func TestNullIntoNamedBytesAllBackends(t *testing.T) {
 					if err := devices.Create(ctx, d); err != nil {
 						t.Fatal(err)
 					}
-					if err := orm.Attach(ctx, db, "Spares", &owner, d); err != nil {
+					if err := orm.Attach(ctx, db, &owner, "Spares", d); err != nil {
 						t.Fatal(err)
 					}
 				}

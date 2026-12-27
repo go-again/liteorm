@@ -82,7 +82,7 @@ func TestCounterOutsideKey(t *testing.T) {
 				"orm.Upsert":              func(v *ctTicket) error { return repo.Upsert(ctx, v, query.OnConflict("ref")) },
 				"orm.CreateIfAbsent":      func(v *ctTicket) error { return stored(repo.CreateIfAbsent(ctx, v, "ref")) },
 				"orm.CreateWithRelations": func(v *ctTicket) error { return repo.CreateWithRelations(ctx, v) },
-				"orm.CreateInBatches":     func(v *ctTicket) error { return repo.CreateInBatches(ctx, []*ctTicket{v}, 0) },
+				"orm.CreateMany":          func(v *ctTicket) error { return repo.CreateMany(ctx, []*ctTicket{v}, 0) },
 				"query.Insert":            func(v *ctTicket) error { return explicit.Insert(ctx, v) },
 				"query.InsertIfAbsent":    func(v *ctTicket) error { return stored(explicit.InsertIfAbsent(ctx, v, "ref")) },
 				"query.Upsert":            func(v *ctTicket) error { return explicit.Upsert(ctx, v, query.OnConflict("ref")) },
@@ -109,7 +109,7 @@ func TestCounterOutsideKey(t *testing.T) {
 					continue
 				}
 				readBack := db.Dialect().Features().Has(dialect.FeatReturning) || db.Dialect().Features().Has(dialect.FeatOutput) ||
-					name != "orm.CreateInBatches" && name != "query.Upsert"
+					name != "orm.CreateMany" && name != "query.Upsert"
 				if want := fmt.Sprintf("b %d ", unset.No); readBack && got[1] != want {
 					t.Errorf("%s stored %q and left %d in the struct", name, got[1], unset.No)
 				}
@@ -125,10 +125,10 @@ func TestCounterOutsideKey(t *testing.T) {
 				return out
 			}
 			for name, insert := range map[string]func([]*ctTicket) error{
-				"orm.CreateInBatches": func(vs []*ctTicket) error { return repo.CreateInBatches(ctx, vs, 0) },
-				"orm.UpsertInBatches": func(vs []*ctTicket) error { return repo.UpsertInBatches(ctx, vs, query.OnConflict("ref"), 0) },
-				"query.InsertMany":    func(vs []*ctTicket) error { return explicit.InsertMany(ctx, values(vs)) },
-				"query.UpsertMany":    func(vs []*ctTicket) error { return explicit.UpsertMany(ctx, values(vs), query.OnConflict("ref")) },
+				"orm.CreateMany":   func(vs []*ctTicket) error { return repo.CreateMany(ctx, vs, 0) },
+				"orm.UpsertMany":   func(vs []*ctTicket) error { return repo.UpsertMany(ctx, vs, 0, query.OnConflict("ref")) },
+				"query.InsertMany": func(vs []*ctTicket) error { return explicit.InsertMany(ctx, values(vs)) },
+				"query.UpsertMany": func(vs []*ctTicket) error { return explicit.UpsertMany(ctx, values(vs), query.OnConflict("ref")) },
 			} {
 				clear()
 				vs := batch()
@@ -154,7 +154,7 @@ func TestCounterOutsideKey(t *testing.T) {
 					if r.Ref != vs[i].Ref || r.No == 0 || seen[r.No] || vs[i].No != 0 && vs[i].No != r.No {
 						t.Errorf("%s: row %+v for %+v", name, r, *vs[i])
 					}
-					if name == "orm.CreateInBatches" && vs[i].No == 0 && !db.Dialect().Features().Has(dialect.FeatOnDuplicateKey) {
+					if name == "orm.CreateMany" && vs[i].No == 0 && !db.Dialect().Features().Has(dialect.FeatOnDuplicateKey) {
 						t.Errorf("%s: %q got no number", name, r.Ref)
 					}
 					seen[r.No] = true
@@ -192,10 +192,10 @@ func TestUpdateCounterOutsideKey(t *testing.T) {
 				{"orm.Update, set by a hook", func(v *ctTicket) error { return repo.Update(ctx, v) }, 0, "hook", 640, named("title", "|", "no", "title")},
 				{"orm.Save", func(v *ctTicket) error { return repo.Save(ctx, v) }, 6, "x", 6, named("no", "title", "|", "no", "title")},
 				{"orm.Save, unset", func(v *ctTicket) error { return repo.Save(ctx, v) }, 0, "x", 5, named("title", "|", "title")},
-				{"orm.Updates of the title", func(v *ctTicket) error { return repo.Updates(ctx, v, "title") }, 6, "x", 5, named("title", "|", "title")},
+				{"orm.UpdateOnly of the title", func(v *ctTicket) error { return repo.UpdateOnly(ctx, v, "title") }, 6, "x", 5, named("title", "|", "title")},
 				{"orm.Upsert", func(v *ctTicket) error { return repo.Upsert(ctx, v, query.OnConflict("ref")) }, 6, "x", 6, nil},
-				{"orm.UpsertInBatches", func(v *ctTicket) error {
-					return repo.UpsertInBatches(ctx, []*ctTicket{v}, query.OnConflict("ref"), 0)
+				{"orm.UpsertMany", func(v *ctTicket) error {
+					return repo.UpsertMany(ctx, []*ctTicket{v}, 0, query.OnConflict("ref"))
 				}, 6, "x", 6, nil},
 				{"query.Update", func(v *ctTicket) error { return explicit.Update(ctx, v) }, 6, "x", 6, nil},
 				{"query.Update, unset", func(v *ctTicket) error { return explicit.Update(ctx, v) }, 0, "x", 5, nil},
@@ -250,8 +250,8 @@ func TestUpdateCounterOutsideKey(t *testing.T) {
 			}
 
 			for name, write := range map[string]func(v *ctTicket) error{
-				"Updates": func(v *ctTicket) error { return repo.Updates(ctx, v, "No") },
-				"Select":  func(v *ctTicket) error { return repo.Select("no").Update(ctx, v) },
+				"UpdateOnly": func(v *ctTicket) error { return repo.UpdateOnly(ctx, v, "No") },
+				"Select":     func(v *ctTicket) error { return repo.Only("no").Update(ctx, v) },
 			} {
 				for _, no := range []int64{88, 0} {
 					err := write(&ctTicket{Ref: "a", No: no})
@@ -290,7 +290,7 @@ func TestAddCounterOutsideKey(t *testing.T) {
 			if err := orm.AutoMigrate[ctPlain](ctx, db); err != nil {
 				t.Fatal(err)
 			}
-			if err := orm.NewRepo[ctPlain](db).CreateInBatches(ctx, []*ctPlain{{Ref: "a"}, {Ref: "b"}}, 0); err != nil {
+			if err := orm.NewRepo[ctPlain](db).CreateMany(ctx, []*ctPlain{{Ref: "a"}, {Ref: "b"}}, 0); err != nil {
 				t.Fatal(err)
 			}
 			for range 2 {
@@ -325,7 +325,7 @@ func TestCounterOnPlainColumn(t *testing.T) {
 			repo, explicit := orm.NewRepo[ctTicket](db), query.NewRepo[ctTicket](db)
 			if err := errors.Join(
 				repo.Create(ctx, &ctTicket{Ref: "a", No: 1}),
-				repo.CreateInBatches(ctx, []*ctTicket{{Ref: "b", No: 2}, {Ref: "c", No: 3}}, 0),
+				repo.CreateMany(ctx, []*ctTicket{{Ref: "b", No: 2}, {Ref: "c", No: 3}}, 0),
 				repo.Upsert(ctx, &ctTicket{Ref: "d", No: 4}, query.OnConflict("ref")),
 				explicit.Insert(ctx, &ctTicket{Ref: "e", No: 5}),
 				explicit.InsertMany(ctx, []ctTicket{{Ref: "f", No: 6}, {Ref: "g", No: 7}}),
@@ -398,7 +398,7 @@ func TestTwoCounters(t *testing.T) {
 				return
 			}
 			vs := []*ctPair{{}, {A: 9}, {B: 9}, {}}
-			if err := repo.CreateInBatches(ctx, vs, 0); err != nil {
+			if err := repo.CreateMany(ctx, vs, 0); err != nil {
 				t.Fatal(err)
 			}
 			if err := explicit.InsertMany(ctx, []ctPair{{}, {A: 90}, {}}); err != nil {

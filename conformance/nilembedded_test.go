@@ -64,29 +64,29 @@ func TestNilEmbeddedKeys(t *testing.T) {
 			}
 			card.NemLink = nil
 
-			rel, err := orm.Assoc[nemOwner, nemCard](b.db, "Cards", &owner)
-			check("Assoc", err, false)
-			check("Delete of a target that isn't linked", rel.Delete(ctx, &card), false)
+			rel, err := orm.AssociationOf[nemOwner, nemCard](b.db, &owner, "Cards")
+			check("AssociationOf", err, false)
+			check("Delete of a target that isn't linked", rel.Detach(ctx, &card), false)
 			if card.NemLink != nil && card.OwnerID != nil {
 				t.Errorf("a target that isn't linked has owner %d", *card.OwnerID)
 			}
-			check("Append", rel.Append(ctx, &card), false)
+			check("Attach", rel.Attach(ctx, &card), false)
 			if card.NemLink == nil || card.OwnerID == nil || *card.OwnerID != owner.ID {
-				t.Errorf("after Append the target is %+v", card)
+				t.Errorf("after Attach the target is %+v", card)
 			}
-			check("Append of a target without a key", rel.Append(ctx, &nemCard{}), true)
+			check("Attach of a target without a key", rel.Attach(ctx, &nemCard{}), true)
 			check("Replace with a target without a key", rel.Replace(ctx, &nemCard{}), true)
-			check("Delete of a target without a key", rel.Delete(ctx, &nemCard{}), false)
+			check("Delete of a target without a key", rel.Detach(ctx, &nemCard{}), false)
 			check("Update without the link's struct", cards.Update(ctx, &nemCard{NemKey: card.NemKey, Name: "c2"}), false)
-			check("Attach", orm.Attach(ctx, b.db, "Tags", &owner, &tag), false)
-			check("Attach of a target without a key", orm.Attach(ctx, b.db, "Tags", &owner, &nemTag{}), true)
-			check("Detach of a target without a key", orm.Detach(ctx, b.db, "Tags", &owner, &nemTag{}), false)
+			check("Attach", orm.Attach(ctx, b.db, &owner, "Tags", &tag), false)
+			check("Attach of a target without a key", orm.Attach(ctx, b.db, &owner, "Tags", &nemTag{}), true)
+			check("Detach of a target without a key", orm.Detach(ctx, b.db, &owner, "Tags", &nemTag{}), false)
 
 			var nobody nemOwner
-			rel, err = orm.Assoc[nemOwner, nemCard](b.db, "Cards", &nobody)
-			check("Assoc of an owner without a key", err, false)
-			links, err := orm.Assoc[nemOwner, nemTag](b.db, "Tags", &nobody)
-			check("Assoc of an owner without a key", err, false)
+			rel, err = orm.AssociationOf[nemOwner, nemCard](b.db, &nobody, "Cards")
+			check("AssociationOf of an owner without a key", err, false)
+			links, err := orm.AssociationOf[nemOwner, nemTag](b.db, &nobody, "Tags")
+			check("AssociationOf of an owner without a key", err, false)
 			for _, count := range []func(context.Context) (int64, error){rel.Count, links.Count} {
 				n, err := count(ctx)
 				check("Count", err, false)
@@ -94,12 +94,12 @@ func TestNilEmbeddedKeys(t *testing.T) {
 					t.Errorf("an owner without a key has %d targets", n)
 				}
 			}
-			check("Append to an owner without a key", rel.Append(ctx, &card), true)
+			check("Attach to an owner without a key", rel.Attach(ctx, &card), true)
 			check("Replace of an owner without a key", links.Replace(ctx, &tag), true)
 			check("Clear of an owner without a key", rel.Clear(ctx), false)
-			check("Delete of an owner without a key", rel.Delete(ctx, &card), false)
-			check("Attach to an owner without a key", orm.Attach(ctx, b.db, "Tags", &nobody, &tag), true)
-			check("Detach from an owner without a key", orm.Detach(ctx, b.db, "Tags", &nobody, &tag), false)
+			check("Delete of an owner without a key", rel.Detach(ctx, &card), false)
+			check("Attach to an owner without a key", orm.Attach(ctx, b.db, &nobody, "Tags", &tag), true)
+			check("Detach from an owner without a key", orm.Detach(ctx, b.db, &nobody, "Tags", &tag), false)
 
 			some := []nemOwner{owner, nobody}
 			check("Load", orm.Load[nemOwner, nemTag](ctx, b.db, some, "Tags"), false)
@@ -120,11 +120,11 @@ func TestNilEmbeddedKeys(t *testing.T) {
 
 			byName := query.OnConflict("name").DoUpdate("name")
 			check("Update without a key", tags.Update(ctx, &nemTag{Name: "u"}), true)
-			check("Updates without a key", tags.Updates(ctx, &nemTag{Name: "u"}, "name"), true)
+			check("UpdateOnly without a key", tags.UpdateOnly(ctx, &nemTag{Name: "u"}, "name"), true)
 			check("Delete without a key", tags.Delete(ctx, &nemTag{Name: "u"}), true)
 			check("Upsert", tags.Upsert(ctx, &nemTag{Name: "u"}, byName), false)
-			check("UpsertInBatches", tags.UpsertInBatches(ctx, []*nemTag{{Name: "u"}, {Name: "u2"}}, byName, 10), false)
-			check("CreateInBatches", tags.CreateInBatches(ctx, []*nemTag{{Name: "v1"}, {Name: "v2"}}, 10), false)
+			check("UpsertMany", tags.UpsertMany(ctx, []*nemTag{{Name: "u"}, {Name: "u2"}}, 10, byName), false)
+			check("CreateMany", tags.CreateMany(ctx, []*nemTag{{Name: "v1"}, {Name: "v2"}}, 10), false)
 			check("FirstOrCreate", func() error { _, err := tags.FirstOrCreate(ctx, &nemTag{Name: "w"}); return err }(), false)
 
 			plain := query.NewRepo[nemTag](b.db)

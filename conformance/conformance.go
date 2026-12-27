@@ -209,7 +209,7 @@ func migrateRunner(t *testing.T, b Backend) {
 	if v, _, _ := m.Version(ctx); v != 0 {
 		t.Errorf("after DownTo(0), Version = %d; want 0", v)
 	}
-	if cols, _ := orm.IntrospectColumns(ctx, db, "migdemo"); len(cols) != 0 {
+	if cols, _ := orm.IntrospectColumnTypes(ctx, db, "migdemo"); len(cols) != 0 {
 		t.Errorf("migdemo should be dropped, has %d columns", len(cols))
 	}
 }
@@ -358,7 +358,7 @@ func newMigFixture(t *testing.T, b Backend) *migFixture {
 // exists reports whether tbl exists.
 func (f *migFixture) exists(t *testing.T, tbl string) bool {
 	t.Helper()
-	cols, err := orm.IntrospectColumns(f.ctx, f.db, tbl)
+	cols, err := orm.IntrospectColumnTypes(f.ctx, f.db, tbl)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -400,7 +400,7 @@ func migrateIrreversibleDown(t *testing.T, b Backend) {
 		if v, dirty, err := m.Version(ctx); err != nil || v != version || dirty {
 			t.Fatalf("Version = %d dirty=%v (%v); want %d clean", v, dirty, err, version)
 		}
-		cols, err := orm.IntrospectColumns(ctx, db, "cf_irr_a")
+		cols, err := orm.IntrospectColumnTypes(ctx, db, "cf_irr_a")
 		if err != nil || len(cols) == 0 {
 			t.Fatalf("the irreversible step's table is gone (%v)", err)
 		}

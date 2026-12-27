@@ -91,8 +91,8 @@ func TestTagErrorsOfBothFrontEnds(t *testing.T) {
 			Items []teItem `orm:"fk:tag_id,onDelet:cascade"`
 		}{}, ormOnly, `field Items: unknown orm tag option "onDelet"`},
 		"a constraint on a column": {struct {
-			OwnerID int64 `orm:"owner_id,onDelete:cascade"`
-		}{}, ormOnly, `the orm tag option "onDelete" belongs on the relation field`},
+			OwnerID int64 `orm:"owner_id,ondelete:cascade"`
+		}{}, ormOnly, `the orm tag option "ondelete" belongs on the relation field`},
 		"an index option on its own": {struct {
 			Name string `orm:"name,index,priority:2"`
 		}{}, ormOnly, "is an index sub-option"},

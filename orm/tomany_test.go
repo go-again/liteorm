@@ -66,7 +66,7 @@ func TestRelKindToMany(t *testing.T) {
 		if rel == nil || rel.Kind != kind {
 			t.Fatalf("%s: relation = %+v, want kind %d", name, rel, kind)
 		}
-		isSlice := owner.FieldByIndex(rel.Index).Type.Kind() == reflect.Slice
+		isSlice := owner.FieldByIndex(rel.GoIndex).Type.Kind() == reflect.Slice
 		if rel.Kind.ToMany() != isSlice {
 			t.Errorf("%s: ToMany() = %v, field is a slice: %v", name, rel.Kind.ToMany(), isSlice)
 		}

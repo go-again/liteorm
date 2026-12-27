@@ -60,7 +60,7 @@ func TestOneColumnDecodes(t *testing.T) {
 			if err := orm.AutoMigrate[ocRow](ctx, b.db); err != nil {
 				t.Fatal(err)
 			}
-			if err := orm.NewRepo[ocRow](b.db).CreateInBatches(ctx, []*ocRow{
+			if err := orm.NewRepo[ocRow](b.db).CreateMany(ctx, []*ocRow{
 				{Addr: &low, Tags: []string{"a"}, Any: "x", At: &at, Counts: map[string]int{"n": 1}, Price: 5, Limit: 7},
 				{Addr: &high, Price: 6},
 			}, 10); err != nil {

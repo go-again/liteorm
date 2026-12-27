@@ -44,7 +44,7 @@ func TestManyToManyTargetNamedAsTheJoin(t *testing.T) {
 			if len(got) != 1 || len(got[0].Lines) != 2 || len(got[0].Lines[1].Words) != 1 {
 				t.Errorf("loaded %+v, want one word with two lines", got)
 			}
-			lines, err := orm.Assoc[aljWord, aljLine](b.db, "Lines", &word)
+			lines, err := orm.AssociationOf[aljWord, aljLine](b.db, &word, "Lines")
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -116,9 +116,9 @@ func TestPortGormSoftDeleteAndNoMigrate(t *testing.T) {
 		softDelete bool // the field's type is gorm.DeletedAt
 		want       string
 	}{
-		{"softDelete", false, "name,soft_delete"},
-		{"soft_delete;nomigrate", false, "name,soft_delete,nomigrate"},
-		{"softDelete", true, "name,soft_delete"},
+		{"softDelete", false, "name,softdelete"},
+		{"soft_delete;nomigrate", false, "name,softdelete,nomigrate"},
+		{"softDelete", true, "name,softdelete"},
 		{"nomigrate;-:migration", false, "name,nomigrate"},
 		{"softDelete:false;nomigrate:", false, ""},
 		{"nomigrate:no", false, "name,nomigrate"},

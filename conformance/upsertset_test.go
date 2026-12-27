@@ -55,7 +55,7 @@ func usUpserts[T any](sess liteorm.Session) map[string]func(ctx context.Context,
 			for i := range vs {
 				ps[i] = &vs[i]
 			}
-			return orm.NewRepo[T](sess).UpsertInBatches(ctx, ps, oc, 2)
+			return orm.NewRepo[T](sess).UpsertMany(ctx, ps, 2, oc)
 		},
 	}
 }
@@ -243,7 +243,7 @@ func TestUpsertManyStatements(t *testing.T) {
 					}
 					return query.NewRepo[usTotal](b.db).UpsertMany(ctx, all, count)
 				}},
-				{"orm", func() error { return orm.NewRepo[usTotal](b.db).UpsertInBatches(ctx, vs, count, 0) }},
+				{"orm", func() error { return orm.NewRepo[usTotal](b.db).UpsertMany(ctx, vs, 0, count) }},
 			} {
 				check := func() {
 					t.Helper()
@@ -371,11 +371,11 @@ func TestUpsertInBatchesModels(t *testing.T) {
 			add := func(target string) query.OnConflictSpec {
 				return query.OnConflict(target).Set(n.ToRaw("? + ?", n, n.Proposed()))
 			}
-			if err := repo.UpsertInBatches(ctx, []*usKeyed{{ID: 50, Name: "a", N: 1, Code: "x"}, {ID: 51, Name: "b", N: 1}}, add("id"), 0); err != nil {
+			if err := repo.UpsertMany(ctx, []*usKeyed{{ID: 50, Name: "a", N: 1, Code: "x"}, {ID: 51, Name: "b", N: 1}}, 0, add("id")); err != nil {
 				t.Fatal(err)
 			}
 			vs := []*usKeyed{{ID: 50, Name: "a", N: 2}, {ID: 51, Name: "b", N: 2, Code: "y"}, {ID: 52, Name: "c", N: 2}}
-			if err := repo.UpsertInBatches(ctx, vs, add("id"), 0); err != nil {
+			if err := repo.UpsertMany(ctx, vs, 0, add("id")); err != nil {
 				t.Fatal(err)
 			}
 			want := []string{"50 a 3 x false", "51 b 3 AB false", "52 c 2 AB false"}
@@ -393,7 +393,7 @@ func TestUpsertInBatchesModels(t *testing.T) {
 			if err := repo.Delete(ctx, vs[1]); err != nil {
 				t.Fatal(err)
 			}
-			if err := repo.UpsertInBatches(ctx, []*usKeyed{{Name: "a", N: 4}, {Name: "b", N: 4}}, add("name"), 0); err != nil {
+			if err := repo.UpsertMany(ctx, []*usKeyed{{Name: "a", N: 4}, {Name: "b", N: 4}}, 0, add("name")); err != nil {
 				t.Fatal(err)
 			}
 			got := stored()

@@ -94,14 +94,14 @@ func TestMSSQLAssociationKeysBindByDeclaredType(t *testing.T) {
 	}
 	varcharOnly("Load of a has-many relation", "FROM [key_shops] WHERE [region_code] IN")
 
-	shops, err := orm.Assoc[keyRegion, keyShop](db, "Shops", &regions[1])
+	shops, err := orm.AssociationOf[keyRegion, keyShop](db, &regions[1], "Shops")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := shops.Append(ctx, &keyShop{ID: 3}); err != nil {
+	if err := shops.Attach(ctx, &keyShop{ID: 3}); err != nil {
 		t.Fatal(err)
 	}
-	varcharOnly("Append", "UPDATE [key_shops] SET [region_code]")
+	varcharOnly("Attach", "UPDATE [key_shops] SET [region_code]")
 	if n, err := shops.Count(ctx); err != nil || n != 1 {
 		t.Errorf("Count = %d, %v; want 1", n, err)
 	}
@@ -109,18 +109,18 @@ func TestMSSQLAssociationKeysBindByDeclaredType(t *testing.T) {
 		t.Error(err)
 	}
 
-	tags, err := orm.Assoc[keyRegion, keyTag](db, "Tags", &regions[0])
+	tags, err := orm.AssociationOf[keyRegion, keyTag](db, &regions[0], "Tags")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := tags.Append(ctx, &keyTag{Name: "new"}); err != nil {
+	if err := tags.Attach(ctx, &keyTag{Name: "new"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := orm.Load[keyRegion, keyTag](ctx, db, regions, "Tags"); err != nil || len(regions[0].Tags) != 1 {
 		t.Fatalf("Load Tags = %+v, %v", regions, err)
 	}
 	varcharOnly("Load of a many-to-many relation", "JOIN [key_region_tags]")
-	if err := tags.Delete(ctx, &keyTag{Name: "new"}); err != nil {
+	if err := tags.Detach(ctx, &keyTag{Name: "new"}); err != nil {
 		t.Error(err)
 	}
 	varcharOnly("Delete of a link", "DELETE FROM [key_region_tags]")
@@ -137,17 +137,17 @@ func TestMSSQLAssociationKeysBindByDeclaredType(t *testing.T) {
 			t.Errorf("run %s has steps %+v, want step %d", r.At.Format("15:04:05.000"), r.Steps, i+1)
 		}
 	}
-	steps, err := orm.Assoc[keyRun, keyStep](db, "Steps", &runs[0])
+	steps, err := orm.AssociationOf[keyRun, keyStep](db, &runs[0], "Steps")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := steps.Append(ctx, &keyStep{ID: 3}); err != nil {
+	if err := steps.Attach(ctx, &keyStep{ID: 3}); err != nil {
 		t.Fatal(err)
 	}
 	if n, err := steps.Count(ctx); err != nil || n != 2 {
 		t.Errorf("Count by a datetime key = %d, %v; want 2", n, err)
 	}
-	if err := steps.Delete(ctx, &keyStep{ID: 1}); err != nil {
+	if err := steps.Detach(ctx, &keyStep{ID: 1}); err != nil {
 		t.Fatal(err)
 	}
 	if n, err := steps.Count(ctx); err != nil || n != 1 {

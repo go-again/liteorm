@@ -185,7 +185,7 @@ func TestEventColumns_ReflectSelect(t *testing.T) {
 		t.Fatal(err)
 	}
 	m.Age = 2
-	if err := repo.Select("Age").Update(ctx, m); err != nil {
+	if err := repo.Only("Age").Update(ctx, m); err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Equal(colCaptured, []string{"age"}) {
@@ -194,7 +194,7 @@ func TestEventColumns_ReflectSelect(t *testing.T) {
 }
 
 // TestEventColumns_CreatePaths proves ev.Columns is populated (not nil) on the
-// create paths that build their own Event — CreateInBatches and Upsert — matching
+// create paths that build their own Event — CreateMany and Upsert — matching
 // the documented "populated on Create and Update" contract.
 func TestEventColumns_CreatePaths(t *testing.T) {
 	ctx := context.Background()
@@ -209,11 +209,11 @@ func TestEventColumns_CreatePaths(t *testing.T) {
 	repo := orm.NewRepo[colModel](db)
 
 	colCreateCaptured = nil
-	if err := repo.CreateInBatches(ctx, []*colModel{{Name: "a", Age: 1}}, 10); err != nil {
+	if err := repo.CreateMany(ctx, []*colModel{{Name: "a", Age: 1}}, 10); err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Equal(colCreateCaptured, []string{"name", "age"}) {
-		t.Fatalf("CreateInBatches ev.Columns = %v, want [name age]", colCreateCaptured)
+		t.Fatalf("CreateMany ev.Columns = %v, want [name age]", colCreateCaptured)
 	}
 
 	if _, err := db.Exec(ctx, "CREATE UNIQUE INDEX ux_col_models_name ON col_models (name)"); err != nil {

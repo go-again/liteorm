@@ -9,8 +9,8 @@ import (
 
 type fktParent struct {
 	ID       int64
-	Same     []fktChild `orm:"fk:parent_id,onUpdate:cascade"`
-	Other    []fktChild `orm:"fk:other_id,onDelete:set null"`
+	Same     []fktChild `orm:"fk:parent_id,onupdate:cascade"`
+	Other    []fktChild `orm:"fk:other_id,ondelete:set null"`
 	Unwanted []fktChild `orm:"fk:third_id,constraint:-"`
 }
 
@@ -22,8 +22,8 @@ type fktChild struct {
 	OtherID  *int64
 	ThirdID  int64
 	FourthID int64
-	Parent   *fktParent `orm:"onDelete:cascade"`
-	Other    *fktParent `orm:"onDelete:SET  NULL"`
+	Parent   *fktParent `orm:"ondelete:cascade"`
+	Other    *fktParent `orm:"ondelete:SET  NULL"`
 	Third    *fktParent
 	Fourth   *fktParent `orm:"constraint:-"`
 }
@@ -56,19 +56,19 @@ FOREIGN KEY ("parent_id") REFERENCES "fkt_parents" ("id") ON DELETE CASCADE ON U
 
 type fktClash struct {
 	ID    int64
-	Items []fktClashItem `orm:"fk:clash_id,onDelete:cascade"`
+	Items []fktClashItem `orm:"fk:clash_id,ondelete:cascade"`
 }
 
 type fktClashItem struct {
 	ID      int64
 	ClashID int64
-	Clash   *fktClash `orm:"onDelete:restrict"`
+	Clash   *fktClash `orm:"ondelete:restrict"`
 }
 
 type fktNotNull struct {
 	ID       int64
 	ParentID int64      `orm:"parent_id,notnull"`
-	Parent   *fktParent `orm:"onDelete:set null"`
+	Parent   *fktParent `orm:"ondelete:set null"`
 }
 
 // What a constraint can't do is an error that names the relation.
@@ -94,7 +94,7 @@ func TestForeignKeyErrors(t *testing.T) {
 	type noAction struct {
 		ID       int64
 		ParentID int64
-		Parent   *fktParent `orm:"onDelete:delete"`
+		Parent   *fktParent `orm:"ondelete:delete"`
 	}
 	type noSetting struct {
 		ID       int64
@@ -104,11 +104,11 @@ func TestForeignKeyErrors(t *testing.T) {
 	type contradiction struct {
 		ID       int64
 		ParentID int64
-		Parent   *fktParent `orm:"constraint:-,onDelete:cascade"`
+		Parent   *fktParent `orm:"constraint:-,ondelete:cascade"`
 	}
 	type onColumn struct {
 		ID       int64
-		ParentID int64 `orm:"parent_id,onDelete:cascade"`
+		ParentID int64 `orm:"parent_id,ondelete:cascade"`
 	}
 	type child struct {
 		ID, OwnerID int64
@@ -126,7 +126,7 @@ func TestForeignKeyErrors(t *testing.T) {
 		name, want string
 		err        error
 	}{
-		{"unknown action", "onDelete:delete is no foreign key action", schemaErr[noAction]()},
+		{"unknown action", "ondelete:delete is no foreign key action", schemaErr[noAction]()},
 		{"unknown setting", `unknown setting "OnDelte:CASCADE"`, schemaErr[noSetting]()},
 		{"action without constraint", "constraint:-", schemaErr[contradiction]()},
 		{"on the column", "belongs on the relation field", schemaErr[onColumn]()},

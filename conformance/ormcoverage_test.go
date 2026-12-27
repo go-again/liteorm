@@ -26,7 +26,7 @@ type CvStamp struct {
 	ID        int64
 	Name      string
 	UpdatedAt time.Time    `orm:"updated_at,autoupdatetime"`
-	DeletedAt sql.NullTime `orm:"deleted_at,soft_delete"`
+	DeletedAt sql.NullTime `orm:"deleted_at,softdelete"`
 }
 
 func (CvStamp) TableName() string { return "cv_stamps" }
@@ -180,10 +180,10 @@ func embeddedHasMany(t *testing.T, db *liteorm.DB) {
 	a1, a2, b1 := &CvNote{Body: "a1"}, &CvNote{Body: "a2"}, &CvNote{Body: "b1"}
 	create(t, db, a1, a2, b1)
 	notesA := assoc[CvOwner, CvNote](t, db, "Notes", a)
-	if err := notesA.Append(ctx, a1, a2); err != nil {
+	if err := notesA.Attach(ctx, a1, a2); err != nil {
 		t.Fatal(err)
 	}
-	if err := assoc[CvOwner, CvNote](t, db, "Notes", b).Append(ctx, b1); err != nil {
+	if err := assoc[CvOwner, CvNote](t, db, "Notes", b).Attach(ctx, b1); err != nil {
 		t.Fatal(err)
 	}
 	if a1.CvOwnerID != a.ID || b1.CvOwnerID != b.ID {
@@ -224,10 +224,10 @@ func manyToManyTimeKey(t *testing.T, db *liteorm.DB) {
 	create(t, db, e1, e2)
 	t1, t2 := &CvTag{Name: "t1"}, &CvTag{Name: "t2"}
 	create(t, db, t1, t2)
-	if err := orm.Attach[CvEvent, CvTag](ctx, db, "Tags", e1, t1, t2); err != nil {
+	if err := orm.Attach[CvEvent, CvTag](ctx, db, e1, "Tags", t1, t2); err != nil {
 		t.Fatal(err)
 	}
-	if err := orm.Attach[CvEvent, CvTag](ctx, db, "Tags", e2, t2); err != nil {
+	if err := orm.Attach[CvEvent, CvTag](ctx, db, e2, "Tags", t2); err != nil {
 		t.Fatal(err)
 	}
 	events, err := orm.NewRepo[CvEvent](db).OrderBy(query.Asc(query.Col[time.Time]("at"))).Find(ctx)
@@ -259,7 +259,7 @@ func manyToManyTimeKey(t *testing.T, db *liteorm.DB) {
 
 func assoc[P, C any](t *testing.T, db *liteorm.DB, field string, owner *P) *orm.Association[P, C] {
 	t.Helper()
-	a, err := orm.Assoc[P, C](db, field, owner)
+	a, err := orm.AssociationOf[P, C](db, owner, field)
 	if err != nil {
 		t.Fatal(err)
 	}

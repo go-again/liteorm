@@ -338,9 +338,9 @@ func oddTableScenario[N interface{ name() string }](t *testing.T, db *liteorm.DB
 	if ch, err := orm.Diff[btOdd[N]](ctx, db); err != nil || !ch.Empty() {
 		t.Errorf("%q: Diff = %+v, %v; want empty", table, ch, err)
 	}
-	cols, err := orm.IntrospectColumnsFull(ctx, db, table)
+	cols, err := orm.IntrospectColumns(ctx, db, table)
 	if err != nil || len(cols) != 2 {
-		t.Errorf("%q: IntrospectColumnsFull = %+v, %v; want 2 columns", table, cols, err)
+		t.Errorf("%q: IntrospectColumns = %+v, %v; want 2 columns", table, cols, err)
 	}
 	defs, err := orm.IntrospectIndexes(ctx, db, table)
 	if err != nil || len(defs) != 1 {

@@ -50,7 +50,7 @@ func isGormClauses(m reflect.Type) bool {
 }
 
 // resolveSoftDelete settles whether the column col, of field sf, is s's soft-delete column.
-// The soft_delete option decides, on or off. Without one, a gorm.DeletedAt is, and so is a
+// The softdelete option decides, on or off. Without one, a gorm.DeletedAt is, and so is a
 // column in which a hidden field of that type is (see scan.HiddenSoftDeletes). A type that
 // changes GORM's statements in another way is an error: as an ordinary column its rows
 // would be deleted for good and the deleted ones read, or a newer row overwritten from a
@@ -59,11 +59,11 @@ func resolveSoftDelete(s *Schema, sf reflect.StructField, col string, ci scan.Co
 	if !m.softDeleteSet {
 		own := scan.IsGormDeletedAt(sf.Type)
 		if method := gormClauses(sf.Type); method != "" && !own {
-			instead := "a nullable time with soft_delete for a soft delete"
+			instead := "a nullable time with softdelete for a soft delete"
 			if method == "UpdateClauses" || method == "CreateClauses" {
 				instead = "an int64 for a version, with a condition on it in each update"
 			}
-			return fmt.Errorf("orm: model %s: field %s: gorm calls the %s method of %s to change the statements of the model, and orm does not: use %s, or soft_delete:false for an ordinary column", s.Type.Name(), sf.Name, method, sf.Type, instead)
+			return fmt.Errorf("orm: model %s: field %s: gorm calls the %s method of %s to change the statements of the model, and orm does not: use %s, or softdelete:false for an ordinary column", s.Type.Name(), sf.Name, method, sf.Type, instead)
 		}
 		m.softDelete = own || slices.ContainsFunc(s.hiddenSoftDeletes, func(c string) bool { return strings.EqualFold(c, col) })
 	}
@@ -75,7 +75,7 @@ func resolveSoftDelete(s *Schema, sf reflect.StructField, col string, ci scan.Co
 	}
 	err := checkSoftDeleteField(s, sf, ci)
 	if err != nil && !m.softDeleteSet && !scan.IsGormDeletedAt(sf.Type) {
-		return fmt.Errorf("%w; its column is the soft-delete one because it hides a gorm.DeletedAt of an embedded struct: soft_delete:false makes it an ordinary column", err)
+		return fmt.Errorf("%w; its column is the soft-delete one because it hides a gorm.DeletedAt of an embedded struct: softdelete:false makes it an ordinary column", err)
 	}
 	return err
 }

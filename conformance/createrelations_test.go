@@ -26,7 +26,7 @@ type cwrFlag struct {
 	Tags      []*cwrTag  `gorm:"many2many:cwr_flag_tags;joinForeignKey:flag_id;joinReferences:tag_id"`
 	Marks     []cwrMark  `gorm:"polymorphic:Owner"`
 	CreatedAt time.Time  `gorm:"autoCreateTime"`
-	DeletedAt *time.Time `orm:"deleted_at,soft_delete"`
+	DeletedAt *time.Time `orm:"deleted_at,softdelete"`
 }
 
 type cwrSeg struct {
@@ -75,7 +75,7 @@ type cwrTag struct {
 	ID        uint       `gorm:"primarykey"`
 	Value     string     `gorm:"size:40;uniqueIndex:ux_cwr_tags_value"`
 	Flags     []*cwrFlag `gorm:"many2many:cwr_flag_tags;joinForeignKey:tag_id;joinReferences:flag_id"`
-	DeletedAt *time.Time `orm:"deleted_at,soft_delete"`
+	DeletedAt *time.Time `orm:"deleted_at,softdelete"`
 }
 
 type cwrMark struct {
@@ -504,7 +504,7 @@ func TestCreateWithRelationsHooks(t *testing.T) {
 			if !slices.Equal(cwhLog, want) {
 				t.Errorf("hooks saw\n%s\nwant\n%s", strings.Join(cwhLog, "\n"), strings.Join(want, "\n"))
 			}
-			if n, err := orm.Assoc[cwhOwner, cwhPeer](b.db, "Peers", o); err != nil {
+			if n, err := orm.AssociationOf[cwhOwner, cwhPeer](b.db, o, "Peers"); err != nil {
 				t.Fatal(err)
 			} else if c, err := n.Count(ctx); err != nil || c != 2 {
 				t.Errorf("%d peers linked, %v; want 2", c, err)

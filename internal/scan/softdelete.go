@@ -48,7 +48,7 @@ func HiddenSoftDeletes(t reflect.Type) []string {
 }
 
 // softDeletes reports whether the column col, of field sf, marks deleted rows, in a model
-// whose hidden soft-delete columns are given: by the soft_delete option, on or off, else by
+// whose hidden soft-delete columns are given: by the softdelete option, on or off, else by
 // the field's type or the one it hides.
 func softDeletes(sf reflect.StructField, col string, hidden []string) bool {
 	opts := schemaOptions(sf)

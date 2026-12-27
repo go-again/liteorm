@@ -34,7 +34,7 @@ func (chiBare) TableName() string { return "chi_item" }
 
 type chiItem struct {
 	ID        int64
-	DeletedAt sql.NullTime `orm:"deleted_at,soft_delete"`
+	DeletedAt sql.NullTime `orm:"deleted_at,softdelete"`
 	Name      string       `gorm:"type:varchar(100);unique"`
 }
 
@@ -259,7 +259,7 @@ func TestChangedIndexes(t *testing.T) {
 // chiUnique has a unique column the older table declared as a constraint.
 type chiUnique struct {
 	ID        int64
-	DeletedAt sql.NullTime `orm:"deleted_at,soft_delete"`
+	DeletedAt sql.NullTime `orm:"deleted_at,softdelete"`
 	Name      string       `gorm:"type:varchar(100);unique"`
 }
 

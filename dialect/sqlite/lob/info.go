@@ -35,7 +35,7 @@ func Stat[T any](ctx context.Context, sess liteorm.Session, row *T, field string
 	if err != nil {
 		return Info{}, err
 	}
-	id := reflect.ValueOf(row).Elem().FieldByIndex(b.lf.Index).Int()
+	id := reflect.ValueOf(row).Elem().FieldByIndex(b.lf.GoIndex).Int()
 	if id == 0 {
 		return Info{}, ErrNotAllocated
 	}
@@ -68,7 +68,7 @@ func Clone[T any](ctx context.Context, sess liteorm.Session, dst, src *T, field 
 	if err != nil {
 		return err
 	}
-	srcID := reflect.ValueOf(src).Elem().FieldByIndex(b.lf.Index).Int()
+	srcID := reflect.ValueOf(src).Elem().FieldByIndex(b.lf.GoIndex).Int()
 	if srcID == 0 {
 		return ErrNotAllocated
 	}
@@ -81,7 +81,7 @@ func Clone[T any](ctx context.Context, sess liteorm.Session, dst, src *T, field 
 		return err
 	}
 	rv := reflect.ValueOf(dst).Elem()
-	fv := rv.FieldByIndex(b.lf.Index)
+	fv := rv.FieldByIndex(b.lf.GoIndex)
 	if old := fv.Int(); old != 0 {
 		_ = st.Delete(ctx, old) // best-effort: don't orphan dst's prior content
 	}

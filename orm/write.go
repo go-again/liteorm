@@ -140,7 +140,7 @@ func (r *repoCore) firstInto(ctx context.Context, v any, conds []query.Predicate
 // Upsert inserts v, or on a conflict with oc's columns updates the existing row,
 // in a single INSERT ... ON CONFLICT statement (a MERGE on SQL Server), unlike
 // FirstOrCreate's lookup-then-insert. It writes the same columns Create does: the
-// writable fields, narrowed by Select/Omit, never a readonly field, and the
+// writable fields, narrowed by Only/Omit, never a readonly field, and the
 // auto-increment key only when it has OmitZero (see Field) and is set. On a conflict it
 // updates oc's DoUpdate columns, or by default every written column that is neither a
 // conflict column, nor a part of the primary key, nor create-only (gorm "<-:create"), nor
@@ -166,7 +166,7 @@ func (r *repoCore) firstInto(ctx context.Context, v any, conds []query.Predicate
 // Narrow the update with OnConflict(cols...).DoUpdate(cols...) to preserve other columns, or
 // name an autocreatetime column there to store v's time in it. Assign another value than
 // the proposed one, such as a counter that grows by it, with Set: it changes only the
-// columns it assigns, with those of DoUpdate, whatever Select or Omit say, so name an
+// columns it assigns, with those of DoUpdate, whatever Only or Omit say, so name an
 // autoupdatetime column in DoUpdate to stamp it too, or assign it a time with Set.
 //
 // Choose the rows to update with [query.OnConflictSpec.Filter]. When the existing row
@@ -217,11 +217,11 @@ func (r *repoCore) upsertOne(ctx context.Context, v any, oc query.OnConflictSpec
 	})
 }
 
-// UpsertInBatches upserts vs in chunks of batchSize, each row as Upsert does, with
+// UpsertMany upserts vs in chunks of batchSize, each row as Upsert does, with
 // one multi-row statement for each chunk. With DoNothing it inserts the rows that
 // conflict with none, and as with Upsert anything else is an error on a view with
 // conditions. The hooks, the auto timestamps, the size of a batch and what a failure
-// undoes are as with CreateInBatches.
+// undoes are as with CreateMany.
 //
 // It doesn't read back the keys the database assigns, nor the defaults it computes:
 // the rows a statement returns don't say which element each belongs to. An element
@@ -236,8 +236,8 @@ func (r *repoCore) upsertOne(ctx context.Context, v any, oc query.OnConflictSpec
 // MySQL and MariaDB treat such elements in turn, but Postgres refuses to update one
 // row twice in a statement, and SQL Server to insert or update it twice, so that
 // even with DoNothing a new row given twice is an error there.
-func (r *Repo[T]) UpsertInBatches(ctx context.Context, vs []*T, oc query.OnConflictSpec, batchSize int) error {
-	_, err := r.core.insertInBatches(ctx, "UpsertInBatches", vs, &oc, false, batchSize)
+func (r *Repo[T]) UpsertMany(ctx context.Context, vs []*T, batchSize int, oc query.OnConflictSpec) error {
+	_, err := r.core.insertMany(ctx, "UpsertMany", vs, &oc, false, batchSize)
 	return err
 }
 
@@ -345,7 +345,7 @@ func upsertConflict(d dialect.Dialect, verb string, s *Schema, cols []string, oc
 	if len(oc.Update) > 0 {
 		for _, u := range oc.Update {
 			if !slices.Contains(cols, u) {
-				return nil, fmt.Errorf("orm: %s on %s: update column %q is not written (unknown, readonly, auto-increment, or excluded by Select/Omit)", verb, s.Type, u)
+				return nil, fmt.Errorf("orm: %s on %s: update column %q is not written (unknown, readonly, auto-increment, or excluded by Only/Omit)", verb, s.Type, u)
 			}
 			if slices.Contains(createOnly, u) {
 				return nil, fmt.Errorf("orm: %s on %s: update column %q is written on create only", verb, s.Type, u)
@@ -427,7 +427,7 @@ func (r *repoCore) restore(ctx context.Context, v any) error {
 // snapshotSoftDelete records rv's soft-delete field and returns a function that
 // puts the recorded value back.
 func snapshotSoftDelete(s *Schema, rv reflect.Value) func() {
-	field := allocFieldByIndex(rv, s.SoftDelete.Index)
+	field := allocFieldByIndex(rv, s.SoftDelete.GoIndex)
 	saved := reflect.New(field.Type()).Elem()
 	saved.Set(field)
 	return func() { field.Set(saved) }
@@ -466,37 +466,37 @@ func (r *repoCore) restoreRow(ctx context.Context, s *Schema, rv reflect.Value, 
 	return op.afterUpdate(ctx)
 }
 
-// Updates writes only the named columns (matched by column or Go field name) of
+// UpdateOnly writes only the named columns (matched by column or Go field name) of
 // v to its row, firing Before/AfterUpdate hooks — a partial update. A name that
-// matches no field is an error. With columns named it is Select(cols...).Update,
-// and the named columns replace any Select scope of the view; with none it
-// updates the full writable set, like Update. An autoupdatetime column gets the current
-// time only when it is named: Updates(ctx, v, "title", "updated_at"). A nil v is an error.
-func (r *Repo[T]) Updates(ctx context.Context, v *T, cols ...string) error {
-	return r.core.updates(ctx, v, cols)
+// matches no field is an error, and so is a call without a column. It is
+// Only(cols...).Update, and the named columns replace any Only scope of the
+// view. An autoupdatetime column gets the current
+// time only when it is named: UpdateOnly(ctx, v, "title", "updated_at"). A nil v is an error.
+func (r *Repo[T]) UpdateOnly(ctx context.Context, v *T, cols ...string) error {
+	return r.core.updateOnly(ctx, v, cols)
 }
 
-func (r *repoCore) updates(ctx context.Context, v any, cols []string) error {
-	if len(cols) == 0 {
-		return r.update(ctx, "Updates", v)
-	}
-	_, err := r.structOf("Updates", v)
-	if err != nil {
+func (r *repoCore) updateOnly(ctx context.Context, v any, cols []string) error {
+	const verb = "UpdateOnly"
+	if _, err := r.structOf(verb, v); err != nil {
 		return err
+	}
+	if len(cols) == 0 {
+		return fmt.Errorf("orm: %s on %s names no column", verb, r.model)
 	}
 	s, err := r.schema()
 	if err != nil {
 		return err
 	}
-	if _, err := colSet(s, "Updates", cols); err != nil {
+	if _, err := colSet(s, verb, cols); err != nil {
 		return err
 	}
 	var named repoCore
-	r.selecting(&named, cols)
-	return named.update(ctx, "Updates", v)
+	r.only(&named, cols)
+	return named.update(ctx, verb, v)
 }
 
-// CreateInBatches inserts vs in chunks of batchSize, firing Before/AfterCreate
+// CreateMany inserts vs in chunks of batchSize, firing Before/AfterCreate
 // hooks and stamping auto timestamps for every row, and reading generated primary
 // keys back into each element where the dialect supports RETURNING/OUTPUT (a
 // non-RETURNING dialect inserts the batch without reading keys, or defaults the
@@ -522,15 +522,15 @@ func (r *repoCore) updates(ctx context.Context, v any, cols []string) error {
 // atomic by itself; as with Create, an After hook error is returned after its
 // row is written. On a transaction session the batches run in the caller's
 // transaction, which decides what a failure undoes.
-func (r *Repo[T]) CreateInBatches(ctx context.Context, vs []*T, batchSize int) error {
-	_, err := r.core.insertInBatches(ctx, "CreateInBatches", vs, nil, false, batchSize)
+func (r *Repo[T]) CreateMany(ctx context.Context, vs []*T, batchSize int) error {
+	_, err := r.core.insertMany(ctx, "CreateMany", vs, nil, false, batchSize)
 	return err
 }
 
-// insertInBatches is CreateInBatches of models, a []*T, and with oc UpsertInBatches. With
-// ifAbsent, for which oc is a DoNothing, it is CreateInBatchesIfAbsent and returns how many
+// insertMany is CreateMany of models, a []*T, and with oc UpsertMany. With
+// ifAbsent, for which oc is a DoNothing, it is CreateManyIfAbsent and returns how many
 // rows it stored. verb names the caller in an error.
-func (r *repoCore) insertInBatches(ctx context.Context, verb string, models any, oc *query.OnConflictSpec, ifAbsent bool, batchSize int) (stored int64, err error) {
+func (r *repoCore) insertMany(ctx context.Context, verb string, models any, oc *query.OnConflictSpec, ifAbsent bool, batchSize int) (stored int64, err error) {
 	vs, model := structsOf(models), reflect.TypeOf(models).Elem().Elem()
 	if len(vs) == 0 {
 		return 0, nil
@@ -656,7 +656,7 @@ func snapshotKeys(s *Schema, vs []reflect.Value) func() {
 	saved := make([]reflect.Value, 0, len(vs)*len(generated))
 	for _, v := range vs {
 		for _, f := range generated {
-			fv, err := v.FieldByIndexErr(f.Index)
+			fv, err := v.FieldByIndexErr(f.GoIndex)
 			if err != nil {
 				continue // it sits in a nil embedded pointer
 			}

@@ -83,7 +83,7 @@ func TestRemote_NilBytesAreNull(t *testing.T) {
 	}{
 		{"orm create", func(sess liteorm.Session, d remoteDoc) error { return orm.NewRepo[remoteDoc](sess).Create(ctx, &d) }},
 		{"orm batch", func(sess liteorm.Session, d remoteDoc) error {
-			return orm.NewRepo[remoteDoc](sess).CreateInBatches(ctx, []*remoteDoc{&d}, 10)
+			return orm.NewRepo[remoteDoc](sess).CreateMany(ctx, []*remoteDoc{&d}, 10)
 		}},
 		{"query insert", func(sess liteorm.Session, d remoteDoc) error { return query.NewRepo[remoteDoc](sess).Insert(ctx, &d) }},
 		{"query batch", func(sess liteorm.Session, d remoteDoc) error {

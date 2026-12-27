@@ -31,7 +31,7 @@ import (
 // …) and -:migration (orm's nomigrate); a note reports each setting the orm tag
 // can only approximate. Two things the porter
 // rewrites or flags specially: the gorm.DeletedAt field type (rewritten to
-// *time.Time + a soft_delete tag, whose JSON is null or the time, as gorm's is) and the
+// *time.Time + a softdelete tag, whose JSON is null or the time, as gorm's is) and the
 // gorm.Model embed (reported with a base struct to declare in its place).
 //
 // A ported model has no gorm tags left, apart from a field that keeps its gorm
@@ -183,7 +183,7 @@ const baseModel = "type Model struct { " +
 	"ID uint `orm:\"id,omitzero\"`; " +
 	"CreatedAt time.Time `orm:\"created_at,autocreatetime\"`; " +
 	"UpdatedAt time.Time `orm:\"updated_at,autoupdatetime\"`; " +
-	"DeletedAt *time.Time `orm:\"deleted_at,soft_delete\"` }"
+	"DeletedAt *time.Time `orm:\"deleted_at,softdelete\"` }"
 
 // portStruct ports the fields of one struct type.
 func (p *porter) portStruct(st *ast.StructType) {
@@ -1648,7 +1648,7 @@ func collectTypes(files []*ast.File) *typeDecls {
 
 // softDeleteColumn returns the soft-delete column of st, its own or that of a struct
 // flattened into it, or "": a gorm.DeletedAt field, that of gorm.Model, or a field tagged
-// soft_delete. The option turned off makes a gorm.DeletedAt an ordinary column. seen ends
+// softdelete. The option turned off makes a gorm.DeletedAt an ordinary column. seen ends
 // embedding cycles.
 func (d *typeDecls) softDeleteColumn(st *ast.StructType, seen map[string]bool) string {
 	for _, f := range st.Fields.List {

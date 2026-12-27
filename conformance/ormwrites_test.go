@@ -239,18 +239,18 @@ func attachExistingLinkInTransaction(t *testing.T, db *liteorm.DB) {
 	create(t, db, p)
 	tag := &WrTag{Name: "go"}
 	create(t, db, tag)
-	if err := orm.Attach[WrPost, WrTag](ctx, db, "Tags", p, tag); err != nil {
+	if err := orm.Attach[WrPost, WrTag](ctx, db, p, "Tags", tag); err != nil {
 		t.Fatal(err)
 	}
 	err := liteorm.Transaction(ctx, db, func(tx *liteorm.Tx) error {
-		if err := orm.Attach[WrPost, WrTag](ctx, tx, "Tags", p, tag); err != nil {
+		if err := orm.Attach[WrPost, WrTag](ctx, tx, p, "Tags", tag); err != nil {
 			return fmt.Errorf("attach existing link: %w", err)
 		}
-		a, err := orm.Assoc[WrPost, WrTag](tx, "Tags", p)
+		a, err := orm.AssociationOf[WrPost, WrTag](tx, p, "Tags")
 		if err != nil {
 			return err
 		}
-		if err := a.Append(ctx, tag); err != nil {
+		if err := a.Attach(ctx, tag); err != nil {
 			return fmt.Errorf("append existing link: %w", err)
 		}
 		if _, err := orm.NewRepo[WrTag](tx).Count(ctx); err != nil {
@@ -261,7 +261,7 @@ func attachExistingLinkInTransaction(t *testing.T, db *liteorm.DB) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a, err := orm.Assoc[WrPost, WrTag](db, "Tags", p)
+	a, err := orm.AssociationOf[WrPost, WrTag](db, p, "Tags")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -280,7 +280,7 @@ func manyLinksInOneCall(t *testing.T, db *liteorm.DB) {
 	for i := range rows {
 		rows[i] = &WrTag{Name: fmt.Sprintf("many%d", i)}
 	}
-	if err := orm.NewRepo[WrTag](db).CreateInBatches(ctx, rows, 0); err != nil {
+	if err := orm.NewRepo[WrTag](db).CreateMany(ctx, rows, 0); err != nil {
 		t.Fatal(err)
 	}
 	// MySQL reports no keys for a multi-row insert.
@@ -292,7 +292,7 @@ func manyLinksInOneCall(t *testing.T, db *liteorm.DB) {
 	for i := range read {
 		tags[i] = &read[i]
 	}
-	a, err := orm.Assoc[WrPost, WrTag](db, "Tags", p)
+	a, err := orm.AssociationOf[WrPost, WrTag](db, p, "Tags")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -302,17 +302,17 @@ func manyLinksInOneCall(t *testing.T, db *liteorm.DB) {
 			t.Errorf("links after %s = %d, %v; want %d", what, n, err, want)
 		}
 	}
-	if err := a.Append(ctx, tags[7]); err != nil {
+	if err := a.Attach(ctx, tags[7]); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.Append(ctx, append(slices.Clone(tags), tags[3])...); err != nil {
+	if err := a.Attach(ctx, append(slices.Clone(tags), tags[3])...); err != nil {
 		t.Fatal(err)
 	}
-	count("Append", 2100)
-	if err := a.Delete(ctx, append(slices.Clone(tags[:2000]), tags[3])...); err != nil {
+	count("Attach", 2100)
+	if err := a.Detach(ctx, append(slices.Clone(tags[:2000]), tags[3])...); err != nil {
 		t.Fatal(err)
 	}
-	count("Delete", 100)
+	count("Detach", 100)
 	if err := a.Replace(ctx, tags[1000:]...); err != nil {
 		t.Fatal(err)
 	}
@@ -325,11 +325,11 @@ func replaceIsAtomic(t *testing.T, db *liteorm.DB) {
 	create(t, db, p)
 	l1, l2, l3 := &WrLabel{Name: "one"}, &WrLabel{Name: "two"}, &WrLabel{Name: "three"}
 	create(t, db, l1, l2, l3)
-	a, err := orm.Assoc[WrPost, WrLabel](db, "Labels", p)
+	a, err := orm.AssociationOf[WrPost, WrLabel](db, p, "Labels")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := a.Append(ctx, l1, l2); err != nil {
+	if err := a.Attach(ctx, l1, l2); err != nil {
 		t.Fatal(err)
 	}
 	// The second target's key breaks the join table's CHECK, so the append fails
@@ -358,7 +358,7 @@ func replaceIsAtomic(t *testing.T, db *liteorm.DB) {
 }
 
 // manyToManyLinkIsAtomic links two labels to a post where the join table rejects
-// the second: on a *liteorm.DB, Attach and Association.Append leave no link
+// the second: on a *liteorm.DB, the function Attach and Association.Attach leave no link
 // behind, not the first one.
 func manyToManyLinkIsAtomic(t *testing.T, db *liteorm.DB) {
 	ctx := context.Background()
@@ -367,7 +367,7 @@ func manyToManyLinkIsAtomic(t *testing.T, db *liteorm.DB) {
 	ok := &WrLabel{Name: "accepted"}
 	create(t, db, ok)
 	rejected := &WrLabel{ID: wrLabelLimit + 1}
-	a, err := orm.Assoc[WrPost, WrLabel](db, "Labels", p)
+	a, err := orm.AssociationOf[WrPost, WrLabel](db, p, "Labels")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -375,8 +375,8 @@ func manyToManyLinkIsAtomic(t *testing.T, db *liteorm.DB) {
 		name string
 		link func() error
 	}{
-		{"Attach", func() error { return orm.Attach[WrPost, WrLabel](ctx, db, "Labels", p, ok, rejected) }},
-		{"Append", func() error { return a.Append(ctx, ok, rejected) }},
+		{"Attach", func() error { return orm.Attach[WrPost, WrLabel](ctx, db, p, "Labels", ok, rejected) }},
+		{"Attach", func() error { return a.Attach(ctx, ok, rejected) }},
 	} {
 		if err := c.link(); err == nil {
 			t.Fatalf("%s with a rejected link succeeded, want an error", c.name)
@@ -395,8 +395,8 @@ func createInBatchesBindLimit(t *testing.T, db *liteorm.DB) {
 		for i := range vs {
 			vs[i] = &WrWide{ID: int64(size*rows + i + 1), A: "a", J: "j"}
 		}
-		if err := orm.NewRepo[WrWide](db).CreateInBatches(ctx, vs, size); err != nil {
-			t.Fatalf("CreateInBatches(%d rows x 10 columns, size %d): %v", rows, size, err)
+		if err := orm.NewRepo[WrWide](db).CreateMany(ctx, vs, size); err != nil {
+			t.Fatalf("CreateMany(%d rows x 10 columns, size %d): %v", rows, size, err)
 		}
 	}
 	if n, err := orm.NewRepo[WrWide](db).Count(ctx); err != nil || n != 2*rows {
@@ -464,9 +464,9 @@ func keyLookupsIgnorePaging(t *testing.T, db *liteorm.DB) {
 	if err != nil || got.ID != 101 {
 		t.Errorf("paged view Get = %+v, %v; want row 101", got, err)
 	}
-	rows, err := paged.GetByKeys(ctx, int64(100), int64(101), int64(102))
+	rows, err := paged.GetMany(ctx, int64(100), int64(101), int64(102))
 	if err != nil || len(rows) != 3 {
-		t.Errorf("paged view GetByKeys = %d rows, %v; want 3", len(rows), err)
+		t.Errorf("paged view GetMany = %d rows, %v; want 3", len(rows), err)
 	}
 	if _, err := repo.Where("label = ?", "none").Get(ctx, int64(101)); !errors.Is(err, liteorm.ErrNoRows) {
 		t.Errorf("filtered view Get of an excluded row: err = %v, want ErrNoRows", err)
@@ -479,10 +479,10 @@ func manyToManyIntegerKeys(t *testing.T, db *liteorm.DB) {
 	create(t, db, p1, p2)
 	t1, t2 := &WrTag{Name: "k-a"}, &WrTag{Name: "k-b"}
 	create(t, db, t1, t2)
-	if err := orm.Attach[WrPost, WrTag](ctx, db, "Tags", p1, t1, t2); err != nil {
+	if err := orm.Attach[WrPost, WrTag](ctx, db, p1, "Tags", t1, t2); err != nil {
 		t.Fatal(err)
 	}
-	if err := orm.Attach[WrPost, WrTag](ctx, db, "Tags", p2, t2); err != nil {
+	if err := orm.Attach[WrPost, WrTag](ctx, db, p2, "Tags", t2); err != nil {
 		t.Fatal(err)
 	}
 	posts := []WrPost{{ID: p1.ID}, {ID: p2.ID}}
@@ -557,7 +557,7 @@ func TestORMWritesPostgresUUIDKeys(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cols, err := orm.IntrospectColumns(ctx, db, "wr_region_sites")
+	cols, err := orm.IntrospectColumnTypes(ctx, db, "wr_region_sites")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -571,10 +571,10 @@ func TestORMWritesPostgresUUIDKeys(t *testing.T) {
 	create(t, db, r1, r2)
 	s1, s2 := &WrSite{Name: "a"}, &WrSite{Name: "b"}
 	create(t, db, s1, s2)
-	if err := orm.Attach[WrRegion, WrSite](ctx, db, "Sites", r1, s1, s2); err != nil {
+	if err := orm.Attach[WrRegion, WrSite](ctx, db, r1, "Sites", s1, s2); err != nil {
 		t.Fatal(err)
 	}
-	if err := orm.Attach[WrRegion, WrSite](ctx, db, "Sites", r2, s2); err != nil {
+	if err := orm.Attach[WrRegion, WrSite](ctx, db, r2, "Sites", s2); err != nil {
 		t.Fatal(err)
 	}
 	regions := []WrRegion{{ID: r1.ID}, {ID: r2.ID}}

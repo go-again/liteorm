@@ -42,7 +42,7 @@ type ZonedEvent struct {
 	Ends      *time.Time   `orm:"ends,tz:Europe/Berlin"`
 	Reminded  sql.NullTime `orm:"reminded,tz:Asia/Kolkata"`
 	Logged    time.Time    `orm:"logged"`
-	DeletedAt sql.NullTime `orm:"deleted_at,soft_delete,tz:America/Chicago"`
+	DeletedAt sql.NullTime `orm:"deleted_at,softdelete,tz:America/Chicago"`
 }
 
 func (ZonedEvent) TableName() string { return "zoned_events" }
@@ -186,7 +186,7 @@ func columnZoneScenarios(t *testing.T, b liveDB) {
 		create, upsert, update, set, save := newZonedEvent("create"), newZonedEvent("upsert"), newZonedEvent("update"), newZonedEvent("set"), newZonedEvent("save")
 		must(events.Create(ctx, &create))
 		b1, b2 := newZonedEvent("batch1"), newZonedEvent("batch2")
-		must(events.CreateInBatches(ctx, []*ZonedEvent{&b1, &b2}, 10))
+		must(events.CreateMany(ctx, []*ZonedEvent{&b1, &b2}, 10))
 		must(query.NewRepo[ZonedEvent](db).InsertMany(ctx, []ZonedEvent{newZonedEvent("many1"), newZonedEvent("many2")}))
 		for _, e := range []*ZonedEvent{&upsert, &update, &set, &save} { // written with other times first
 			now := *e
@@ -196,7 +196,7 @@ func columnZoneScenarios(t *testing.T, b liveDB) {
 			e.ID = now.ID
 		}
 		must(query.NewRepo[ZonedEvent](db).Upsert(ctx, &upsert, query.OnConflict("name").DoUpdate("starts", "ends", "reminded")))
-		must(events.Updates(ctx, &update, "starts", "ends", "reminded"))
+		must(events.UpdateOnly(ctx, &update, "starts", "ends", "reminded"))
 		must(events.Save(ctx, &save))
 		if _, err := query.Update[ZonedEvent](db).Set(starts.To(zonedAt), query.Col[*time.Time]("ends").To(&zonedAt),
 			query.Col[sql.NullTime]("reminded").To(sql.NullTime{Time: zonedAt, Valid: true})).Filter(name.Eq("set")).Exec(ctx); err != nil {

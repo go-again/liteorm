@@ -35,7 +35,10 @@ func TestUnsupportedCapabilityErrors(t *testing.T) {
 	ctx := context.Background()
 	sess := liteorm.New(noRunQuerier{t}, bareDialect{sqlgen.SQLite})
 	_, tablesErr := IntrospectTables(ctx, sess)
-	_, colsErr := IntrospectColumns(ctx, sess, "t")
+	_, colsErr := IntrospectColumnTypes(ctx, sess, "t")
+	_, fullErr := IntrospectColumns(ctx, sess, "t")
+	_, allErr := IntrospectAllColumns(ctx, sess)
+	_, fkErr := IntrospectAllForeignKeys(ctx, sess)
 	_, ixErr := IntrospectIndexes(ctx, sess, "t")
 	s, err := SchemaOf[ixSoftDelete]()
 	if err != nil {
@@ -53,7 +56,10 @@ func TestUnsupportedCapabilityErrors(t *testing.T) {
 		msg  string
 	}{
 		{"IntrospectTables", tablesErr, `orm: dialect "sqlite" does not support table listing`},
-		{"IntrospectColumns", colsErr, `orm: dialect "sqlite" does not support introspection`},
+		{"IntrospectColumnTypes", colsErr, `orm: dialect "sqlite" does not support introspection`},
+		{"IntrospectColumns", fullErr, `orm: dialect "sqlite" does not support column introspection beyond names and types`},
+		{"IntrospectAllColumns", allErr, `orm: dialect "sqlite" does not support column introspection of all tables`},
+		{"IntrospectAllForeignKeys", fkErr, `orm: dialect "sqlite" does not support foreign-key introspection`},
 		{"IntrospectIndexes", ixErr, `orm: dialect "sqlite" does not support index introspection`},
 		{"adopt", adoptErr, `orm: cannot adopt previous tables: dialect "sqlite" cannot list tables`},
 		{"index predicate", neitherErr, `orm: index "ux" on "t" has predicate "\"deleted_at\" IS NULL", but this sqlite server has neither partial nor functional indexes`},

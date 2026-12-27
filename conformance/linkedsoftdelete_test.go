@@ -12,7 +12,7 @@ import (
 type lsdTag struct {
 	ID        int64
 	Name      string
-	DeletedAt sql.NullTime `orm:"deleted_at,soft_delete"`
+	DeletedAt sql.NullTime `orm:"deleted_at,softdelete"`
 }
 
 func (lsdTag) TableName() string { return "lsd_tags" }
@@ -20,7 +20,7 @@ func (lsdTag) TableName() string { return "lsd_tags" }
 type lsdNote struct {
 	ID        int64
 	Title     string
-	DeletedAt sql.NullTime `orm:"deleted_at,soft_delete"`
+	DeletedAt sql.NullTime `orm:"deleted_at,softdelete"`
 	Tags      []lsdTag     `orm:"m2m:lsd_note_tags"`
 }
 

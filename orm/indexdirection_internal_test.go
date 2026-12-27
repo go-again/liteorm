@@ -78,7 +78,7 @@ func TestIndexDirection(t *testing.T) {
 type ixdSoft struct {
 	ID        int64
 	Code      string       `orm:"code,uniqueindex:ux_code:desc"`
-	DeletedAt sql.NullTime `orm:"deleted_at,soft_delete"`
+	DeletedAt sql.NullTime `orm:"deleted_at,softdelete"`
 }
 
 func (ixdSoft) TableName() string { return "ixd_soft" }

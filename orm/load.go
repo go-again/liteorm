@@ -9,8 +9,10 @@ import (
 
 	liteorm "liteorm.org"
 	"liteorm.org/dialect"
+	"liteorm.org/internal/capture"
 	"liteorm.org/internal/scan"
 	"liteorm.org/internal/sqlgen"
+	"liteorm.org/query"
 )
 
 // loadOpts carries the optional filters, order, and soft-delete scope applied to
@@ -18,17 +20,18 @@ import (
 // constrain the single IN-based fetch, they do not make it per-parent.
 type loadOpts struct {
 	where []sqlgen.Expr
-	order []string
+	order []query.OrderTerm
 	scope deletedScope // scopeLive (the zero value) or scopeAll
 }
 
 // LoadOption customizes the batched children query of Load, LoadPath,
 // Preloader.With and Repo.Preload: a filter and/or an order on the related rows, or
 // whether soft-deleted related rows are included. Options keep the load N+1-safe (still one
-// query per relation). LoadWhere/LoadOrderBy take raw SQL fragments with "?" placeholders
-// (renumbered per dialect), as Repo.Where does, and name the columns of the related table;
-// where a path is given, that is the table of its last segment. A many-to-many load joins the join table, so qualify a column
-// name that both tables have with the related table's.
+// query per relation). LoadWhere takes a raw SQL fragment with "?" placeholders (renumbered
+// per dialect), as Repo.Where does, and LoadOrderBy the terms of query's OrderBy. Both name
+// columns of the related table; where a path is given, that is the table of its last
+// segment. A many-to-many load joins the join table, so in raw SQL qualify a column name
+// that both tables have with the related table's.
 type LoadOption func(*loadOpts)
 
 // LoadWhere restricts the loaded children with a raw predicate fragment, e.g.
@@ -37,8 +40,11 @@ func LoadWhere(frag string, args ...any) LoadOption {
 	return func(o *loadOpts) { o.where = append(o.where, sqlgen.Expr{SQL: frag, Args: args, Raw: true}) }
 }
 
-// LoadOrderBy orders the loaded children, e.g. LoadOrderBy("created_at DESC").
-func LoadOrderBy(terms ...string) LoadOption {
+// LoadOrderBy orders the loaded children, e.g. LoadOrderBy(query.Desc(CreatedAt)). A typed
+// column is validated against the related model and is the one of its table, and NULLs come
+// first ascending and last descending on every database (see query.OrderTerm).
+// query.RawOrderTerm takes SQL as written.
+func LoadOrderBy(terms ...query.OrderTerm) LoadOption {
 	return func(o *loadOpts) { o.order = append(o.order, terms...) }
 }
 
@@ -121,7 +127,12 @@ func Load[P any, C any](ctx context.Context, sess liteorm.Session, parents []P, 
 // (…) [AND <soft-delete scope>] [AND <filters>] [ORDER BY …]". The target columns are
 // those a read of the target fills (as Repo reads select them), qualified by the target
 // table.
-func m2mQuery(d dialect.Dialect, rel *Relation, cs *Schema, ownerVals []any, opts loadOpts) (string, []any, error) {
+func m2mQuery(sess liteorm.Session, rel *Relation, cs *Schema, ownerVals []any, opts loadOpts) (string, []any, error) {
+	d := sess.Dialect()
+	order, err := opts.orderBy(sess, rel, cs)
+	if err != nil {
+		return "", nil, err
+	}
 	list := []string{qualified(d, joinAlias(cs), rel.OwnerFK) + " AS " + string(d.QuoteIdent(nil, m2mKeyColumn))}
 	cols := scan.ReadColumnsOf(rel.Target)
 	for _, c := range cols {
@@ -131,25 +142,40 @@ func m2mQuery(d dialect.Dialect, rel *Relation, cs *Schema, ownerVals []any, opt
 		list = append(list, string(d.QuoteIdent(nil, cs.Table))+".*")
 	}
 	sel := m2mSelect(d, rel, cs, ownerVals, opts)
-	sel.Projection = list
+	sel.Projection, sel.OrderBy = list, order
 	return sel.Build(d)
 }
 
-// m2mSelect is the query of m2mQuery without its columns.
+// m2mSelect is the query of m2mQuery without its columns and its order.
 func m2mSelect(d dialect.Dialect, rel *Relation, cs *Schema, ownerVals []any, opts loadOpts) sqlgen.Select {
 	join := joinAlias(cs)
 	sel := sqlgen.Select{
 		Table: cs.Table,
-		Joins: []sqlgen.Expr{{SQL: "JOIN " + string(d.QuoteIdent(nil, rel.JoinTable)) + " AS " + string(d.QuoteIdent(nil, join)) +
-			" ON " + qualified(d, join, rel.TargetFK) + " = " + qualified(d, cs.Table, rel.TargetKey)}},
+		Joins: []sqlgen.Expr{{SQL: "JOIN " + string(d.QuoteIdent(nil, rel.JoinTable)) + " AS " + string(d.QuoteIdent(nil, join)) + " ON " + m2mOn(d, rel, cs)}},
 		Where: []sqlgen.Expr{{SQL: inList(qualified(d, join, rel.OwnerFK), len(ownerVals)), Args: ownerVals}},
 	}
 	if pred, ok := softDeletePredicate(d, cs, opts.scope, cs.Table); ok {
 		sel.Where = append(sel.Where, sqlgen.Expr{SQL: pred})
 	}
 	sel.Where = append(sel.Where, opts.where...)
-	sel.OrderBy = opts.order
 	return sel
+}
+
+// m2mOn is the condition of the join in m2mSelect.
+func m2mOn(d dialect.Dialect, rel *Relation, cs *Schema) string {
+	return qualified(d, joinAlias(cs), rel.TargetFK) + " = " + qualified(d, cs.Table, rel.TargetKey)
+}
+
+// orderBy returns the ORDER BY terms of o as SQL for a load of rel, whose target is cs.
+func (o loadOpts) orderBy(sess liteorm.Session, rel *Relation, cs *Schema) ([]string, error) {
+	if len(o.order) == 0 {
+		return nil, nil
+	}
+	q := newSelect(sess, cs.Type).OrderBy(o.order...)
+	if rel.Kind == RelManyToMany { // next to the join table, a column needs its own table's name
+		q = q.JoinAs(query.InnerJoin, joinAlias(cs), rel.JoinTable, m2mOn(sess.Dialect(), rel, cs))
+	}
+	return capture.OrderBy(q, cs.Type)
 }
 
 // qualified returns the quoted name of the column col of table.
@@ -270,7 +296,7 @@ func m2mLink(sess liteorm.Session, p, c reflect.Type, field string) (rel *Relati
 // one statement each on SQL Server; on a *liteorm.DB several statements run in one
 // transaction, so a rejected link leaves none of them. On any other session, such
 // as a transaction, the enclosing transaction decides what a failure undoes.
-func Attach[P any, C any](ctx context.Context, sess liteorm.Session, field string, owner *P, targets ...*C) error {
+func Attach[P any, C any](ctx context.Context, sess liteorm.Session, owner *P, field string, targets ...*C) error {
 	return attach(ctx, sess, field, linkEndsOf(owner, targets))
 }
 
@@ -341,7 +367,7 @@ func insertLinks(ctx context.Context, sess liteorm.Session, rel *Relation, owner
 // that does not exist is a no-op. A nil owner, or a nil target (named by its
 // position), is an error returned before any link is removed. More links than one
 // statement can bind are removed in one transaction on a *liteorm.DB.
-func Detach[P any, C any](ctx context.Context, sess liteorm.Session, field string, owner *P, targets ...*C) error {
+func Detach[P any, C any](ctx context.Context, sess liteorm.Session, owner *P, field string, targets ...*C) error {
 	return detach(ctx, sess, field, linkEndsOf(owner, targets))
 }
 
@@ -359,9 +385,9 @@ func detach(ctx context.Context, sess liteorm.Session, field string, ends linkEn
 	}
 	keys := make([]any, len(ends.targets))
 	for i, tgt := range ends.targets {
-		keys[i] = fieldOrZero(tgt, tkField.Index).Interface()
+		keys[i] = fieldOrZero(tgt, tkField.GoIndex).Interface()
 	}
-	owners, keys, err := storedLink(d, rel, ends.p, ends.c, fieldOrZero(ends.owner, okField.Index).Interface(), keys)
+	owners, keys, err := storedLink(d, rel, ends.p, ends.c, fieldOrZero(ends.owner, okField.GoIndex).Interface(), keys)
 	if err != nil {
 		return err
 	}

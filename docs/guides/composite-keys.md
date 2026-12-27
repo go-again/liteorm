@@ -74,7 +74,7 @@ A few batch helpers key rows through a `WHERE pk IN (...)` clause, which a compo
 | `Get(ctx, a, b)` | yes — one value per column |
 | `Update` / `Delete` | yes |
 | `Save` | yes — inserts a key that has no row yet |
-| `GetByKeys(ctx, keys...)` | no — single-column PK only |
+| `GetMany(ctx, keys...)` | no — single-column PK only |
 | `FindInBatches(ctx, n, fn)` | no — keyset chunks need one key column |
 
 For a composite-key model, reach these batch shapes with an explicit [`query.Select`](query.md) on the same session instead.
@@ -87,18 +87,18 @@ Relations join on a **single** key column, so a composite key can't be the owner
 - A many-to-many whose target has a composite key is an error for the same reason, and so is a belongs-to pointing at a composite-key target unless `references:` names a single target column.
 - A belongs-to **from** a composite-key model works: keep the pointing column single (e.g. `TenantID` referencing `Tenant.ID`) and let it drive the relation. A composite key doesn't block ordinary single-column foreign keys on the struct.
 
-See [associations](associations.md) for how `orm.Load` and the `orm.Assoc` handle work.
+See [associations](associations.md) for how `orm.Load` and the `orm.AssociationOf` handle work.
 
 ## Composite keys and soft delete
 
-Soft delete is orthogonal to the key shape. Add the `sql.NullTime` field tagged `soft_delete` and `Delete` soft-deletes, reads exclude deleted rows by default, and `IncludeDeleted()` / `OnlyDeleted()` / `ForceDelete` give the opt-outs — all keyed by the full composite key:
+Soft delete is orthogonal to the key shape. Add the `sql.NullTime` field tagged `softdelete` and `Delete` soft-deletes, reads exclude deleted rows by default, and `IncludeDeleted()` / `OnlyDeleted()` / `ForceDelete` give the opt-outs — all keyed by the full composite key:
 
 ```go
 type Membership struct {
 	TenantID  int64        `orm:"tenant_id,pk"`
 	UserID    int64        `orm:"user_id,pk"`
 	Role      string
-	DeletedAt sql.NullTime `orm:"deleted_at,soft_delete"`
+	DeletedAt sql.NullTime `orm:"deleted_at,softdelete"`
 }
 ```
 

@@ -20,25 +20,25 @@ For exhaustive API detail, see the reference at [pkg.go.dev/liteorm.org/orm](htt
 | Repository verb | Hooks fired |
 | --- | --- |
 | `Create` | the create set |
-| `CreateInBatches` | the create set, for every row: each batch runs every row's `Before*` hooks, then one multi-row `INSERT`, then every row's `After*` hooks; on a `*liteorm.DB` a call of several batches runs in one transaction, so a hook error rolls back every batch |
+| `CreateMany` | the create set, for every row: each batch runs every row's `Before*` hooks, then one multi-row `INSERT`, then every row's `After*` hooks; on a `*liteorm.DB` a call of several batches runs in one transaction, so a hook error rolls back every batch |
 | `CreateWithRelations` | the create set, for each row it inserts, around that row's own `INSERT`: the owner's `After*` hooks run before its children are written. None for a many-to-many target it only links |
 | `Upsert` | the create set, whether the row was inserted or updated (it is one statement) |
 | `CreateIfAbsent` | the `Before*` hooks of the create set, then its `After*` hooks when the row was stored and none when it was there |
-| `UpsertInBatches` | the create set, for every row, as `CreateInBatches`; a generated key isn't read back, so an `After*` hook sees the key the element had |
-| `CreateInBatchesIfAbsent` | the `Before*` hooks of the create set for every row, as `CreateInBatches`, then its `After*` hooks for the rows that were stored; a model with an `After*` hook is inserted row by row |
+| `UpsertMany` | the create set, for every row, as `CreateMany`; a generated key isn't read back, so an `After*` hook sees the key the element had |
+| `CreateManyIfAbsent` | the `Before*` hooks of the create set for every row, as `CreateMany`, then its `After*` hooks for the rows that were stored; a model with an `After*` hook is inserted row by row |
 | `Save` | the set of the write it runs: the create set when it inserts, the update set when it updates |
 | `FirstOrCreate` | `AfterFind` when a row is found; the create set when it inserts |
 | `FirstOrInit` | `AfterFind` when a row is found; nothing otherwise |
-| `Update`, `Updates` | the update set |
+| `Update`, `UpdateOnly` | the update set |
 | `Restore` | the update set |
 | `Delete`, `ForceDelete` | the delete set, for a soft delete too |
 | `DeleteMatching` | none: it loads no row |
-| `Get`, `GetByKeys`, `First`, `Find`, `FindInBatches` | `AfterFind`, once per returned row |
+| `Get`, `GetMany`, `First`, `Find`, `FindInBatches` | `AfterFind`, once per returned row |
 | the same reads with `Preload` | `AfterFind` of the related rows first, then of each returned row |
 | `orm.Load`, `orm.LoadPath`, `Preloader.Load`, `Preloader.LoadOne` | `AfterFind` of the related rows, [once per row read](#related-rows); none for the parents |
 | `Count`, `Exists` | none |
 
-The `orm.Assoc` methods (`Append`, `Delete`, `Clear`, `Replace`, `Count`) and the `query` builder fire no hooks.
+The `orm.AssociationOf` methods (`Attach`, `Detach`, `Clear`, `Replace`, `Count`) and the `query` builder fire no hooks.
 
 Every hook has the same signature, taking a `context.Context` and a typed `*orm.Event[T]`, and returning an `error`:
 
@@ -90,7 +90,7 @@ Creating a `Post` runs `Base.BeforeCreate`. There `ev.Model` and the receiver ar
 
 - `ev.Model` — the typed `*T` being operated on, or the part of it that a hook [of an embedded struct](#hooks-of-an-embedded-struct) is declared on. Mutate it in a `Before*` hook to change what gets persisted (the slug example above), or read it in an `After*` / `AfterFind` hook.
 - `ev.Sess` — the executing `liteorm.Session`. When the write runs inside a transaction, this is that transaction, so anything you do through it commits or rolls back atomically with the write — see [transactions](transactions.md).
-- `ev.Columns` — on the create and update paths (`Create`, `CreateInBatches`, `CreateWithRelations`, `Upsert`, `UpsertInBatches`, `Update`, `Updates`, `Save`, and `Restore`, where it is the soft-delete column followed by any `autoupdatetime` columns), the resolved set of columns the write touches (after any `Select`/`Omit`); nil on read and delete hooks. It is advisory: changing it doesn't change which columns are written. So a field that `BeforeUpdate` sets is stored by `Update` and `Save`, but by `Updates` only when the call names its column. An audit hook can record exactly which columns changed without diffing the row by hand.
+- `ev.Columns` — on the create and update paths (`Create`, `CreateMany`, `CreateWithRelations`, `Upsert`, `UpsertMany`, `Update`, `UpdateOnly`, `Save`, and `Restore`, where it is the soft-delete column followed by any `autoupdatetime` columns), the resolved set of columns the write touches (after any `Only`/`Omit`); nil on read and delete hooks. It is advisory: changing it doesn't change which columns are written. So a field that `BeforeUpdate` sets is stored by `Update` and `Save`, but by `UpdateOnly` only when the call names its column. An audit hook can record exactly which columns changed without diffing the row by hand.
 
 ```go
 func (p *Post) AfterCreate(ctx context.Context, ev *orm.Event[Post]) error {
@@ -104,7 +104,7 @@ In an `AfterCreate` hook the model's generated primary key is already populated,
 
 ## AfterFind: the read hook
 
-`AfterFind` fires after a read hydrates a row, on every orm repository read path — `Get`, `GetByKeys`, `First`, `Find`, `FindInBatches` (once per element), and the found path of `FirstOrCreate`/`FirstOrInit`. Use it to derive a transient field, decrypt or transform a value, or enrich the model on the way out:
+`AfterFind` fires after a read hydrates a row, on every orm repository read path — `Get`, `GetMany`, `First`, `Find`, `FindInBatches` (once per element), and the found path of `FirstOrCreate`/`FirstOrInit`. Use it to derive a transient field, decrypt or transform a value, or enrich the model on the way out:
 
 ```go
 func (u *User) AfterFind(ctx context.Context, ev *orm.Event[User]) error {

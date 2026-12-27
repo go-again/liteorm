@@ -118,11 +118,11 @@ func TestMSSQLDatetimeWrites(t *testing.T) {
 	repo, q := orm.NewRepo[dbEvent](db), query.NewRepo[dbEvent](db)
 	e1, e2, e3, e4, e5 := ev(1), ev(2), ev(3), ev(4), ev(5)
 	for name, err := range map[string]error{
-		"orm Create":          repo.Create(ctx, &e1),
-		"orm CreateInBatches": repo.CreateInBatches(ctx, []*dbEvent{&e2}, 0),
-		"query Insert":        q.Insert(ctx, &e3),
-		"query InsertMany":    q.InsertMany(ctx, []dbEvent{e4}),
-		"orm Save":            repo.Save(ctx, &e5),
+		"orm Create":       repo.Create(ctx, &e1),
+		"orm CreateMany":   repo.CreateMany(ctx, []*dbEvent{&e2}, 0),
+		"query Insert":     q.Insert(ctx, &e3),
+		"query InsertMany": q.InsertMany(ctx, []dbEvent{e4}),
+		"orm Save":         repo.Save(ctx, &e5),
 	} {
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
@@ -223,9 +223,9 @@ func TestMSSQLVarcharColumns(t *testing.T) {
 			t.Errorf("%s = %d, %v; want 1", name, n, err)
 		}
 	}
-	orows, err := orm.NewRepo[dbCode](db).GetByKeys(ctx, "a-1", "café", "none")
+	orows, err := orm.NewRepo[dbCode](db).GetMany(ctx, "a-1", "café", "none")
 	if err != nil || len(orows) != 2 {
-		t.Errorf("GetByKeys = %d rows, %v; want 2", len(orows), err)
+		t.Errorf("GetMany = %d rows, %v; want 2", len(orows), err)
 	}
 }
 

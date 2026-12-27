@@ -155,7 +155,7 @@ func TestCaptureKeysWithTrigger(t *testing.T) {
 				t.Fatalf("single-row insert: %v", err)
 			}
 			batch := []*qcItem{{Name: "b1"}, {Name: "b2"}, {Name: "b3"}, {Name: "b4"}, {Name: "b5"}}
-			if err := orm.NewRepo[qcItem](b.db).CreateInBatches(ctx, batch, 0); err != nil {
+			if err := orm.NewRepo[qcItem](b.db).CreateMany(ctx, batch, 0); err != nil {
 				t.Fatalf("multi-row insert: %v", err)
 			}
 			up := &qcItem{Name: "upserted"}

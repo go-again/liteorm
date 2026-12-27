@@ -134,7 +134,7 @@ func vtCheck[T any](t *testing.T, db *liteorm.DB, class string, vals ...T) {
 	if err := orm.AutoMigrate[vtRow[T]](ctx, db); err != nil {
 		t.Fatal(err)
 	}
-	cols, err := orm.IntrospectColumns(ctx, db, table)
+	cols, err := orm.IntrospectColumnTypes(ctx, db, table)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -294,7 +294,7 @@ func TestColumnTypesMethod(t *testing.T) {
 			if err := orm.AutoMigrate[vtNamed](ctx, b.db); err != nil {
 				t.Fatal(err)
 			}
-			cols, err := orm.IntrospectColumnsFull(ctx, b.db, "vt_named")
+			cols, err := orm.IntrospectColumns(ctx, b.db, "vt_named")
 			if err != nil {
 				t.Fatal(err)
 			}

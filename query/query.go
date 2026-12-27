@@ -315,12 +315,12 @@ func (b *selectCore) joinNamed(kind JoinKind, source, on string, args []any) {
 	appendRaw(&b.sel.Joins, clause, args)
 }
 
-// Project overrides the SELECT list with raw column expressions — used to select
+// Project overrides the SELECT list with raw expressions, sent as written — used to select
 // a single column for an IN subquery, or specific columns/aggregates. With no
 // Project the model's readable columns are selected (a field that is not
 // readable, orm writeonly or gorm ->:false, is left out).
-func (b *SelectBuilder[T]) Project(cols ...string) *SelectBuilder[T] {
-	appendAll(&b.core.sel.Projection, cols)
+func (b *SelectBuilder[T]) Project(exprs ...string) *SelectBuilder[T] {
+	appendAll(&b.core.sel.Projection, exprs)
 	return b
 }
 

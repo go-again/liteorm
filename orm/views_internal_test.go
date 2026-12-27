@@ -121,20 +121,20 @@ func panicOf(run func()) (msg string) {
 func TestZeroRepo(t *testing.T) {
 	ctx := t.Context()
 	var repo Repo[vwDoc]
-	view := (&Repo[vwDoc]{}).Where("x").OrderBy(query.RawOrderTerm("x")).Limit(1).Select("Name").Omit("Body").
+	view := (&Repo[vwDoc]{}).Where("x").OrderBy(query.RawOrderTerm("x")).Limit(1).Only("Name").Omit("Body").
 		Preload("Notes").IncludeDeleted().Scopes()
-	if err := repo.CreateInBatches(ctx, nil, 0); err != nil {
-		t.Errorf("CreateInBatches of nothing: %v", err)
+	if err := repo.CreateMany(ctx, nil, 0); err != nil {
+		t.Errorf("CreateMany of nothing: %v", err)
 	}
-	if err := repo.UpsertInBatches(ctx, nil, query.OnConflict("id"), 0); err != nil {
-		t.Errorf("UpsertInBatches of nothing: %v", err)
+	if err := repo.UpsertMany(ctx, nil, 0, query.OnConflict("id")); err != nil {
+		t.Errorf("UpsertMany of nothing: %v", err)
 	}
 	for what, c := range map[string]struct {
 		err  error
 		want string
 	}{
-		"Create":          {repo.Create(ctx, nil), "orm: Create: nil *orm.vwDoc"},
-		"CreateInBatches": {repo.CreateInBatches(ctx, []*vwDoc{nil}, 0), "orm: CreateInBatches: element 0 is a nil *orm.vwDoc"},
+		"Create":     {repo.Create(ctx, nil), "orm: Create: nil *orm.vwDoc"},
+		"CreateMany": {repo.CreateMany(ctx, []*vwDoc{nil}, 0), "orm: CreateMany: element 0 is a nil *orm.vwDoc"},
 	} {
 		if c.err == nil || c.err.Error() != c.want {
 			t.Errorf("%s of nil: %v, want %q", what, c.err, c.want)
@@ -144,13 +144,13 @@ func TestZeroRepo(t *testing.T) {
 		return // go.dev/issue/81238: recovering from a nil dereference can end the process
 	}
 	for what, run := range map[string]func(){
-		"Create":          func() { _ = repo.Create(ctx, &vwDoc{}) },
-		"CreateInBatches": func() { _ = repo.CreateInBatches(ctx, []*vwDoc{{}}, 0) },
-		"Update":          func() { _ = repo.Update(ctx, &vwDoc{ID: 1}) },
-		"Delete":          func() { _ = repo.Delete(ctx, &vwDoc{ID: 1}) },
-		"Get":             func() { _, _ = repo.Get(ctx, 1) },
-		"Find":            func() { _, _ = view.Find(ctx) },
-		"Count":           func() { _, _ = repo.Count(ctx) },
+		"Create":     func() { _ = repo.Create(ctx, &vwDoc{}) },
+		"CreateMany": func() { _ = repo.CreateMany(ctx, []*vwDoc{{}}, 0) },
+		"Update":     func() { _ = repo.Update(ctx, &vwDoc{ID: 1}) },
+		"Delete":     func() { _ = repo.Delete(ctx, &vwDoc{ID: 1}) },
+		"Get":        func() { _, _ = repo.Get(ctx, 1) },
+		"Find":       func() { _, _ = view.Find(ctx) },
+		"Count":      func() { _, _ = repo.Count(ctx) },
 	} {
 		if panicOf(run) == "" {
 			t.Errorf("%s on a zero Repo didn't panic", what)
@@ -168,17 +168,17 @@ func TestCoreOfAnotherModel(t *testing.T) {
 		"Create":              func() { _ = repo.Create(ctx, v) },
 		"CreateWithRelations": func() { _ = repo.CreateWithRelations(ctx, v) },
 		"CreateIfAbsent":      func() { _, _ = repo.CreateIfAbsent(ctx, v, "id") },
-		"CreateInBatches":     func() { _ = repo.CreateInBatches(ctx, []*vwOther{v}, 0) },
-		"UpsertInBatches":     func() { _ = repo.UpsertInBatches(ctx, []*vwOther{v}, query.OnConflict("id"), 0) },
+		"CreateMany":          func() { _ = repo.CreateMany(ctx, []*vwOther{v}, 0) },
+		"UpsertMany":          func() { _ = repo.UpsertMany(ctx, []*vwOther{v}, 0, query.OnConflict("id")) },
 		"Upsert":              func() { _ = repo.Upsert(ctx, v, query.OnConflict("id")) },
 		"Save":                func() { _ = repo.Save(ctx, v) },
 		"Update":              func() { _ = repo.Update(ctx, v) },
-		"Updates":             func() { _ = repo.Updates(ctx, v, "name") },
+		"UpdateOnly":          func() { _ = repo.UpdateOnly(ctx, v, "name") },
 		"Delete":              func() { _ = repo.Delete(ctx, v) },
 		"ForceDelete":         func() { _ = repo.ForceDelete(ctx, v) },
 		"Restore":             func() { _ = repo.Restore(ctx, v) },
 		"Get":                 func() { _, _ = repo.Get(ctx, 1) },
-		"GetByKeys":           func() { _, _ = repo.GetByKeys(ctx, 1) },
+		"GetMany":             func() { _, _ = repo.GetMany(ctx, 1) },
 		"First":               func() { _, _ = repo.First(ctx) },
 		"Find":                func() { _, _ = repo.Find(ctx) },
 	} {
@@ -186,12 +186,12 @@ func TestCoreOfAnotherModel(t *testing.T) {
 			t.Errorf("%s panicked with %q", what, msg)
 		}
 	}
-	notes, err := Assoc[vwDoc, vwNote](rec, "Notes", &vwDoc{ID: 1})
+	notes, err := AssociationOf[vwDoc, vwNote](rec, &vwDoc{ID: 1}, "Notes")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if msg := panicOf(func() { _ = (*Association[vwDoc, vwOther])(notes).Append(ctx, v) }); !strings.Contains(msg, "a value of type orm.vwOther where the model is orm.vwNote") {
-		t.Errorf("Append panicked with %q", msg)
+	if msg := panicOf(func() { _ = (*Association[vwDoc, vwOther])(notes).Attach(ctx, v) }); !strings.Contains(msg, "a value of type orm.vwOther where the model is orm.vwNote") {
+		t.Errorf("Attach panicked with %q", msg)
 	}
 	if len(rec.stmts) > 0 {
 		t.Errorf("ran %q", rec.stmts)

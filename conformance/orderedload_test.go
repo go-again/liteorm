@@ -11,6 +11,7 @@ import (
 	liteorm "liteorm.org"
 	"liteorm.org/internal/sqlgen"
 	"liteorm.org/orm"
+	"liteorm.org/query"
 )
 
 type olFlag struct {
@@ -24,7 +25,7 @@ type olSegment struct {
 	FlagID    int64      `orm:"flag_id"`
 	Rank      int        `orm:"rnk"`
 	Parts     []olPart   `orm:"fk:segment_id"`
-	DeletedAt *time.Time `orm:"deleted_at,soft_delete"`
+	DeletedAt *time.Time `orm:"deleted_at,softdelete"`
 }
 
 type olPart struct {
@@ -39,7 +40,7 @@ type olTag struct {
 	Value     string     `orm:"value,size:20"`
 	Rank      int        `orm:"rnk"`
 	Flags     []olFlag   `orm:"m2m:ol_flag_tags,joinForeignKey:tag_id,joinReferences:flag_id"`
-	DeletedAt *time.Time `orm:"deleted_at,soft_delete"`
+	DeletedAt *time.Time `orm:"deleted_at,softdelete"`
 }
 
 func (olFlag) TableName() string    { return "ol_flags" }
@@ -94,7 +95,7 @@ func TestOrderedLoads(t *testing.T) {
 			if err := flags.CreateWithRelations(ctx, &second); err != nil {
 				t.Fatal(err)
 			}
-			byRank, byID := orm.LoadOrderBy("rnk"), orm.LoadOrderBy("id")
+			byRank, byID := orm.LoadOrderBy(query.Asc(query.Col[int]("rnk"))), orm.LoadOrderBy(query.Asc(query.Col[int64]("id")))
 
 			for _, c := range []struct {
 				name    string
@@ -103,16 +104,16 @@ func TestOrderedLoads(t *testing.T) {
 				queries int
 			}{
 				{"many-to-many order", func(sess liteorm.Session, fs []olFlag) error {
-					return orm.Load[olFlag, olTag](ctx, sess, fs, "Tags", orm.LoadOrderBy("value DESC"))
+					return orm.Load[olFlag, olTag](ctx, sess, fs, "Tags", orm.LoadOrderBy(query.Desc(query.Col[string]("value"))))
 				}, [2]string{"cba", "cb"}, 1},
 				{"many-to-many filter", func(sess liteorm.Session, fs []olFlag) error {
-					return orm.Load[olFlag, olTag](ctx, sess, fs, "Tags", orm.LoadWhere("rnk < ?", 3), orm.LoadWhere("ol_tags.value IN ?", []string{"a", "b", "c"}), orm.LoadOrderBy("rnk DESC", "ol_tags.id"))
+					return orm.Load[olFlag, olTag](ctx, sess, fs, "Tags", orm.LoadWhere("rnk < ?", 3), orm.LoadWhere("ol_tags.value IN ?", []string{"a", "b", "c"}), orm.LoadOrderBy(query.Desc(query.Col[int]("rnk")), query.RawOrderTerm("ol_tags.id")))
 				}, [2]string{"ac", "c"}, 1},
 				{"many-to-many with deleted rows", func(sess liteorm.Session, fs []olFlag) error {
-					return orm.Load[olFlag, olTag](ctx, sess, fs, "Tags", orm.LoadIncludeDeleted(), orm.LoadOrderBy("value"))
+					return orm.Load[olFlag, olTag](ctx, sess, fs, "Tags", orm.LoadIncludeDeleted(), orm.LoadOrderBy(query.Asc(query.Col[string]("value"))))
 				}, [2]string{"abcx", "bc"}, 1},
 				{"path, last level only", func(sess liteorm.Session, fs []olFlag) error {
-					if err := orm.LoadPath(ctx, sess, fs, "Segments.Parts", orm.LoadOrderBy("name")); err != nil {
+					if err := orm.LoadPath(ctx, sess, fs, "Segments.Parts", orm.LoadOrderBy(query.Asc(query.Col[string]("name")))); err != nil {
 						return err
 					}
 					for _, f := range fs { // the segments come in no order
@@ -124,12 +125,12 @@ func TestOrderedLoads(t *testing.T) {
 					return orm.NewPreloader[olFlag](sess).
 						With("Segments.Parts", orm.LoadWhere("rnk > ?", 1), byRank).
 						With("Segments", byRank).
-						With("Tags", orm.LoadWhere("value <> ?", "a"), orm.LoadOrderBy("value")).
+						With("Tags", orm.LoadWhere("value <> ?", "a"), orm.LoadOrderBy(query.Asc(query.Col[string]("value")))).
 						Load(ctx, fs)
 				}, [2]string{"bc 1:t 2:rq", "bc 4: 5:"}, 3},
 				{"an order for each level", func(sess liteorm.Session, fs []olFlag) error {
 					return orm.NewPreloader[olFlag](sess).
-						With("Tags", orm.LoadOrderBy("value")).
+						With("Tags", orm.LoadOrderBy(query.Asc(query.Col[string]("value")))).
 						With("Segments", byRank, byID).
 						With("Segments.Parts", byRank, byID).
 						Load(ctx, fs)
@@ -137,12 +138,12 @@ func TestOrderedLoads(t *testing.T) {
 				{"deleted rows of one path", func(sess liteorm.Session, fs []olFlag) error {
 					return orm.NewPreloader[olFlag](sess).
 						With("Segments", byRank).
-						With("Tags", orm.LoadOrderBy("value")).
+						With("Tags", orm.LoadOrderBy(query.Asc(query.Col[string]("value")))).
 						With("Segments.Parts", byRank, orm.LoadIncludeDeleted()).
 						Load(ctx, fs)
 				}, [2]string{"abc 0:z 1:st 2:prq", "bc 4: 5:"}, 3},
 				{"a path through a many-to-many relation", func(sess liteorm.Session, fs []olFlag) error {
-					if err := orm.NewPreloader[olFlag](sess).With("Tags", orm.LoadOrderBy("value DESC")).With("Tags.Flags", orm.LoadOrderBy("id DESC")).Load(ctx, fs); err != nil {
+					if err := orm.NewPreloader[olFlag](sess).With("Tags", orm.LoadOrderBy(query.Desc(query.Col[string]("value")))).With("Tags.Flags", orm.LoadOrderBy(query.Desc(query.Col[int64]("id")))).Load(ctx, fs); err != nil {
 						return err
 					}
 					if fl := fs[0].Tags[0].Flags; len(fl) != 2 || fl[0].ID != second.ID || fl[1].ID != first.ID {
@@ -176,7 +177,7 @@ func TestOrderedLoads(t *testing.T) {
 				many[i].ID = 1_000_000 + int64(i)
 			}
 			many[0].ID, many[len(many)-1].ID = first.ID, second.ID
-			if err := orm.LoadPath(ctx, b.db, many, "Tags", orm.LoadWhere("rnk < ?", 9), orm.LoadOrderBy("value DESC")); err != nil {
+			if err := orm.LoadPath(ctx, b.db, many, "Tags", orm.LoadWhere("rnk < ?", 9), orm.LoadOrderBy(query.Desc(query.Col[string]("value")))); err != nil {
 				t.Fatal(err)
 			}
 			if a, z := many[0].String(), many[len(many)-1].String(); a != "cba" || z != "cb" {

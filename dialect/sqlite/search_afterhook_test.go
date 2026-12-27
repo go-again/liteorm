@@ -113,11 +113,11 @@ func testIndexBeforeAfterHooks[T any](t *testing.T, model func(id int64, slug st
 	}{
 		"Create":              {func(r repo) error { return r.Create(ctx, row(0, "b")) }, inserted},
 		"CreateWithRelations": {func(r repo) error { return r.CreateWithRelations(ctx, row(0, "b")) }, inserted},
-		"CreateInBatches":     {func(r repo) error { return r.CreateInBatches(ctx, []*T{row(0, "b")}, 0) }, inserted},
+		"CreateMany":          {func(r repo) error { return r.CreateMany(ctx, []*T{row(0, "b")}, 0) }, inserted},
 		"Update":              {func(r repo) error { return r.Update(ctx, row(1, "a")) }, updated},
 		"Save":                {func(r repo) error { return r.Save(ctx, row(1, "a")) }, updated},
 		"Upsert":              {func(r repo) error { return r.Upsert(ctx, row(0, "a"), onSlug) }, updated},
-		"UpsertInBatches":     {func(r repo) error { return r.UpsertInBatches(ctx, []*T{row(0, "a")}, onSlug, 0) }, updated},
+		"UpsertMany":          {func(r repo) error { return r.UpsertMany(ctx, []*T{row(0, "a")}, 0, onSlug) }, updated},
 	} {
 		t.Run(name, func(t *testing.T) {
 			db, err := sqlite.Open(ctx, filepath.Join(t.TempDir(), "after.db"))

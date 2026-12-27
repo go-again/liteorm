@@ -43,7 +43,7 @@ func seedCtxRows(t *testing.T, db *liteorm.DB) *orm.Repo[ctxRow] {
 	for range 1500 {
 		rows = append(rows, &ctxRow{Name: "seed"})
 	}
-	if err := repo.CreateInBatches(t.Context(), rows, 0); err != nil {
+	if err := repo.CreateMany(t.Context(), rows, 0); err != nil {
 		t.Fatal(err)
 	}
 	return repo

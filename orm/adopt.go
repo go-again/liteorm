@@ -73,7 +73,7 @@ type PreviousTableNamer interface {
 // (both are named after the table, so the rename would orphan them; drop sidecars
 // with DropSearchIndexes), and for a model with a polymorphic relation whose type
 // value defaults to the table name while child rows still carry the previous name
-// (pin it with `polymorphicValue:<previous name>` on the relation). It also refuses
+// (pin it with `polymorphicvalue:<previous name>` on the relation). It also refuses
 // a table MySQL would not rename because of a foreign key (see AutoMigrate). Once the
 // rename has happened the previous table no longer exists, so later runs are a
 // no-op and the option can stay in place.
@@ -391,7 +391,7 @@ func adoptionBlockers(ctx context.Context, sess liteorm.Session, s *Schema, a *a
 	var cols []ColumnInfo
 	if _, ok := sess.Dialect().(dialect.Introspector); ok {
 		var err error
-		if cols, err = IntrospectColumns(ctx, sess, a.from); err != nil {
+		if cols, err = IntrospectColumnTypes(ctx, sess, a.from); err != nil {
 			return err
 		}
 	}
@@ -429,7 +429,7 @@ func adoptionBlockers(ctx context.Context, sess liteorm.Session, s *Schema, a *a
 			return err
 		}
 		if stale {
-			return fmt.Errorf("orm: cannot adopt %q as %q: rows in %q still have %s = %q, which relation %s would no longer match; add polymorphicValue:%s to its tag", a.from, a.to, target, rel.PolymorphicType, a.from, n, a.from)
+			return fmt.Errorf("orm: cannot adopt %q as %q: rows in %q still have %s = %q, which relation %s would no longer match; add polymorphicvalue:%s to its tag", a.from, a.to, target, rel.PolymorphicType, a.from, n, a.from)
 		}
 	}
 	return nil
@@ -498,7 +498,7 @@ func execAdoptions(ctx context.Context, sess liteorm.Session, plans []*adoption)
 	}
 	refs := func(string) []string { return nil }
 	if len(pending) > 0 {
-		fks, err := IntrospectForeignKeys(ctx, sess)
+		fks, err := foreignKeysOf(ctx, sess)
 		if err != nil {
 			return err
 		}

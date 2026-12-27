@@ -30,7 +30,7 @@ func TestKeyedWritesOutsideViewKeepSidecars(t *testing.T) {
 		view := docs.Where("kind = ?", "b")
 		for name, write := range map[string]func(context.Context, *matchDoc) error{
 			"Update": view.Update, "Save": view.Save, "Delete": view.Delete, "ForceDelete": view.ForceDelete,
-			"Updates":                 func(ctx context.Context, v *matchDoc) error { return view.Updates(ctx, v, "kind") },
+			"UpdateOnly":              func(ctx context.Context, v *matchDoc) error { return view.UpdateOnly(ctx, v, "kind") },
 			"Update without a column": view.Omit("kind").Update,
 		} {
 			if err := write(ctx, &matchDoc{Code: "x", Kind: "b", Embedding: far}); !errors.Is(err, liteorm.ErrNoRows) {

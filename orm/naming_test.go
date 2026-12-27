@@ -380,11 +380,11 @@ type polyNoneItem struct{ ID int64 }
 // names both and asks to add them.
 func TestPolymorphicMissingBothColumns(t *testing.T) {
 	_, err := orm.SchemaOf[polyNoneOwner]()
-	if err == nil || !strings.Contains(err.Error(), `needs an id column "owner_id" and a type column "owner_type" — add them or set polymorphicId/polymorphicType`) {
+	if err == nil || !strings.Contains(err.Error(), `needs an id column "owner_id" and a type column "owner_type" — add them or set polymorphicid/polymorphictype`) {
 		t.Errorf("error = %v", err)
 	}
 	_, err = orm.SchemaOf[polyMissOwner]()
-	if err == nil || !strings.Contains(err.Error(), "— add it or set polymorphicType") {
+	if err == nil || !strings.Contains(err.Error(), "— add it or set polymorphictype") {
 		t.Errorf("single missing column error = %v", err)
 	}
 }

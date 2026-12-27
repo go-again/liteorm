@@ -194,14 +194,14 @@ func (k upKind[T]) run(t *testing.T) {
 			return r.Upsert(ctx, k.model(9, "b", "new", 2), onSlug.DoNothing())
 		}, map[string]int{"a": 1, "b": 2}},
 		{"batch", func(t *testing.T, r repo) error {
-			return r.UpsertInBatches(ctx, []*T{
+			return r.UpsertMany(ctx, []*T{
 				k.model(5, "b", "", 2), k.model(6, "a", "", 3), k.model(7, "b", "", 4), k.model(8, "c", "", 5),
-			}, onSlug.DoNothing(), 0)
+			}, 0, onSlug.DoNothing())
 		}, map[string]int{"a": 1, "b": 2, "c": 5}},
 		{"batches", func(t *testing.T, r repo) error {
-			return r.UpsertInBatches(ctx, []*T{
+			return r.UpsertMany(ctx, []*T{
 				k.model(5, "a", "", 2), k.model(6, "b", "", 3), k.model(7, "b", "", 4), k.model(8, "a", "", 5), k.model(4, "c", "", 6),
-			}, onSlug.DoNothing(), 2)
+			}, 2, onSlug.DoNothing())
 		}, map[string]int{"a": 1, "b": 3, "c": 6}},
 		{"updated", func(t *testing.T, r repo) error {
 			v := k.model(9, "a", "new", 2)
@@ -236,9 +236,9 @@ func (k upKind[T]) run(t *testing.T) {
 			return nil
 		}, map[string]int{"a": 1}},
 		{"batch updated", func(t *testing.T, r repo) error {
-			return r.UpsertInBatches(ctx, []*T{
+			return r.UpsertMany(ctx, []*T{
 				k.model(5, "b", "", 2), k.model(6, "a", "", 3), k.model(7, "b", "", 4), k.model(8, "c", "", 5),
-			}, onSlug.DoUpdate("title"), 0)
+			}, 0, onSlug.DoUpdate("title"))
 		}, map[string]int{"a": 3, "b": 4, "c": 5}},
 		{"update refused by a trigger", func(t *testing.T, r repo) error {
 			return r.Upsert(ctx, k.model(9, "a", "refused", 2), onSlug.DoUpdate("title"))

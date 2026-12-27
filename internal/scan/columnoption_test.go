@@ -14,7 +14,7 @@ import (
 var columnOptionTags = []string{
 	`db:",pk"`, `db:",autoincrement"`, `db:",noauto"`,
 	`orm:",pk"`, `orm:",auto"`, `orm:",noauto"`, `orm:",notnull"`, `orm:",unique"`, `orm:",uniqueindex"`, `orm:",index"`,
-	`orm:",index:ix_at:2"`, `orm:",soft_delete"`, `orm:",default:0"`, `orm:",type:datetime"`, `orm:",size:10"`, `orm:",check:at > 0"`,
+	`orm:",index:ix_at:2"`, `orm:",softdelete"`, `orm:",default:0"`, `orm:",type:datetime"`, `orm:",size:10"`, `orm:",check:at > 0"`,
 	`orm:",autocreatetime"`, `orm:",autoupdatetime:milli"`, `orm:",readonly,notnull"`, `orm:",notnull:false,type:date"`,
 	`gorm:"primaryKey"`, `gorm:"primary_key"`, `gorm:"autoIncrement"`, `gorm:"not null"`, `gorm:"notNull"`, `gorm:"unique"`,
 	`gorm:"uniqueIndex"`, `gorm:"uniqueIndex:ux,priority:1"`, `gorm:"index"`, `gorm:"index:ix_at"`, `gorm:"default:0"`, `gorm:"type:datetime"`,

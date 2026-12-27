@@ -101,7 +101,7 @@ func TestZeroValueTakesDefault(t *testing.T) {
 			}
 		})
 
-		t.Run(string(b.id)+"/CreateInBatches", func(t *testing.T) {
+		t.Run(string(b.id)+"/CreateMany", func(t *testing.T) {
 			items := migrate(t)
 			var vs []*ozItem
 			var want []ozItem
@@ -114,7 +114,7 @@ func TestZeroValueTakesDefault(t *testing.T) {
 				w.Slug = v.Slug
 				vs, want = append(vs, v), append(want, w)
 			}
-			if err := items.CreateInBatches(ctx, vs, 5); err != nil {
+			if err := items.CreateMany(ctx, vs, 5); err != nil {
 				t.Fatal(err)
 			}
 			got, err := items.OrderBy(query.Asc(query.Col[int64]("id"))).Find(ctx)
@@ -201,7 +201,7 @@ func TestServerGeneratedKey(t *testing.T) {
 			if err := repo.Save(ctx, &two); err != nil {
 				t.Fatal(err)
 			}
-			if err := repo.CreateInBatches(ctx, []*ozKeyed{{Name: "four"}, &own, &five}, 0); err != nil {
+			if err := repo.CreateMany(ctx, []*ozKeyed{{Name: "four"}, &own, &five}, 0); err != nil {
 				t.Fatal(err)
 			}
 			six := ozKeyed{Name: "six"}
@@ -221,7 +221,7 @@ func TestServerGeneratedKey(t *testing.T) {
 			}
 
 			failed := ozKeyed{Name: "seven"}
-			err := repo.CreateInBatches(ctx, []*ozKeyed{&failed, {Key: "own"}}, 1)
+			err := repo.CreateMany(ctx, []*ozKeyed{&failed, {Key: "own"}}, 1)
 			if !errors.Is(err, liteorm.ErrUnique) || failed.Key != "" {
 				t.Errorf("a batch rolled back: %v, its key is %q", err, failed.Key)
 			}

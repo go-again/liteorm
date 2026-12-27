@@ -124,7 +124,7 @@ The `kind` is a `query.JoinKind`: `InnerJoin`, `LeftJoin`, `RightJoin`, `FullJoi
 
 ### A table joined with a subquery of itself
 
-A subquery or CTE can read the table it is joined with. Qualify the columns on both sides. In a raw `RawOrderTerm` or `RawExpr` too: in SQL a name alone there can mean the selected column, whichever table it comes from.
+A subquery or CTE can read the table it is joined with. Qualify the columns on both sides. In a `RawOrderTerm` or `RawExpr` too: in SQL a name alone there can mean the selected column, whichever table it comes from.
 
 ```go
 rank := query.Col[int64]("rank")

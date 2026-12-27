@@ -37,12 +37,12 @@ func TestDefaultInLiveIndex(t *testing.T) {
 			o, q := orm.NewRepo[diSlot](b.db), query.NewRepo[diSlot](b.db)
 			first := diSlot{Code: "a"}
 			for what, err := range map[string]error{
-				"Create":          o.Create(ctx, &first),
-				"CreateInBatches": o.CreateInBatches(ctx, []*diSlot{{Code: "b"}, {Code: "c", Day: at}, {Code: "d"}}, 10),
-				"orm Upsert":      o.Upsert(ctx, &diSlot{Code: "e"}, query.OnConflict("code").DoNothing()),
-				"Insert":          q.Insert(ctx, &diSlot{Code: "f"}),
-				"InsertMany":      q.InsertMany(ctx, []diSlot{{Code: "g"}, {Code: "h", Day: at}}),
-				"InsertIfAbsent":  func() error { _, err := q.InsertIfAbsent(ctx, &diSlot{Code: "i"}, "code"); return err }(),
+				"Create":         o.Create(ctx, &first),
+				"CreateMany":     o.CreateMany(ctx, []*diSlot{{Code: "b"}, {Code: "c", Day: at}, {Code: "d"}}, 10),
+				"orm Upsert":     o.Upsert(ctx, &diSlot{Code: "e"}, query.OnConflict("code").DoNothing()),
+				"Insert":         q.Insert(ctx, &diSlot{Code: "f"}),
+				"InsertMany":     q.InsertMany(ctx, []diSlot{{Code: "g"}, {Code: "h", Day: at}}),
+				"InsertIfAbsent": func() error { _, err := q.InsertIfAbsent(ctx, &diSlot{Code: "i"}, "code"); return err }(),
 			} {
 				if err != nil {
 					t.Errorf("%s: %v", what, err)

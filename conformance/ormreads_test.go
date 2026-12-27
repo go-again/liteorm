@@ -37,7 +37,7 @@ func (Writer) TableName() string { return "rd_writers" }
 type Imprint struct {
 	ID        int64
 	Name      string
-	DeletedAt sql.NullTime `orm:"deleted_at,soft_delete"`
+	DeletedAt sql.NullTime `orm:"deleted_at,softdelete"`
 }
 
 func (Imprint) TableName() string { return "rd_imprints" }
@@ -46,7 +46,7 @@ type Bio struct {
 	ID        int64
 	WriterID  int64 `orm:"writer_id"`
 	Text      string
-	DeletedAt sql.NullTime `orm:"deleted_at,soft_delete"`
+	DeletedAt sql.NullTime `orm:"deleted_at,softdelete"`
 }
 
 func (Bio) TableName() string { return "rd_bios" }
@@ -55,7 +55,7 @@ type Essay struct {
 	ID        int64
 	WriterID  int64 `orm:"writer_id"`
 	Title     string
-	DeletedAt sql.NullTime `orm:"deleted_at,soft_delete"`
+	DeletedAt sql.NullTime `orm:"deleted_at,softdelete"`
 	Remarks   []Remark     `orm:"fk:essay_id"`
 }
 
@@ -65,7 +65,7 @@ type Remark struct {
 	ID        int64
 	EssayID   int64 `orm:"essay_id"`
 	Body      string
-	DeletedAt sql.NullTime `orm:"deleted_at,soft_delete"`
+	DeletedAt sql.NullTime `orm:"deleted_at,softdelete"`
 }
 
 func (Remark) TableName() string { return "rd_remarks" }
@@ -73,7 +73,7 @@ func (Remark) TableName() string { return "rd_remarks" }
 type Topic struct {
 	ID        int64
 	Name      string
-	DeletedAt sql.NullTime `orm:"deleted_at,soft_delete"`
+	DeletedAt sql.NullTime `orm:"deleted_at,softdelete"`
 }
 
 func (Topic) TableName() string { return "rd_topics" }
@@ -83,7 +83,7 @@ type Ledger struct {
 	ID        int64
 	TenantID  int64 `orm:"tenant_id"`
 	Title     string
-	DeletedAt sql.NullTime `orm:"deleted_at,soft_delete"`
+	DeletedAt sql.NullTime `orm:"deleted_at,softdelete"`
 	Seen      bool         `orm:"-"`
 }
 
@@ -271,7 +271,7 @@ func loadExcludesSoftDeleted(t *testing.T, db *liteorm.DB) {
 
 	t1, t2 := &Topic{Name: "go"}, &Topic{Name: "sql"}
 	create(t, db, t1, t2)
-	if err := orm.Attach(ctx, db, "Topics", w, t1, t2); err != nil {
+	if err := orm.Attach(ctx, db, w, "Topics", t1, t2); err != nil {
 		t.Fatal(err)
 	}
 	softDelete(t, db, t2)
@@ -399,14 +399,14 @@ func loadExcludesSoftDeleted(t *testing.T, db *liteorm.DB) {
 	})
 
 	t.Run("AssociationCount", func(t *testing.T) {
-		essays, err := orm.Assoc[Writer, Essay](db, "Essays", w)
+		essays, err := orm.AssociationOf[Writer, Essay](db, w, "Essays")
 		if err != nil {
 			t.Fatal(err)
 		}
 		if n, err := essays.Count(ctx); err != nil || n != 1 {
 			t.Errorf("has-many Count = %d, %v; want 1", n, err)
 		}
-		topics, err := orm.Assoc[Writer, Topic](db, "Topics", w)
+		topics, err := orm.AssociationOf[Writer, Topic](db, w, "Topics")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -453,20 +453,20 @@ func keyLookupsHonorScopes(t *testing.T, db *liteorm.DB) {
 		}
 	})
 
-	t.Run("GetByKeys", func(t *testing.T) {
-		rows, err := scopedA.GetByKeys(ctx, a.ID, b.ID, gone.ID)
+	t.Run("GetMany", func(t *testing.T) {
+		rows, err := scopedA.GetMany(ctx, a.ID, b.ID, gone.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if len(rows) != 1 || rows[0].ID != a.ID || !rows[0].Seen {
-			t.Errorf("tenant A GetByKeys = %+v, want only row a with AfterFind run", rows)
+			t.Errorf("tenant A GetMany = %+v, want only row a with AfterFind run", rows)
 		}
-		rows, err = scopedA.IncludeDeleted().GetByKeys(ctx, a.ID, b.ID, gone.ID)
+		rows, err = scopedA.IncludeDeleted().GetMany(ctx, a.ID, b.ID, gone.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if len(rows) != 2 {
-			t.Errorf("tenant A IncludeDeleted GetByKeys = %d rows, want 2", len(rows))
+			t.Errorf("tenant A IncludeDeleted GetMany = %d rows, want 2", len(rows))
 		}
 	})
 

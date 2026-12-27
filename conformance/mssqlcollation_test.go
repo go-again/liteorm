@@ -52,9 +52,9 @@ func TestMSSQLCaseSensitiveCollation(t *testing.T) {
 			if d, err := orm.Diff[collationItem](ctx, db); err != nil || !d.Empty() {
 				t.Fatalf("Diff = %+v, %v; want no difference", d, err)
 			}
-			cols, err := orm.IntrospectColumns(ctx, db, "collation_items")
+			cols, err := orm.IntrospectColumnTypes(ctx, db, "collation_items")
 			if err != nil || len(cols) != 4 {
-				t.Fatalf("IntrospectColumns = %+v, %v; want 4 columns", cols, err)
+				t.Fatalf("IntrospectColumnTypes = %+v, %v; want 4 columns", cols, err)
 			}
 
 			owner := collationOwner{Email: "a@example.com", Items: []collationItem{{Name: "One"}, {Name: "one"}}}

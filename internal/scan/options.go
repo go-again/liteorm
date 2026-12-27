@@ -27,7 +27,7 @@ const (
 	OptUnique         OptKey = "unique"
 	OptUniqueIndex    OptKey = "uniqueindex"
 	OptIndex          OptKey = "index"
-	OptSoftDelete     OptKey = "soft_delete"
+	OptSoftDelete     OptKey = "softdelete"
 	OptDefault        OptKey = "default"
 	OptOmitZero       OptKey = "omitzero" // an insert stores the default for a zero value
 	OptType           OptKey = "type"
@@ -82,7 +82,7 @@ var optionAliases = map[string]OptKey{
 	"primarykey":   OptPK,
 	"primary_key":  OptPK,
 	"not null":     OptNotNull,
-	"softdelete":   OptSoftDelete,
+	"soft_delete":  OptSoftDelete,
 	GormSerializer: OptCodec,
 
 	"foreignkey":     OptFK,
@@ -136,7 +136,7 @@ var knownOptions = map[OptKey]bool{
 
 // ConstraintActionNames are the settings of a constraint: option, as they are written, by the
 // orm tag option that says the same.
-var ConstraintActionNames = map[OptKey]string{OptOnDelete: "onDelete", OptOnUpdate: "onUpdate"}
+var ConstraintActionNames = map[OptKey]string{OptOnDelete: "ondelete", OptOnUpdate: "onupdate"}
 
 // IsConstraintOption reports whether key says something of a relation's foreign key constraint.
 func IsConstraintOption(key OptKey) bool {

@@ -15,7 +15,7 @@ import (
 
 type cmOrg struct {
 	ID        int64
-	DeletedAt sql.NullTime `orm:"deleted_at,soft_delete"`
+	DeletedAt sql.NullTime `orm:"deleted_at,softdelete"`
 	Name      string       `gorm:"type:varchar(100);unique"`
 	Tags      []cmTag      `orm:"m2m:cm_org_tags"`
 }

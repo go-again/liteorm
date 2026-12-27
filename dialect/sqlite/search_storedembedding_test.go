@@ -22,7 +22,7 @@ type storedDoc struct {
 	Slug      string       `orm:"slug,unique"`
 	Title     string       `orm:"title"`
 	Embedding []float32    `orm:"embedding,codec:json" vec:"dim=8;sync=hooks"`
-	DeletedAt sql.NullTime `orm:"deleted_at,soft_delete"`
+	DeletedAt sql.NullTime `orm:"deleted_at,softdelete"`
 }
 
 // TestStoredEmbeddingIndex: the hook-synced index of an embedding that is a column holds
@@ -40,22 +40,22 @@ func TestStoredEmbeddingIndex(t *testing.T) {
 		write func(r repo) error
 		want  map[int64]int // the embedding by key, 0 for none
 	}{
-		"Update":                   {func(r repo) error { return r.Update(ctx, doc(2)) }, map[int64]int{1: 2}},
-		"Update to NULL":           {func(r repo) error { return r.Update(ctx, &storedDoc{ID: 1, Slug: "a"}) }, map[int64]int{1: 0}},
-		"Updates of the title":     {func(r repo) error { return r.Updates(ctx, doc(2), "title") }, map[int64]int{1: 1}},
-		"Updates without it":       {func(r repo) error { return r.Updates(ctx, &storedDoc{ID: 1, Title: "x"}, "title") }, map[int64]int{1: 1}},
-		"Updates of the embedding": {func(r repo) error { return r.Updates(ctx, doc(2), "Embedding") }, map[int64]int{1: 2}},
-		"Select":                   {func(r repo) error { return r.Select("title").Update(ctx, doc(2)) }, map[int64]int{1: 1}},
-		"Omit":                     {func(r repo) error { return r.Omit("embedding").Update(ctx, doc(2)) }, map[int64]int{1: 1}},
-		"Save":                     {func(r repo) error { return r.Save(ctx, doc(2)) }, map[int64]int{1: 2}},
-		"Save without it":          {func(r repo) error { return r.Omit("Embedding").Save(ctx, doc(2)) }, map[int64]int{1: 1}},
-		"Restore":                  {func(r repo) error { return r.Restore(ctx, doc(2)) }, map[int64]int{1: 1}},
-		"Create without it":        {func(r repo) error { return r.Omit("Embedding").Create(ctx, &storedDoc{Slug: "b", Embedding: upVec(2)}) }, map[int64]int{1: 1, 2: 0}},
-		"CreateInBatches": {func(r repo) error {
-			return r.CreateInBatches(ctx, []*storedDoc{{Slug: "b", Embedding: upVec(2)}, {Slug: "c"}}, 0)
+		"Update":                      {func(r repo) error { return r.Update(ctx, doc(2)) }, map[int64]int{1: 2}},
+		"Update to NULL":              {func(r repo) error { return r.Update(ctx, &storedDoc{ID: 1, Slug: "a"}) }, map[int64]int{1: 0}},
+		"UpdateOnly of the title":     {func(r repo) error { return r.UpdateOnly(ctx, doc(2), "title") }, map[int64]int{1: 1}},
+		"UpdateOnly without it":       {func(r repo) error { return r.UpdateOnly(ctx, &storedDoc{ID: 1, Title: "x"}, "title") }, map[int64]int{1: 1}},
+		"UpdateOnly of the embedding": {func(r repo) error { return r.UpdateOnly(ctx, doc(2), "Embedding") }, map[int64]int{1: 2}},
+		"Select":                      {func(r repo) error { return r.Only("title").Update(ctx, doc(2)) }, map[int64]int{1: 1}},
+		"Omit":                        {func(r repo) error { return r.Omit("embedding").Update(ctx, doc(2)) }, map[int64]int{1: 1}},
+		"Save":                        {func(r repo) error { return r.Save(ctx, doc(2)) }, map[int64]int{1: 2}},
+		"Save without it":             {func(r repo) error { return r.Omit("Embedding").Save(ctx, doc(2)) }, map[int64]int{1: 1}},
+		"Restore":                     {func(r repo) error { return r.Restore(ctx, doc(2)) }, map[int64]int{1: 1}},
+		"Create without it":           {func(r repo) error { return r.Omit("Embedding").Create(ctx, &storedDoc{Slug: "b", Embedding: upVec(2)}) }, map[int64]int{1: 1, 2: 0}},
+		"CreateMany": {func(r repo) error {
+			return r.CreateMany(ctx, []*storedDoc{{Slug: "b", Embedding: upVec(2)}, {Slug: "c"}}, 0)
 		}, map[int64]int{1: 1, 2: 2, 3: 0}},
-		"CreateInBatches without": {func(r repo) error {
-			return r.Omit("embedding").CreateInBatches(ctx, []*storedDoc{{Slug: "b", Embedding: upVec(2)}}, 0)
+		"CreateMany without": {func(r repo) error {
+			return r.Omit("embedding").CreateMany(ctx, []*storedDoc{{Slug: "b", Embedding: upVec(2)}}, 0)
 		}, map[int64]int{1: 1, 2: 0}},
 		"Upsert":              {func(r repo) error { return r.Upsert(ctx, doc(2), onSlug) }, map[int64]int{1: 2}},
 		"Upsert to NULL":      {func(r repo) error { return r.Upsert(ctx, &storedDoc{Slug: "a"}, onSlug) }, map[int64]int{1: 0}},
@@ -64,8 +64,8 @@ func TestStoredEmbeddingIndex(t *testing.T) {
 			return r.Upsert(ctx, &storedDoc{Slug: "b", Embedding: upVec(3)}, onSlug.DoUpdate("title"))
 		}, map[int64]int{1: 1, 2: 3}},
 		"Upsert with Set": {func(r repo) error { return r.Upsert(ctx, doc(2), onSlug.Set(query.Col[string]("title").To("x"))) }, map[int64]int{1: 1}},
-		"UpsertInBatches of titles": {func(r repo) error {
-			return r.UpsertInBatches(ctx, []*storedDoc{doc(2), {Slug: "b", Embedding: upVec(3)}, {Slug: "b", Embedding: upVec(4)}}, onSlug.DoUpdate("title"), 0)
+		"UpsertMany of titles": {func(r repo) error {
+			return r.UpsertMany(ctx, []*storedDoc{doc(2), {Slug: "b", Embedding: upVec(3)}, {Slug: "b", Embedding: upVec(4)}}, 0, onSlug.DoUpdate("title"))
 		}, map[int64]int{1: 1, 2: 3}},
 	} {
 		t.Run(name, func(t *testing.T) {

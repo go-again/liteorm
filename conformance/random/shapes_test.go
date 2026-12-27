@@ -43,7 +43,7 @@ type Shape02 struct {
 	At        *time.Time    `orm:"at,uniqueindex::includedeleted"`
 	Meta      *Meta         `orm:"meta,codec:json"`
 	Home      Place         `orm:"embedded,embeddedprefix:home_"`
-	DeletedAt *time.Time    `orm:"deleted_at,soft_delete"`
+	DeletedAt *time.Time    `orm:"deleted_at,softdelete"`
 }
 
 func (Shape02) TableName() string { return "rnd_shapes" }
@@ -112,7 +112,7 @@ type Shape07 struct {
 	Small     uint16     `orm:"small,notnull,default:7,index:ix_shape_pair:2"`
 	Sort      int64      `orm:"order,notnull,default:1"`
 	Address   Place      `orm:"embedded,embeddedprefix:home_"`
-	DeletedAt *time.Time `orm:"deleted_at,soft_delete"`
+	DeletedAt *time.Time `orm:"deleted_at,softdelete"`
 }
 
 func (Shape07) TableName() string { return "rnd_shapes" }
@@ -157,7 +157,7 @@ type Shape10 struct {
 	Small     uint16        `orm:"small,notnull,default:7"`
 	Sort      int64         `orm:"order,notnull,default:1,index:ix_shape_own_order"`
 	Home      Place         `orm:"embedded,embeddedprefix:home_"`
-	DeletedAt *time.Time    `orm:"deleted_at,soft_delete"`
+	DeletedAt *time.Time    `orm:"deleted_at,softdelete"`
 }
 
 func (Shape10) TableName() string { return "rnd_shapes" }
@@ -210,7 +210,7 @@ type Shape14 struct {
 	On      bool           `orm:"on,uniqueindex::includedeleted"`
 	When    sql.NullTime   `orm:"at,index"`
 	Meta    *Meta          `orm:"meta,codec:json"`
-	Deleted sql.NullTime   `orm:"deleted_at,soft_delete"`
+	Deleted sql.NullTime   `orm:"deleted_at,softdelete"`
 }
 
 func (Shape14) TableName() string { return "rnd_shapes" }
@@ -249,7 +249,7 @@ type Shape17 struct {
 	Price   float64      `orm:"price,notnull,default:0,uniqueindex:ux_shape_key:1"`
 	Small   *uint32      `orm:"small,index"`
 	Home    Place        `orm:"embedded,embeddedprefix:home_"`
-	Deleted sql.NullTime `orm:"deleted_at,soft_delete"`
+	Deleted sql.NullTime `orm:"deleted_at,softdelete"`
 }
 
 func (Shape17) TableName() string { return "rnd_shapes" }
@@ -299,7 +299,7 @@ type Shape21 struct {
 	Raw     []byte       `orm:"raw"`
 	Meta    Meta         `orm:"meta,codec:json"`
 	Sort    int64        `orm:"order,notnull,default:1"`
-	Deleted sql.NullTime `orm:"deleted_at,soft_delete"`
+	Deleted sql.NullTime `orm:"deleted_at,softdelete"`
 }
 
 func (Shape21) TableName() string { return "rnd_shapes" }
@@ -312,7 +312,7 @@ type Shape22 struct {
 	Price   *float64       `orm:"price,default:1.5"`
 	Order   int64          `orm:"order,index"`
 	Home    Place          `orm:"embedded,embeddedprefix:home_"`
-	Deleted sql.NullTime   `orm:"deleted_at,soft_delete"`
+	Deleted sql.NullTime   `orm:"deleted_at,softdelete"`
 }
 
 func (Shape22) TableName() string { return "rnd_shapes" }
@@ -342,7 +342,7 @@ type Shape24 struct {
 	At        *time.Time    `orm:"at"`
 	Meta      Meta          `orm:"meta,codec:json"`
 	Home      Place         `orm:"embedded,embeddedprefix:home_"`
-	DeletedAt *time.Time    `orm:"deleted_at,soft_delete"`
+	DeletedAt *time.Time    `orm:"deleted_at,softdelete"`
 }
 
 func (Shape24) TableName() string { return "rnd_shapes" }
@@ -358,7 +358,7 @@ type Shape25 struct {
 	Meta    *Meta        `orm:"meta,codec:json,size:400"`
 	Small   int8         `orm:"small"`
 	Order   int64        `orm:"order"`
-	Deleted sql.NullTime `orm:"deleted_at,soft_delete"`
+	Deleted sql.NullTime `orm:"deleted_at,softdelete"`
 }
 
 func (Shape25) TableName() string { return "rnd_shapes" }
@@ -372,7 +372,7 @@ type Shape26 struct {
 	Meta      Meta       `orm:"meta,codec:json"`
 	Order     *int64     `orm:"order,uniqueindex:ux_shape_key:3"`
 	Home      Place      `orm:"embedded,embeddedprefix:home_"`
-	DeletedAt *time.Time `orm:"deleted_at,soft_delete"`
+	DeletedAt *time.Time `orm:"deleted_at,softdelete"`
 }
 
 func (Shape26) TableName() string { return "rnd_shapes" }
@@ -384,7 +384,7 @@ type Shape27 struct {
 	Meta    *Meta        `orm:"meta,codec:json,size:400"`
 	Small   uint8        `orm:"small,uniqueindex:ux_shape_key:1"`
 	Order   *int64       `orm:"order,uniqueindex::includedeleted"`
-	Deleted sql.NullTime `orm:"deleted_at,soft_delete"`
+	Deleted sql.NullTime `orm:"deleted_at,softdelete"`
 }
 
 func (Shape27) TableName() string { return "rnd_shapes" }
@@ -400,7 +400,7 @@ type Shape28 struct {
 	Meta      *Meta      `orm:"meta,codec:json"`
 	Small     uint64     `orm:"small"`
 	Home      Place      `orm:"embedded,embeddedprefix:home_"`
-	DeletedAt *time.Time `orm:"deleted_at,soft_delete"`
+	DeletedAt *time.Time `orm:"deleted_at,softdelete"`
 }
 
 func (Shape28) TableName() string { return "rnd_shapes" }
@@ -457,7 +457,7 @@ type Shape32 struct {
 	Raw       []byte       `orm:"raw,size:100"`
 	Meta      *Meta        `orm:"meta,codec:json"`
 	Small     uint8        `orm:"small,index:ix_shape_own_small"`
-	DeletedAt *time.Time   `orm:"deleted_at,soft_delete"`
+	DeletedAt *time.Time   `orm:"deleted_at,softdelete"`
 }
 
 func (Shape32) TableName() string { return "rnd_shapes" }
@@ -471,7 +471,7 @@ type Shape33 struct {
 	Small     int8       `orm:"small,index:ix_shape_pair:1"`
 	Order     int64      `orm:"order"`
 	Home      Place      `orm:"embedded,embeddedprefix:home_"`
-	DeletedAt *time.Time `orm:"deleted_at,soft_delete"`
+	DeletedAt *time.Time `orm:"deleted_at,softdelete"`
 }
 
 func (Shape33) TableName() string { return "rnd_shapes" }
@@ -541,7 +541,7 @@ type Shape38 struct {
 	Small     uint16         `orm:"small,notnull,default:7"`
 	Order     int64          `orm:"order"`
 	Address   Place          `orm:"embedded,embeddedprefix:home_"`
-	DeletedAt *time.Time     `orm:"deleted_at,soft_delete"`
+	DeletedAt *time.Time     `orm:"deleted_at,softdelete"`
 }
 
 func (Shape38) TableName() string { return "rnd_shapes" }
@@ -555,7 +555,7 @@ type Shape39 struct {
 	Small     uint64     `orm:"small"`
 	Order     *int64     `orm:"order,index:ix_shape_pair:2:desc"`
 	Home      Place      `orm:"embedded,embeddedprefix:home_"`
-	DeletedAt *time.Time `orm:"deleted_at,soft_delete"`
+	DeletedAt *time.Time `orm:"deleted_at,softdelete"`
 }
 
 func (Shape39) TableName() string { return "rnd_shapes" }

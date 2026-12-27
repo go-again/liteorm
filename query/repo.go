@@ -515,12 +515,12 @@ func (r *Repo[T]) Find(ctx context.Context, preds ...Predicate) ([]T, error) {
 	return Select[T](r.core.sess).Filter(preds...).All(ctx)
 }
 
-// Get fetches the row whose primary key equals the given key, or
+// Get fetches the row whose primary key is key, or
 // liteorm.ErrNoRows. For a composite key, pass one value per key column in
 // declaration order: Get(ctx, tenantID, code).
-func (r *Repo[T]) Get(ctx context.Context, keys ...any) (T, error) {
+func (r *Repo[T]) Get(ctx context.Context, key ...any) (T, error) {
 	var v T
-	err := r.core.get(ctx, &v, keys)
+	err := r.core.get(ctx, &v, key)
 	return v, err
 }
 
@@ -588,11 +588,11 @@ func (r repoCore) update(ctx context.Context, v any) error {
 	return r.execOne(ctx, q, args)
 }
 
-// Delete removes the row whose primary key equals the given key (one value per
+// Delete removes the row whose primary key is key (one value per
 // key column for a composite key). It returns liteorm.ErrNoRows when no row has
 // the key.
-func (r *Repo[T]) Delete(ctx context.Context, keys ...any) error {
-	return r.core.delete(ctx, keys)
+func (r *Repo[T]) Delete(ctx context.Context, key ...any) error {
+	return r.core.delete(ctx, key)
 }
 
 func (r repoCore) delete(ctx context.Context, keys []any) error {

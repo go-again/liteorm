@@ -46,7 +46,7 @@ It is all or nothing on a `*liteorm.DB`: when the rows take more than one `INSER
 
 It does not read primary keys back, nor the defaults that the server computes, so use `Insert` per row when you need each generated id. Constant [defaults](declaring-models.md#zero-values-and-defaults) are stored in the elements of the slice.
 
-Rows that leave the same columns to the server go in together. When they differ, as rows with and without a value for a field tagged `omitzero,default:now()`, or with set and zero keys, each run of alike rows is an `INSERT` of its own, and Postgres's `COPY` isn't used: sort a large slice by that, or set the field in every row. The `orm` counterpart, with hooks and timestamps per row, is [`CreateInBatches`](crud.md#batches-createinbatches-and-findinbatches).
+Rows that leave the same columns to the server go in together. When they differ, as rows with and without a value for a field tagged `omitzero,default:now()`, or with set and zero keys, each run of alike rows is an `INSERT` of its own, and Postgres's `COPY` isn't used: sort a large slice by that, or set the field in every row. The `orm` counterpart, with hooks and timestamps per row, is [`CreateMany`](crud.md#batches-createmany-and-findinbatches).
 
 ```go
 err := repo.InsertMany(ctx, []Product{

@@ -46,7 +46,7 @@ func gormNamesAndCollision(t *testing.T, b Backend) {
 		t.Fatalf("automigrate: %v", err)
 	}
 	columns := func() []string {
-		cols, err := orm.IntrospectColumns(ctx, db, "cf_listeners")
+		cols, err := orm.IntrospectColumnTypes(ctx, db, "cf_listeners")
 		if err != nil {
 			t.Fatal(err)
 		}

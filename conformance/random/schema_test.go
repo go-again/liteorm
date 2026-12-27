@@ -144,7 +144,7 @@ func (s *schema) addFields(t reflect.Type, index []int, path, prefix string, uni
 		}
 		c := column{index: at, field: path + f.Name, typ: f.Type, name: prefix + name,
 			notnull: has("notnull"), pk: has("pk") || f.Name == "ID" && path == "", omitzero: has("omitzero"),
-			created: has("autocreatetime"), updated: has("autoupdatetime"), softDelete: has("soft_delete"),
+			created: has("autocreatetime"), updated: has("autoupdatetime"), softDelete: has("softdelete"),
 			noCreate: has("readonly") || opts["<-"] == "update", noUpdate: has("readonly") || opts["<-"] == "create",
 			noRead: has("writeonly"),
 		}

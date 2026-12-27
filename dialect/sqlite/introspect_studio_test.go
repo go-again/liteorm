@@ -47,9 +47,9 @@ func TestIntrospectTablesAndColumnsFull(t *testing.T) {
 	}
 
 	// Full column metadata
-	cols, err := orm.IntrospectColumnsFull(ctx, db, "is_widgets")
+	cols, err := orm.IntrospectColumns(ctx, db, "is_widgets")
 	if err != nil {
-		t.Fatalf("IntrospectColumnsFull: %v", err)
+		t.Fatalf("IntrospectColumns: %v", err)
 	}
 	by := map[string]orm.ColumnInfo{}
 	for _, c := range cols {

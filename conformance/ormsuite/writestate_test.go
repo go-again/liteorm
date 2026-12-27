@@ -39,27 +39,27 @@ func TestAssociationAppendZeroKeyTarget(t *testing.T) {
 	u := seedUser(t, "assoc-zero", Config{})
 	p := &Pet{Name: "az-p1"}
 	mustCreate(t, p)
-	pets, err := orm.Assoc[User, Pet](DB, "Pets", u)
+	pets, err := orm.AssociationOf[User, Pet](DB, u, "Pets")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := pets.Append(ctx, p, &Pet{Name: "az-unsaved"}); err == nil {
-		t.Error("Append with a zero-key target succeeded")
+	if err := pets.Attach(ctx, p, &Pet{Name: "az-unsaved"}); err == nil {
+		t.Error("Attach with a zero-key target succeeded")
 	}
 	if n, _ := pets.Count(ctx); n != 0 {
-		t.Errorf("has-many Count after a rejected Append = %d, want 0", n)
+		t.Errorf("has-many Count after a rejected Attach = %d, want 0", n)
 	}
 	en := &Language{Code: "az-en", Name: "en"}
 	mustCreate(t, en)
-	langs, err := orm.Assoc[User, Language](DB, "Languages", u)
+	langs, err := orm.AssociationOf[User, Language](DB, u, "Languages")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := langs.Append(ctx, en, &Language{Code: "az-unsaved"}); err == nil {
-		t.Error("many-to-many Append with a zero-key target succeeded")
+	if err := langs.Attach(ctx, en, &Language{Code: "az-unsaved"}); err == nil {
+		t.Error("many-to-many Attach with a zero-key target succeeded")
 	}
 	if n, _ := langs.Count(ctx); n != 0 {
-		t.Errorf("many-to-many Count after a rejected Append = %d, want 0", n)
+		t.Errorf("many-to-many Count after a rejected Attach = %d, want 0", n)
 	}
 }
 
@@ -71,19 +71,19 @@ func TestAssociationAppendZeroKeyOwner(t *testing.T) {
 	u := seedUser(t, "assoc-zero-owner", Config{})
 	p := &Pet{Name: "azo-p1"}
 	mustCreate(t, p)
-	pets, err := orm.Assoc[User, Pet](DB, "Pets", u)
+	pets, err := orm.AssociationOf[User, Pet](DB, u, "Pets")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := pets.Append(ctx, p); err != nil {
+	if err := pets.Attach(ctx, p); err != nil {
 		t.Fatal(err)
 	}
-	unsaved, err := orm.Assoc[User, Pet](DB, "Pets", &User{Name: "azo-unsaved"})
+	unsaved, err := orm.AssociationOf[User, Pet](DB, &User{Name: "azo-unsaved"}, "Pets")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := unsaved.Append(ctx, p); err == nil {
-		t.Error("Append to an unsaved owner succeeded")
+	if err := unsaved.Attach(ctx, p); err == nil {
+		t.Error("Attach to an unsaved owner succeeded")
 	}
 	if err := unsaved.Replace(ctx, p); err == nil {
 		t.Error("Replace on an unsaved owner succeeded")
@@ -93,7 +93,7 @@ func TestAssociationAppendZeroKeyOwner(t *testing.T) {
 	}
 }
 
-// Append leaves the target's nullable foreign key set in memory, so a later
+// Attach leaves the target's nullable foreign key set in memory, so a later
 // Update of the same struct keeps the link.
 func TestAssociationAppendThenUpdateKeepsLink(t *testing.T) {
 	useDB(t)
@@ -102,15 +102,15 @@ func TestAssociationAppendThenUpdateKeepsLink(t *testing.T) {
 	mustCreate(t, p)
 	toy := &Toy{Name: "atu-toy"}
 	mustCreate(t, toy)
-	toys, err := orm.Assoc[Pet, Toy](DB, "Toys", p)
+	toys, err := orm.AssociationOf[Pet, Toy](DB, p, "Toys")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := toys.Append(ctx, toy); err != nil {
+	if err := toys.Attach(ctx, toy); err != nil {
 		t.Fatal(err)
 	}
 	if toy.OwnerID.Int64 != p.ID || !toy.OwnerID.Valid {
-		t.Errorf("OwnerID after Append = %+v, want %d", toy.OwnerID, p.ID)
+		t.Errorf("OwnerID after Attach = %+v, want %d", toy.OwnerID, p.ID)
 	}
 	toy.Name = "atu-renamed"
 	if err := orm.NewRepo[Toy](DB).Update(ctx, toy); err != nil {

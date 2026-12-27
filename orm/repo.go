@@ -43,7 +43,7 @@ type repoCore struct {
 	event      hookEvent // a nil *Event[T], which makes the events of the hooks
 	sess       liteorm.Session
 	scope      deletedScope
-	selectCols []string    // if set, only these columns are written
+	onlyCols   []string    // unless nil, only these columns are written
 	omitCols   []string    // these columns are never written
 	readScopes []readScope // composed onto reads; their conditions onto writes by key
 	preloads   []preload   // the relations that reads load with their rows
@@ -129,26 +129,30 @@ func (r *Repo[T]) OnlyDeleted() *Repo[T] {
 	return v
 }
 
-// Select returns a Repo view whose writes (Create, Update, Save, Upsert,
-// CreateInBatches) touch only the named columns. It scopes writes only:
+// Only returns a Repo view whose writes (Create, Update, Save, Upsert,
+// CreateMany) touch only the named columns. It scopes writes only:
 // reads through the view still load every column, so project a read with
 // query.Select[T] instead. Tokens match a column name or a Go field name; a
-// token that names neither makes the write return an error. An insert also
+// token that names neither makes the write return an error, and so does a call without a
+// column. An insert also
 // writes the caller-assigned primary-key columns, named or not; an
 // auto-increment key is generated as usual. Auto-timestamp fields are stamped
 // in memory but written only when named.
-func (r *Repo[T]) Select(cols ...string) *Repo[T] {
+func (r *Repo[T]) Only(cols ...string) *Repo[T] {
 	v := new(Repo[T])
-	r.core.selecting(&v.core, cols)
+	r.core.only(&v.core, cols)
 	return v
 }
 
-func (r *repoCore) selecting(v *repoCore, cols []string) {
-	r.view(v, func(c *repoCore) { c.selectCols = cols })
+func (r *repoCore) only(v *repoCore, cols []string) {
+	if cols == nil {
+		cols = []string{}
+	}
+	r.view(v, func(c *repoCore) { c.onlyCols = cols })
 }
 
 // Omit returns a Repo view whose writes never touch the named columns (matched
-// by column name or Go field name). Like Select, it scopes writes only: reads
+// by column name or Go field name). Like Only, it scopes writes only: reads
 // still load every column. It also takes the Go name of a relation field, which
 // lets an insert go ahead although it doesn't write what the field holds (see
 // Create). A token that names none of these makes the write return an error.
@@ -163,35 +167,38 @@ func (r *repoCore) operation(rv reflect.Value, cols []string) operation {
 	return newOperation(r.event, r.sess, rv, cols)
 }
 
-// createColumns is the schema's CreateColumns narrowed by any Select/Omit
-// scope; Select keeps the writable primary-key columns. It errors on a Select
+// createColumns is the schema's CreateColumns narrowed by any Only/Omit
+// scope; Only keeps the writable primary-key columns. It errors on an Only
 // or Omit token that names no field of T.
 func (r *repoCore) createColumns(s *Schema) ([]string, error) {
 	return r.scopeColumns(s, s.CreateColumns(), s.PKs)
 }
 
-// updateColumns is the schema's UpdateColumns narrowed by any Select/Omit
-// scope. It errors on a Select or Omit token that names no field of T.
+// updateColumns is the schema's UpdateColumns narrowed by any Only/Omit
+// scope. It errors on an Only or Omit token that names no field of T.
 func (r *repoCore) updateColumns(s *Schema) ([]string, error) {
 	return r.scopeColumns(s, s.UpdateColumns(), nil)
 }
 
 // withoutKeptCounters returns cols, those of an update, without the auto-increment columns
-// that an update of rv leaves as they are unless Select or Updates names them (see
+// that an update of rv leaves as they are unless Only or UpdateOnly names them (see
 // scan.WithoutKeptCounters).
 func (r *repoCore) withoutKeptCounters(s *Schema, rv reflect.Value, cols []string) []string {
 	return scan.WithoutKeptCounters(r.sess.Dialect(), rv, cols, func(col string) bool {
 		return slices.ContainsFunc(s.counters, func(f *Field) bool {
-			return f.Column == col && (slices.Contains(r.selectCols, col) || slices.Contains(r.selectCols, f.GoName))
+			return f.Column == col && (slices.Contains(r.onlyCols, col) || slices.Contains(r.onlyCols, f.GoName))
 		})
 	})
 }
 
-// scopeColumns applies any Select/Omit scope to cols; Select always keeps the
+// scopeColumns applies any Only/Omit scope to cols; Only always keeps the
 // columns of keep.
 func (r *repoCore) scopeColumns(s *Schema, cols []string, keep []*Field) ([]string, error) {
-	if len(r.selectCols) > 0 {
-		sel, err := colSet(s, "Select", r.selectCols)
+	if r.onlyCols != nil {
+		if len(r.onlyCols) == 0 {
+			return nil, fmt.Errorf("orm: Only on %s names no column", s.Type)
+		}
+		sel, err := colSet(s, "Only", r.onlyCols)
 		if err != nil {
 			return nil, err
 		}
@@ -304,7 +311,7 @@ func setAutoTimes(s *Schema, rv reflect.Value, now time.Time, onCreate bool) {
 		if !f.AutoUpdate && !create {
 			continue
 		}
-		fv := allocFieldByIndex(rv, f.Index)
+		fv := allocFieldByIndex(rv, f.GoIndex)
 		if onCreate && !isZeroStamp(fv) {
 			continue
 		}
@@ -413,7 +420,7 @@ func softDeleteArg(f *Field, deletedAt time.Time) any {
 // setSoftDeleted writes rv's soft-delete state in memory: deletedAt marks it
 // deleted, and a zero deletedAt clears the field, marking it live.
 func setSoftDeleted(s *Schema, rv reflect.Value, deletedAt time.Time) {
-	fv := allocFieldByIndex(rv, s.SoftDelete.Index)
+	fv := allocFieldByIndex(rv, s.SoftDelete.GoIndex)
 	if deletedAt.IsZero() {
 		fv.SetZero()
 		return
@@ -455,7 +462,7 @@ func softDeletePredicate(d dialect.Dialect, s *Schema, scope deletedScope, alias
 // belongs-to field that is set while its foreign key is zero. The error comes before
 // any SQL and names the field; after a Before hook that set the field, it comes
 // before the INSERT. Omit(field) inserts the row without it, as does a Select. The
-// rule is the same for Upsert, CreateIfAbsent, CreateInBatches, UpsertInBatches, and Save and
+// rule is the same for Upsert, CreateIfAbsent, CreateMany, UpsertMany, and Save and
 // FirstOrCreate when they insert. CreateWithRelations inserts the related rows too.
 //
 // Nor does an insert look at the conditions of the view: Create on Where("tenant = ?", 1)
@@ -478,7 +485,7 @@ func softDeletePredicate(d dialect.Dialect, s *Schema, scope deletedScope, alias
 // which is an error on SQLite.
 //
 // When T has a hook-synced vector index (see SyncHooks), Create, CreateIfAbsent, Upsert, Update,
-// Updates, Save, Restore, ForceDelete and a hard Delete on a *liteorm.DB run the
+// UpdateOnly, Save, Restore, ForceDelete and a hard Delete on a *liteorm.DB run the
 // hooks, the row's write and the sidecar's in one transaction, which Event.Sess
 // is: a failure in any of them leaves neither written. On a transaction session
 // they run in the caller's transaction.
@@ -535,20 +542,20 @@ func (r *repoCore) insert(ctx context.Context, verb string, s *Schema, rv reflec
 	return true, op.afterCreate(ctx, row)
 }
 
-// Get fetches the row whose primary key equals the given key, or
+// Get fetches the row whose primary key is key, or
 // liteorm.ErrNoRows. The lookup honors the soft-delete scope
 // (IncludeDeleted/OnlyDeleted) and every Where/Filter/Scopes on the Repo view, so
 // a row outside the view is ErrNoRows; the view's OrderBy, Limit and Offset do
 // not apply. For a composite primary key, pass one value per key column, in
 // declaration order: Get(ctx, tenantID, code).
-func (r *Repo[T]) Get(ctx context.Context, keys ...any) (T, error) {
+func (r *Repo[T]) Get(ctx context.Context, key ...any) (T, error) {
 	var v T
-	err := r.core.get(ctx, &v, keys)
+	err := r.core.get(ctx, &v, key)
 	return v, err
 }
 
 // get is Get into the struct that dst points to.
-func (r *repoCore) get(ctx context.Context, dst any, keys []any) error {
+func (r *repoCore) get(ctx context.Context, dst any, key []any) error {
 	s, err := r.schema()
 	if err != nil {
 		return err
@@ -556,14 +563,14 @@ func (r *repoCore) get(ctx context.Context, dst any, keys []any) error {
 	if err := s.requirePK("Get"); err != nil {
 		return err
 	}
-	if len(keys) != len(s.PKs) {
-		return fmt.Errorf("orm: Get on %s needs %d primary-key value(s), got %d", r.model, len(s.PKs), len(keys))
+	if len(key) != len(s.PKs) {
+		return fmt.Errorf("orm: Get on %s needs %d primary-key value(s), got %d", r.model, len(s.PKs), len(key))
 	}
 	q, err := r.rowBuilder(scopeFilter)
 	if err != nil {
 		return err
 	}
-	where, err := keyExprs(r.sess.Dialect(), s, keys)
+	where, err := keyExprs(r.sess.Dialect(), s, key)
 	if err != nil {
 		return err
 	}
@@ -576,28 +583,28 @@ func (r *repoCore) get(ctx context.Context, dst any, keys []any) error {
 	return r.hydrated(ctx, dst)
 }
 
-// GetByKeys fetches the rows whose primary key is one of keys, in a single query
+// GetMany fetches the rows whose primary key is one of keys, in a single query
 // (one per chunk of keys when there are more than one statement can bind) —
 // the batch form of Get, honoring the same scopes (soft-delete scope and every
 // Where/Filter/Scopes on the Repo view, but not its OrderBy, Limit or Offset). It
 // requires a single-column primary key (a clear error on a composite key). Rows
 // come back in no particular order, and a key with no row in the view is simply
 // absent; the slice is empty, not nil, when no key has one.
-func (r *Repo[T]) GetByKeys(ctx context.Context, keys ...any) ([]T, error) {
+func (r *Repo[T]) GetMany(ctx context.Context, keys ...any) ([]T, error) {
 	out := []T{}
-	if err := r.core.getByKeys(ctx, &out, keys); err != nil {
+	if err := r.core.getMany(ctx, &out, keys); err != nil {
 		return nil, err
 	}
 	return out, nil
 }
 
-// getByKeys is GetByKeys into the slice that out points to.
-func (r *repoCore) getByKeys(ctx context.Context, out any, keys []any) error {
+// getMany is GetMany into the slice that out points to.
+func (r *repoCore) getMany(ctx context.Context, out any, keys []any) error {
 	s, err := r.schema()
 	if err != nil {
 		return err
 	}
-	if err := s.requireSinglePK("GetByKeys"); err != nil {
+	if err := s.requireSinglePK("GetMany"); err != nil {
 		return err
 	}
 	if _, err := r.preloadPlan(s); err != nil {
@@ -666,11 +673,11 @@ func (r *repoCore) find(ctx context.Context, out any) error {
 // Update writes v's non-key columns to the row identified by its PK, firing
 // Before/AfterUpdate hooks. It returns liteorm.ErrNoRows when no row of the view, its
 // soft-delete scope and its conditions (see Where), has that key. When there is no column
-// to write (a model made only of primary-key columns, or a Select/Omit that leaves none),
+// to write (a model made only of primary-key columns, or an Only/Omit that leaves none),
 // it writes nothing and succeeds if the view has the row. A nil v is an error.
 //
 // An auto-increment column outside the key keeps the row's value when v doesn't set it, and
-// always on SQL Server, which refuses to change one. Select or Updates write one by its name,
+// always on SQL Server, which refuses to change one. Only and UpdateOnly write one by its name,
 // whatever v holds.
 //
 // After liteorm.ErrNoRows, v keeps what the Before hooks set and the new time in its
@@ -745,7 +752,7 @@ func (r *repoCore) updateRow(ctx context.Context, s *Schema, rv reflect.Value, c
 	}
 	where = append(where, conds...)
 	if len(set) == 0 {
-		// Nothing to write (a model of key columns only, or a Select/Omit that
+		// Nothing to write (a model of key columns only, or an Only/Omit that
 		// leaves no updatable column): the row only has to exist.
 		exists, err := rowExists(ctx, r.sess, s, where)
 		if err != nil {
@@ -816,7 +823,7 @@ func (r *Repo[T]) Delete(ctx context.Context, v *T) error {
 //
 // Conditions are all it takes. A view without any, or with ones that match every row, is
 // refused with query.ErrUnfilteredWrite; Where("1 = 1") deletes every row on purpose. An
-// order, a limit, an offset, Select and Omit are errors, as is a Scope that adds another
+// order, a limit, an offset, Only and Omit are errors, as is a Scope that adds another
 // clause, such as a join. So are OnlyDeleted, and IncludeDeleted on a soft-delete model;
 // query.Delete removes rows for good, whatever their state.
 func (r *Repo[T]) DeleteMatching(ctx context.Context) (int64, error) {
@@ -829,8 +836,8 @@ func (r *repoCore) deleteMatching(ctx context.Context) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	if len(r.selectCols) > 0 || len(r.omitCols) > 0 {
-		return 0, fmt.Errorf("orm: %s on %s takes no Select or Omit: it deletes whole rows", verb, r.model)
+	if r.onlyCols != nil || len(r.omitCols) > 0 {
+		return 0, fmt.Errorf("orm: %s on %s takes no Only or Omit: it deletes whole rows", verb, r.model)
 	}
 	if s.SoftDelete != nil && r.scope != scopeLive {
 		return 0, fmt.Errorf("orm: %s on %s deletes live rows softly, and the view includes deleted ones; use query.Delete to remove rows for good", verb, r.model)

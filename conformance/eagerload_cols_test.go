@@ -188,7 +188,7 @@ func eagerLoadColumnScenarios(t *testing.T, db *liteorm.DB, log *selectLog) {
 	elcCreate(t, db, &tag)
 	comment := ElcComment{PostID: post.ID, Body: "nice"}
 	elcCreate(t, db, &comment)
-	if err := orm.Attach(ctx, db, "Tags", &author, &tag); err != nil {
+	if err := orm.Attach(ctx, db, &author, "Tags", &tag); err != nil {
 		t.Fatal(err)
 	}
 	for _, tbl := range elcTargets {

@@ -14,14 +14,15 @@ import (
 type builderFuncs struct {
 	newSelect func(sess liteorm.Session, t reflect.Type) any
 	rows      func(ctx context.Context, sel any, t reflect.Type) (liteorm.Rows, scan.Mode, error)
+	orderBy   func(sel any, t reflect.Type) ([]string, error)
 }
 
 var builder builderFuncs
 
-// SetBuilder installs the functions NewSelect and Rows call. The query package calls it
+// SetBuilder installs the functions that NewSelect, Rows and OrderBy call. The query package calls it
 // once, when it is initialized.
-func SetBuilder(newSelect func(liteorm.Session, reflect.Type) any, rows func(context.Context, any, reflect.Type) (liteorm.Rows, scan.Mode, error)) {
-	builder = builderFuncs{newSelect, rows}
+func SetBuilder(newSelect func(liteorm.Session, reflect.Type) any, rows func(context.Context, any, reflect.Type) (liteorm.Rows, scan.Mode, error), orderBy func(any, reflect.Type) ([]string, error)) {
+	builder = builderFuncs{newSelect, rows, orderBy}
 }
 
 // NewSelect returns a *query.SelectBuilder[struct{}] that selects the rows of the model t.
@@ -33,3 +34,7 @@ func NewSelect(sess liteorm.Session, t reflect.Type) any { return builder.newSel
 func Rows(ctx context.Context, sel any, t reflect.Type) (liteorm.Rows, scan.Mode, error) {
 	return builder.rows(ctx, sel, t)
 }
+
+// OrderBy returns the terms of the ORDER BY of sel, a *query.SelectBuilder of the model t, as
+// SQL for its session. It panics when t isn't its model.
+func OrderBy(sel any, t reflect.Type) ([]string, error) { return builder.orderBy(sel, t) }

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"liteorm.org/orm"
+	"liteorm.org/query"
 )
 
 type rftOwner struct {
@@ -87,7 +88,7 @@ func TestRelationFieldTypes(t *testing.T) {
 			if err := owners.Create(ctx, &bare); err != nil {
 				t.Fatalf("an owner with empty slices behind pointers: %v", err)
 			}
-			byID := orm.LoadOrderBy("id")
+			byID := orm.LoadOrderBy(query.Asc(query.Col[int64]("id")))
 			got, err := owners.Preload("Pets", byID).Preload("Pets.Toys").Preload("Ptrs", byID).Preload("Deep", byID).Preload("Badge").Preload("Tags").Find(ctx)
 			if err != nil {
 				t.Fatal(err)

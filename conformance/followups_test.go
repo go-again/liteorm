@@ -112,8 +112,8 @@ func TestKeyOnlyModelInsertAllBackends(t *testing.T) {
 				t.Errorf("keys read back: %d then %d, want two increasing keys", first.ID, second.ID)
 			}
 			batch := []*koRow{{}, {}}
-			if err := orm.NewRepo[koRow](b.db).CreateInBatches(ctx, batch, 10); err != nil {
-				t.Fatalf("orm CreateInBatches: %v", err)
+			if err := orm.NewRepo[koRow](b.db).CreateMany(ctx, batch, 10); err != nil {
+				t.Fatalf("orm CreateMany: %v", err)
 			}
 			if batch[0].ID <= second.ID || batch[1].ID <= batch[0].ID {
 				t.Errorf("batch keys %d, %d after %d, want increasing keys", batch[0].ID, batch[1].ID, second.ID)

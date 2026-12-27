@@ -42,8 +42,8 @@ func TestCreateInBatches(t *testing.T) {
 		{Name: "batch-2", Age: 2},
 		{Name: "batch-3", Age: 3},
 	}
-	if err := repo.CreateInBatches(ctx, users, 2); err != nil {
-		t.Fatalf("CreateInBatches: %v", err)
+	if err := repo.CreateMany(ctx, users, 2); err != nil {
+		t.Fatalf("CreateMany: %v", err)
 	}
 	// Generated keys come back only on RETURNING/OUTPUT dialects (not MySQL).
 	if feat := DB.Dialect().Features(); feat.Has(dialect.FeatReturning) || feat.Has(dialect.FeatOutput) {

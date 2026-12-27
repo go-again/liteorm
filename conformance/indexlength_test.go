@@ -71,7 +71,7 @@ type ilxSoft struct {
 	Subject   *string      `gorm:"type:text;uniqueIndex:ilx_subject,length:12"`
 	Sort      string       `gorm:"type:bytes"`
 	Code      string       `gorm:"type:varchar(20)"`
-	DeletedAt sql.NullTime `orm:"deleted_at,soft_delete"`
+	DeletedAt sql.NullTime `orm:"deleted_at,softdelete"`
 }
 
 func (ilxSoft) TableName() string { return "ilx_item" }

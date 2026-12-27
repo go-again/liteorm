@@ -29,7 +29,7 @@ func modelOf(t reflect.Type) *relkey.Model {
 	return modelCache.Get(t, func() *relkey.Model {
 		m := &relkey.Model{Type: t.Name(), Label: t.String()}
 		for _, f := range columnsOnly(t).Fields {
-			m.Fields = append(m.Fields, relkey.Field{GoName: f.GoName, Column: f.Column, Index: f.Index, PK: f.PrimaryKey})
+			m.Fields = append(m.Fields, relkey.Field{GoName: f.GoName, Column: f.Column, Index: f.GoIndex, PK: f.PrimaryKey})
 		}
 		addEmbeds(m, t, nil, "")
 		return m
@@ -110,7 +110,7 @@ func inferRelation(owner reflect.Type, sf reflect.StructField, idx []int, s *Sch
 			return nil, fmt.Errorf("orm: %w", err)
 		}
 		rel := &Relation{
-			GoName: sf.Name, Kind: RelManyToMany, Target: target, Index: idx,
+			GoName: sf.Name, Kind: RelManyToMany, Target: target, GoIndex: idx,
 			OwnerKey: j.Owner.Column, TargetKey: j.Target.Column,
 			JoinTable: table, OwnerFK: j.OwnerFK, TargetFK: j.TargetFK,
 		}
@@ -126,7 +126,7 @@ func inferRelation(owner reflect.Type, sf reflect.StructField, idx []int, s *Sch
 		}
 		return nil, fmt.Errorf("orm: %w", err)
 	}
-	rel := &Relation{GoName: sf.Name, Kind: RelHasMany, Target: target, OwnerKey: k.Referenced.Column, TargetKey: k.ForeignKey.Column, Index: idx, byType: k.ByType}
+	rel := &Relation{GoName: sf.Name, Kind: RelHasMany, Target: target, OwnerKey: k.Referenced.Column, TargetKey: k.ForeignKey.Column, GoIndex: idx, byType: k.ByType}
 	switch k.Kind {
 	case relkey.HasOne:
 		rel.Kind = RelHasOne
@@ -190,8 +190,8 @@ func checkKeyCodecs(s *Schema, rel *Relation) error {
 // relation: the target carries <name>_id + <name>_type columns, and loads/writes
 // constrain the type column to a constant (the owner's table name by default) so
 // one table can be owned by several owner types — gorm's `polymorphic:Owner`. The
-// id/type columns are overridable (polymorphicId / polymorphicType) and the
-// constant via polymorphicValue. A missing column on the target is a hard error
+// id/type columns are overridable (polymorphicid / polymorphictype) and the
+// constant via polymorphicvalue. A missing column on the target is a hard error
 // naming both. The inverse direction (target.Owner resolving back to one of
 // several owner types) is out of scope — see the associations guide.
 func inferPolymorphic(r *relkey.Relation, target reflect.Type, ownerTable string, spec polymorphic) (*Relation, error) {
@@ -210,22 +210,22 @@ func inferPolymorphic(r *relkey.Relation, target reflect.Type, ownerTable string
 		}
 		return f.Column, cands, nil
 	}
-	idCol, idCands, err := column(spec.idCol, "ID", "polymorphic id column", "polymorphicId")
+	idCol, idCands, err := column(spec.idCol, "ID", "polymorphic id column", "polymorphicid")
 	if err != nil {
 		return nil, err
 	}
-	typeCol, typeCands, err := column(spec.typeCol, "Type", "polymorphic type column", "polymorphicType")
+	typeCol, typeCands, err := column(spec.typeCol, "Type", "polymorphic type column", "polymorphictype")
 	if err != nil {
 		return nil, err
 	}
 	var missing, fix []string
 	if idCol == "" {
 		missing = append(missing, "an id column "+relkey.Quoted(idCands))
-		fix = append(fix, "polymorphicId")
+		fix = append(fix, "polymorphicid")
 	}
 	if typeCol == "" {
 		missing = append(missing, "a type column "+relkey.Quoted(typeCands))
-		fix = append(fix, "polymorphicType")
+		fix = append(fix, "polymorphictype")
 	}
 	if len(missing) > 0 {
 		pronoun := "it"
@@ -246,7 +246,7 @@ func inferPolymorphic(r *relkey.Relation, target reflect.Type, ownerTable string
 		GoName: r.Name, Kind: kind, Target: target,
 		OwnerKey: ownerKey.Column, TargetKey: idCol,
 		PolymorphicType: typeCol, PolymorphicValue: cmp.Or(spec.value, ownerTable),
-		Index: r.Index,
+		GoIndex: r.Index,
 	}, nil
 }
 
@@ -272,9 +272,9 @@ type polymorphic struct{ name, idCol, typeCol, value string }
 
 // polymorphicSpec reads a polymorphic relation from a field's options.
 // `polymorphic:Owner` declares that the target carries owner_id + owner_type
-// columns (derived from the "Owner" prefix); polymorphicId / polymorphicType
+// columns (derived from the "Owner" prefix); polymorphicid / polymorphictype
 // override those column names, and need no polymorphic: beside them when both are given;
-// polymorphicValue overrides the constant written to the type column. It returns ok=false
+// polymorphicvalue overrides the constant written to the type column. It returns ok=false
 // when the field is not polymorphic.
 func polymorphicSpec(opts map[scan.OptKey]string) (p polymorphic, ok bool) {
 	p = polymorphic{opts[scan.OptPolymorphic], opts[scan.OptPolymorphicID], opts[scan.OptPolymorphicType], opts[scan.OptPolymorphicValue]}
@@ -284,16 +284,16 @@ func polymorphicSpec(opts map[scan.OptKey]string) (p polymorphic, ok bool) {
 // checkRelations returns an error when inserting v would silently leave out what one
 // of its relation fields holds: the rows of a has-many, has-one or many-to-many, or a
 // belongs-to whose foreign key is zero. A field named in Omit is left out on purpose,
-// and under Select so is every relation. verb names the write.
+// and under Only so is every relation. verb names the write.
 func (r *repoCore) checkRelations(verb string, s *Schema, rv reflect.Value) error {
-	if len(s.relations) == 0 || len(r.selectCols) > 0 {
+	if len(s.relations) == 0 || r.onlyCols != nil {
 		return nil
 	}
 	for _, rel := range s.relations {
 		if slices.Contains(r.omitCols, rel.GoName) {
 			continue
 		}
-		fv, err := rv.FieldByIndexErr(rel.Index)
+		fv, err := rv.FieldByIndexErr(rel.GoIndex)
 		if err != nil || !holdsRelated(fv) { // an error: inside a nil embedded pointer
 			continue
 		}
@@ -332,7 +332,7 @@ func pointed(v reflect.Value) reflect.Value {
 // zeroKey reports whether the key field f of the model value rv is zero, or a pointer
 // that is nil or points to zero.
 func zeroKey(rv reflect.Value, f *Field) bool {
-	fv, err := rv.FieldByIndexErr(f.Index)
+	fv, err := rv.FieldByIndexErr(f.GoIndex)
 	if err != nil {
 		return true
 	}

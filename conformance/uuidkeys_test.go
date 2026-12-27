@@ -62,7 +62,7 @@ func TestUUIDKeyLetterCase(t *testing.T) {
 	if err := orm.NewRepo[uuidItem](db).Create(ctx, &uuidItem{OwnerID: owner.ID}); err != nil {
 		t.Fatal(err)
 	}
-	if err := orm.Attach(ctx, db, "Tags", &owner, &tag); err != nil {
+	if err := orm.Attach(ctx, db, &owner, "Tags", &tag); err != nil {
 		t.Fatal(err)
 	}
 	owners := []uuidOwner{owner}

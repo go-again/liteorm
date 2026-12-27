@@ -37,41 +37,41 @@ func TestAssociationNilOwnerOrTarget(t *testing.T) {
 		run  func(*recordSession) error
 	}{
 		{"Detach nil owner", "nil *orm.elAuthor", func(s *recordSession) error {
-			return Detach[elAuthor, elTag](ctx, s, "Tags", nil, &elTag{ID: 1})
+			return Detach[elAuthor, elTag](ctx, s, nil, "Tags", &elTag{ID: 1})
 		}},
 		{"Detach nil target", "target 1 is a nil *orm.elTag", func(s *recordSession) error {
-			return Detach(ctx, s, "Tags", owner, &elTag{ID: 1}, nil)
+			return Detach(ctx, s, owner, "Tags", &elTag{ID: 1}, nil)
 		}},
 		{"Delete nil owner", "nil *orm.elAuthor", func(s *recordSession) error {
-			a, err := Assoc[elAuthor, elPost](s, "Posts", nil)
+			a, err := AssociationOf[elAuthor, elPost](s, nil, "Posts")
 			if err != nil {
 				return err
 			}
-			return a.Delete(ctx, &elPost{ID: 1})
+			return a.Detach(ctx, &elPost{ID: 1})
 		}},
 		{"Delete nil target", "target 0 is a nil *orm.elPost", func(s *recordSession) error {
-			a, err := Assoc[elAuthor, elPost](s, "Posts", owner)
+			a, err := AssociationOf[elAuthor, elPost](s, owner, "Posts")
 			if err != nil {
 				return err
 			}
-			return a.Delete(ctx, nil)
+			return a.Detach(ctx, nil)
 		}},
 		{"Delete m2m nil target", "target 0 is a nil *orm.elTag", func(s *recordSession) error {
-			a, err := Assoc[elAuthor, elTag](s, "Tags", owner)
+			a, err := AssociationOf[elAuthor, elTag](s, owner, "Tags")
 			if err != nil {
 				return err
 			}
-			return a.Delete(ctx, nil)
+			return a.Detach(ctx, nil)
 		}},
 		{"Clear nil owner", "nil *orm.elAuthor", func(s *recordSession) error {
-			a, err := Assoc[elAuthor, elPost](s, "Posts", nil)
+			a, err := AssociationOf[elAuthor, elPost](s, nil, "Posts")
 			if err != nil {
 				return err
 			}
 			return a.Clear(ctx)
 		}},
 		{"Count nil owner", "nil *orm.elAuthor", func(s *recordSession) error {
-			a, err := Assoc[elAuthor, elTag](s, "Tags", nil)
+			a, err := AssociationOf[elAuthor, elTag](s, nil, "Tags")
 			if err != nil {
 				return err
 			}

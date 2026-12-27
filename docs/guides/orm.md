@@ -24,7 +24,7 @@ type Post struct {
 	Views     int64
 	CreatedAt time.Time    `orm:"created_at,autocreatetime"`
 	UpdatedAt time.Time    `orm:"updated_at,autoupdatetime"`
-	DeletedAt sql.NullTime `orm:"deleted_at,soft_delete"`
+	DeletedAt sql.NullTime `orm:"deleted_at,softdelete"`
 }
 
 func (Post) TableName() string { return "posts" }
@@ -59,10 +59,10 @@ got, err := posts.Get(ctx, p.ID)   // by primary key → liteorm.ErrNoRows when 
 p.Views = 42
 err = posts.Update(ctx, &p)
 
-err = posts.Delete(ctx, &p)    // soft delete if the model has a soft_delete column, else hard
+err = posts.Delete(ctx, &p)    // soft delete if the model has a softdelete column, else hard
 ```
 
-The full verb set — `Save`, `Upsert`, `FirstOrCreate`/`FirstOrInit`, `Updates`, `Select`/`Omit`, batches, and filtered reads — is in [CRUD with the Repo](crud.md).
+The full verb set — `Save`, `Upsert`, `FirstOrCreate`/`FirstOrInit`, `UpdateOnly`, `Only`/`Omit`, batches, and filtered reads — is in [CRUD with the Repo](crud.md).
 
 ## Where to next
 

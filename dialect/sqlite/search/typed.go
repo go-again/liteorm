@@ -330,7 +330,7 @@ func scoredKeys(s []Scored) []scoredKey {
 
 // loadHits hydrates each scored key's model through the orm Repo (so soft-deleted
 // rows are excluded and scopes apply), preserving rank order; missing rows are
-// skipped. It fetches every hit in ONE query via GetByKeys rather than one Get per
+// skipped. It fetches every hit in ONE query via GetMany rather than one Get per
 // key — over a remote quicSQL session the per-key form is k network round-trips.
 // Keys are int64 or string.
 func loadHits[T any](ctx context.Context, sess liteorm.Session, items []scoredKey) ([]Hit[T], error) {
@@ -341,7 +341,7 @@ func loadHits[T any](ctx context.Context, sess liteorm.Session, items []scoredKe
 	for i, it := range items {
 		keys[i] = it.key
 	}
-	rows, err := orm.NewRepo[T](sess).GetByKeys(ctx, keys...)
+	rows, err := orm.NewRepo[T](sess).GetMany(ctx, keys...)
 	if err != nil {
 		return nil, err
 	}

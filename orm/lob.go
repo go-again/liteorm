@@ -81,7 +81,7 @@ func (c Compression) String() string {
 type LOBField struct {
 	GoName      string      // the Go field name
 	Column      string      // the base-table column holding the object id
-	Index       []int       // the field's index path in the model struct
+	GoIndex     []int       // the field's index path in the model struct
 	ChunkSize   int         // 0 = backend default
 	Compression Compression // CompressionNone = store raw (default)
 	Dedup       bool        // content-addressed block deduplication for the store
@@ -152,7 +152,7 @@ func checkLOBOverrides(cfg migrateConfig, s *Schema) error {
 // resolved column name from the schema.
 func resolveLOBFields(t reflect.Type, s *Schema) error {
 	for _, f := range s.Fields {
-		sf := t.FieldByIndex(f.Index)
+		sf := t.FieldByIndex(f.GoIndex)
 		if sf.Type != lobType {
 			continue
 		}
@@ -160,7 +160,7 @@ func resolveLOBFields(t reflect.Type, s *Schema) error {
 		if err != nil {
 			return err
 		}
-		lf.Column, lf.Index = f.Column, f.Index
+		lf.Column, lf.GoIndex = f.Column, f.GoIndex
 		s.LOBFields = append(s.LOBFields, lf)
 	}
 	return nil

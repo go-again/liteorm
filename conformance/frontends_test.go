@@ -223,7 +223,7 @@ func feRun[T any](t *testing.T, name string, b liveDB, c feCase[T]) {
 		}},
 		{"many", false, true, [2]feWrite[T]{
 			func(s liteorm.Session, vs []T) error {
-				return orm.NewRepo[T](s).CreateInBatches(ctx, fePointers(vs), 0)
+				return orm.NewRepo[T](s).CreateMany(ctx, fePointers(vs), 0)
 			},
 			func(s liteorm.Session, vs []T) error { return query.NewRepo[T](s).InsertMany(ctx, vs) },
 		}},
@@ -233,7 +233,7 @@ func feRun[T any](t *testing.T, name string, b liveDB, c feCase[T]) {
 		}},
 		{"upsert many", true, true, [2]feWrite[T]{
 			func(s liteorm.Session, vs []T) error {
-				return orm.NewRepo[T](s).UpsertInBatches(ctx, fePointers(vs), oc, 0)
+				return orm.NewRepo[T](s).UpsertMany(ctx, fePointers(vs), 0, oc)
 			},
 			func(s liteorm.Session, vs []T) error { return query.NewRepo[T](s).UpsertMany(ctx, vs, oc) },
 		}},

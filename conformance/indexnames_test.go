@@ -57,7 +57,7 @@ func (ixnBoth) TableName() string { return "ixn_both" }
 type ixnBothSoft struct {
 	ID        int64
 	Code      string       `orm:"code,unique,index"`
-	DeletedAt sql.NullTime `orm:"deleted_at,soft_delete"`
+	DeletedAt sql.NullTime `orm:"deleted_at,softdelete"`
 }
 
 func (ixnBothSoft) TableName() string { return "ixn_both_soft" }

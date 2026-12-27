@@ -79,7 +79,7 @@ func TestNameTooLongForTheDatabase(t *testing.T) {
 						t.Errorf("%T: %v", model, err)
 					}
 				}
-				if cols, err := orm.IntrospectColumns(ctx, b.db, table); cuts && len(cols) > 0 {
+				if cols, err := orm.IntrospectColumnTypes(ctx, b.db, table); cuts && len(cols) > 0 {
 					t.Errorf("%s was made: %v, %v", table, cols, err)
 				}
 			}

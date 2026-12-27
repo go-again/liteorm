@@ -96,12 +96,12 @@ func TestPreload(t *testing.T) {
 				must(orm.NewRepo[plGroup](b.db).Create(ctx, &g))
 				must(orm.NewRepo[plClaim](b.db).Create(ctx, &plClaim{GroupID: g.ID, Name: "live"}))
 				must(orm.NewRepo[plClaim](b.db).Create(ctx, &plClaim{GroupID: g.ID, Name: "gone", DeletedAt: &now}))
-				must(orm.Attach(ctx, b.db, "Users", &g, &users[0], &users[1]))
+				must(orm.Attach(ctx, b.db, &g, "Users", &users[0], &users[1]))
 				ids = append(ids, g.ID)
 			}
 			id := query.Col[int64]("id")
 			repo := orm.NewRepo[plGroup](b.db)
-			full := repo.Preload("Owner").Preload("Claims").Preload("Users", orm.LoadOrderBy("pl_users.name"))
+			full := repo.Preload("Owner").Preload("Claims").Preload("Users", orm.LoadOrderBy(query.RawOrderTerm("pl_users.name")))
 			finished := func(what string, g plGroup, err error) {
 				t.Helper()
 				if err != nil {
@@ -127,9 +127,9 @@ func TestPreload(t *testing.T) {
 			all, err := full.OrderBy(query.Asc(id)).Find(ctx)
 			must(err)
 			queries("Find", 4)
-			some, err := full.GetByKeys(ctx, ids[0], ids[2])
+			some, err := full.GetMany(ctx, ids[0], ids[2])
 			must(err)
-			queries("GetByKeys", 4)
+			queries("GetMany", 4)
 			var batches []plGroup
 			must(full.FindInBatches(ctx, 2, func(rows []plGroup) error { batches = append(batches, rows...); return nil }))
 			queries("FindInBatches", 8)
@@ -209,7 +209,7 @@ func TestPreload(t *testing.T) {
 				_, find := bad.Find(ctx)
 				_, first := bad.First(ctx)
 				_, get := bad.Get(ctx, ids[0])
-				_, keys := bad.GetByKeys(ctx)
+				_, keys := bad.GetMany(ctx)
 				_, create := bad.FirstOrCreate(ctx, &plGroup{Name: "no"}, one)
 				batch := bad.FindInBatches(ctx, 1, func([]plGroup) error { return nil })
 				for i, err := range []error{find, first, get, keys, create, batch} {

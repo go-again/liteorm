@@ -163,10 +163,10 @@ func TestGeneratedPartOfKey(t *testing.T) {
 				return []*gpEdition{{Lang: "x", Code: "a"}, {Lang: "x", Code: "b", Hits: 9}, {ID: 9000, Lang: "x", Code: "c"}, {ID: 9000, Lang: "y", Code: "d"}, {ID: 9000, Lang: "z", Code: "e", Hits: 8}, {Lang: "x", Code: "f"}}
 			}
 			batches := map[string]func([]*gpEdition) error{
-				"orm.CreateInBatches":      func(vs []*gpEdition) error { return editions.CreateInBatches(ctx, vs, 0) },
-				"orm.CreateInBatches of 2": func(vs []*gpEdition) error { return editions.CreateInBatches(ctx, vs, 2) },
-				"orm.UpsertInBatches": func(vs []*gpEdition) error {
-					return editions.UpsertInBatches(ctx, vs, query.OnConflict("code"), 0)
+				"orm.CreateMany":      func(vs []*gpEdition) error { return editions.CreateMany(ctx, vs, 0) },
+				"orm.CreateMany of 2": func(vs []*gpEdition) error { return editions.CreateMany(ctx, vs, 2) },
+				"orm.UpsertMany": func(vs []*gpEdition) error {
+					return editions.UpsertMany(ctx, vs, 0, query.OnConflict("code"))
 				},
 				"query.InsertMany": func(vs []*gpEdition) error { return explicit.InsertMany(ctx, gpValues(vs)) },
 				"query.UpsertMany": func(vs []*gpEdition) error {
@@ -288,17 +288,17 @@ func TestUncountedPartOfKey(t *testing.T) {
 						_, err := editions.CreateIfAbsent(ctx, &gpEdition{Lang: "c", Code: "c"}, "code")
 						return err
 					},
-					"CreateInBatches": func() error {
-						return editions.CreateInBatches(ctx, []*gpEdition{{Lang: "d", Code: "d"}, {Lang: "e", Code: "e"}}, 0)
+					"CreateMany": func() error {
+						return editions.CreateMany(ctx, []*gpEdition{{Lang: "d", Code: "d"}, {Lang: "e", Code: "e"}}, 0)
 					},
-					"UpsertInBatches": func() error {
-						return editions.UpsertInBatches(ctx, []*gpEdition{{Lang: "f", Code: "f"}, {Lang: "g", Code: "g"}}, query.OnConflict("code"), 0)
+					"UpsertMany": func() error {
+						return editions.UpsertMany(ctx, []*gpEdition{{Lang: "f", Code: "f"}, {Lang: "g", Code: "g"}}, 0, query.OnConflict("code"))
 					},
 					"Insert": func() error { return explicit.Insert(ctx, &gpEdition{Lang: "h", Code: "h"}) },
 					"InsertMany": func() error {
 						return explicit.InsertMany(ctx, []gpEdition{{Lang: "i", Code: "i"}, {Lang: "j", Code: "j"}})
 					},
-					"UpsertMany": func() error {
+					"UpsertMany of query": func() error {
 						return explicit.UpsertMany(ctx, []gpEdition{{Lang: "k", Code: "k"}, {Lang: "l", Code: "l"}}, query.OnConflict("code"))
 					},
 				} {

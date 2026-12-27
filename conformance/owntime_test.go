@@ -52,7 +52,7 @@ type otRow struct {
 	CreatedAt otMoment  `orm:"created_at,autocreatetime"`
 	UpdatedAt *otMoment `orm:"updated_at,autoupdatetime"`
 	Day       otDay     `orm:"day,size:20,autoupdatetime"`
-	DeletedAt *otDay    `orm:"deleted_at,size:20,soft_delete"`
+	DeletedAt *otDay    `orm:"deleted_at,size:20,softdelete"`
 }
 
 func (otRow) TableName() string { return "ot_rows" }
@@ -96,10 +96,10 @@ func TestStampOwnTimeTypes(t *testing.T) {
 				t.Errorf("the struct holds %v, want %v", time.Time(one.CreatedAt), now)
 			}
 			check("Create", "one", now, now, "")
-			if err := rows.CreateInBatches(ctx, []*otRow{{Name: "two"}, {Name: "three"}}, 1); err != nil {
+			if err := rows.CreateMany(ctx, []*otRow{{Name: "two"}, {Name: "three"}}, 1); err != nil {
 				t.Fatal(err)
 			}
-			check("CreateInBatches", "three", now, now, "")
+			check("CreateMany", "three", now, now, "")
 
 			now = now.Add(24 * time.Hour)
 			if err := rows.Update(ctx, one); err != nil {

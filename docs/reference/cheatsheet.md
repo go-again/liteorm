@@ -58,7 +58,7 @@ type Post struct {
 	Meta      Meta         `orm:"meta,codec:json"`        // a struct, slice or map stored in one column
 	CreatedAt time.Time    `orm:"created_at,autocreatetime"`
 	StartsAt  time.Time    `orm:"starts_at,tz:America/Chicago"` // the column holds Chicago's local time
-	DeletedAt sql.NullTime `orm:"deleted_at,soft_delete"`
+	DeletedAt sql.NullTime `orm:"deleted_at,softdelete"`
 	Comments  []Comment                                   // has-many through comments.post_id
 }
 
@@ -73,28 +73,28 @@ Every tag option is in [the tag grammar](../guides/declaring-models.md#the-tag-g
 
 | Group | Methods |
 | --- | --- |
-| Create | `Create` · `CreateInBatches(vs, n)` · `CreateWithRelations(v)` (with the rows in its has-many, has-one and many-to-many fields) |
-| Insert-or-update | `Save` (by identity) · `Upsert(v, query.OnConflict(...).DoUpdate(...))` or `.DoNothing()` or `.Set(assignments...)`, with `.Filter(preds...)` only a row that meets them, else `ErrNoRows` (not MySQL/MariaDB) · `UpsertInBatches(vs, oc, n)` · `CreateIfAbsent(v, "user_id", "client_id")` (→ `created`, exact for callers at the same time) · `CreateInBatchesIfAbsent(vs, n, "slug")` (→ how many it stored) · `FirstOrCreate(v, conds...)` · `FirstOrInit(v, conds...)` (no write) |
-| Read by key | `Get(keys...)` (→ `ErrNoRows`) · `GetByKeys(keys...)` (batch, single-PK) |
+| Create | `Create` · `CreateMany(vs, n)` · `CreateWithRelations(v)` (with the rows in its has-many, has-one and many-to-many fields) |
+| Insert-or-update | `Save` (by identity) · `Upsert(v, query.OnConflict(...).DoUpdate(...))` or `.DoNothing()` or `.Set(assignments...)`, with `.Filter(preds...)` only a row that meets them, else `ErrNoRows` (not MySQL/MariaDB) · `UpsertMany(vs, n, oc)` · `CreateIfAbsent(v, "user_id", "client_id")` (→ `created`, exact for callers at the same time) · `CreateManyIfAbsent(vs, n, "slug")` (→ how many it stored) · `FirstOrCreate(v, conds...)` · `FirstOrInit(v, conds...)` (no write) |
+| Read by key | `Get(key...)` (→ `ErrNoRows`) · `GetMany(keys...)` (batch, single-PK) |
 | Read (scoped) | `Find` · `First` · `Count` · `Exists` · `FindInBatches(n, fn)` |
 | Read scopes (chain, return a view) | `Where` · `Filter(preds...)` · `OrderBy(query.Asc/Desc/RawOrderTerm)` · `Limit` · `Offset` · `Scopes(...)` · `IncludeDeleted` · `OnlyDeleted` |
-| Update | `Update` · `Updates(v, cols...)` (partial) |
+| Update | `Update` · `UpdateOnly(v, cols...)` (partial) |
 | Delete | `Delete` · `Where(...).DeleteMatching(ctx)` (every matching row, soft if the model is, no hooks) · `ForceDelete` · `Restore` (un-soft-delete) |
-| Write scoping (return a view) | `Select(cols...)` · `Omit(cols...)` |
+| Write scoping (return a view) | `Only(cols...)` · `Omit(cols...)` |
 
-Keyed `Update`/`Updates`/`Save`/`Delete`/`ForceDelete`/`Restore` stay in the view: they add the conditions of `Where`/`Filter`/`Scopes` to the key, return `liteorm.ErrNoRows` when no row matches, and refuse a view with an order, limit or other clause. Inserts ignore the conditions; an `Upsert` that can update (not `DoNothing`) is an error on a view that has any. `Create`/`Update`/`Delete` fire [hooks](../guides/hooks.md).
+Keyed `Update`/`UpdateOnly`/`Save`/`Delete`/`ForceDelete`/`Restore` stay in the view: they add the conditions of `Where`/`Filter`/`Scopes` to the key, return `liteorm.ErrNoRows` when no row matches, and refuse a view with an order, limit or other clause. Inserts ignore the conditions; an `Upsert` that can update (not `DoNothing`) is an error on a view that has any. `Create`/`Update`/`Delete` fire [hooks](../guides/hooks.md).
 
 ## Associations (orm)
 
-`repo.Preload("Field", opts...).Preload("A.B").Get(ctx, id)` — rows with their relations, one more query for each; before `Find`, `First`, `Get`, `GetByKeys`, `FindInBatches`, `FirstOrCreate`, `FirstOrInit`. For rows you have:
+`repo.Preload("Field", opts...).Preload("A.B").Get(ctx, id)` — rows with their relations, one more query for each; before `Find`, `First`, `Get`, `GetMany`, `FindInBatches`, `FirstOrCreate`, `FirstOrInit`. For rows you have:
 
-`orm.Load[P, C](ctx, sess, parents, "Field", opts...)` — one batched query, N+1-safe; a to-many field without rows becomes an empty, non-nil slice; `opts`: `LoadWhere("...", args...)`, `LoadOrderBy("...")`, `LoadIncludeDeleted()` (soft-deleted related rows are skipped otherwise). Nested: `orm.LoadPath[P](ctx, sess, roots, "A.B", opts...)` or `orm.NewPreloader[P](sess).With("A").With("B.C", opts...).Load(ctx, roots)`, `LoadOne(ctx, &root)` for one row; an order or filter applies to the path's last level. Write the non-owner side with `rel, err := orm.Assoc[P, C](sess, "Field", &owner)` → `rel.Append`/`Delete`/`Replace`/`Clear`/`Count`; m2m primitives `orm.Attach`/`orm.Detach`. See [Associations](../guides/associations.md).
+`orm.Load[P, C](ctx, sess, parents, "Field", opts...)` — one batched query, N+1-safe; a to-many field without rows becomes an empty, non-nil slice; `opts`: `LoadWhere("...", args...)`, `LoadOrderBy(query.Asc(col))`, `LoadIncludeDeleted()` (soft-deleted related rows are skipped otherwise). Nested: `orm.LoadPath[P](ctx, sess, roots, "A.B", opts...)` or `orm.NewPreloader[P](sess).With("A").With("B.C", opts...).Load(ctx, roots)`, `LoadOne(ctx, &root)` for one row; an order or filter applies to the path's last level. Write the non-owner side with `rel, err := orm.AssociationOf[P, C](sess, &owner, "Field")` → `rel.Attach`/`Detach`/`Replace`/`Clear`/`Count`; m2m primitives `orm.Attach`/`orm.Detach`. See [Associations](../guides/associations.md).
 
 ## Schema & migrations
 
 ```go
 orm.AutoMigrate[T](ctx, sess, orm.WithForeignKeys())   // one model (opt-in FK constraints)
-// `orm:"fk:user_id,onDelete:cascade"` on a relation field: one constraint, with its action
+// `orm:"fk:user_id,ondelete:cascade"` on a relation field: one constraint, with its action
 orm.AutoMigrateAll(ctx, sess, []any{A{}, B{}, C{}})    // a whole set, in argument order (referenced tables first); options follow the models
 orm.AutoMigrateAll(ctx, sess, models, orm.WithMissingForeignKeys())        // add the foreign keys that existing tables lack (not on SQLite; default: left, with a warning)
 orm.AutoMigrateAll(ctx, sess, models, orm.WithReplaceChangedIndexes())     // replace live indexes that differ from the model's (default: left, with a warning)
@@ -106,7 +106,7 @@ Unique indexes of a soft-delete model cover live rows only, so a deleted row fre
 
 Naming: `orm.UseNamingStrategy(orm.GormNaming)` (default `orm.NativeNaming`) is for opening a database gorm created; a field carrying a `gorm:` tag takes gorm's column name whatever the setting (see [Conventions](../guides/conventions.md#column-naming)). `AutoMigrate` refuses to add a column that is another naming of an existing one. The first `orm:"..."` tag token is the column name (`orm:",pk"`, not `orm:"pk"`; `orm:"column:index"` for a name that is also an option).
 
-Reviewable changes: `orm.Diff[T]` → `Changes{Added, Removed, Changed, AddedIndexes, ChangedIndexes, RemovedIndexes}`; `orm.GenerateMigration[T]` → up/down SQL (executes nothing). Introspect: `orm.IntrospectColumns` / `IntrospectColumnsFull` / `IntrospectIndexes` / `IntrospectForeignKeys` / `IntrospectTables`. Runner — `migrate.New(sess)` → `Up`/`UpTo`/`Rollback`/`DownTo`/`Status`/`Version`/`Force`; `migrate.Load(fs.FS)`; `migrate.WritePair(dir, ver, name, up, down)` (never overwrites a file). See [Migrations](../guides/migrations.md).
+Reviewable changes: `orm.Diff[T]` → `Changes{Added, Removed, Changed, AddedIndexes, ChangedIndexes, RemovedIndexes}`; `orm.GenerateMigration[T]` → up/down SQL (executes nothing). Introspect: `orm.IntrospectColumnTypes` / `IntrospectColumns` / `IntrospectAllColumns` / `IntrospectIndexes` / `IntrospectAllForeignKeys` / `IntrospectTables`. Runner — `migrate.New(sess)` → `Up`/`UpTo`/`Rollback`/`DownTo`/`Status`/`Version`/`Force`; `migrate.Load(fs.FS)`; `migrate.WritePair(dir, ver, name, up, down)` (never overwrites a file). See [Migrations](../guides/migrations.md).
 
 ## `query` — the explicit builder
 

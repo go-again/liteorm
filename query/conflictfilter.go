@@ -39,7 +39,7 @@ import (
 // These are errors before anything runs: Filter with DoNothing, which updates no row; a
 // Filter without a condition, or whose conditions every row meets, which matches
 // ErrUnfilteredWrite; Filter in an upsert of several rows, UpsertMany or orm's
-// UpsertInBatches, which couldn't say which of them it left out; and Filter on MySQL and
+// UpsertMany, which couldn't say which of them it left out; and Filter on MySQL and
 // MariaDB, whose ON DUPLICATE KEY UPDATE has no conditions, which matches
 // liteorm.ErrUnsupported. There, and in code for every backend, use InsertIfAbsent, and
 // an Update with the conditions when it returns false.

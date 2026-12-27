@@ -11,7 +11,7 @@ import (
 
 type sjDoc struct {
 	ID        int64
-	DeletedAt *time.Time `orm:"deleted_at,soft_delete" json:"deleted_at"`
+	DeletedAt *time.Time `orm:"deleted_at,softdelete" json:"deleted_at"`
 }
 
 func (sjDoc) TableName() string { return "sj_docs" }

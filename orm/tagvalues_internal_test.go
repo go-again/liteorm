@@ -103,7 +103,7 @@ func TestFlagOptionValues(t *testing.T) {
 		{"readonly", reflect.TypeFor[string](), func(f *Field) bool { return !f.Writable }},
 		{"writeonly", reflect.TypeFor[string](), func(f *Field) bool { return !f.Readable }},
 		{"nomigrate", reflect.TypeFor[string](), func(f *Field) bool { return f.NoMigrate }},
-		{"soft_delete", reflect.TypeFor[*time.Time](), func(f *Field) bool { return f.SoftDelete }},
+		{"softdelete", reflect.TypeFor[*time.Time](), func(f *Field) bool { return f.SoftDelete }},
 	}
 	for _, fl := range flags {
 		for suffix, want := range map[string]bool{"": true, ":true": true, ":1": true, ":false": false, ":FALSE": false, ": false ": false, ":0": false, ":off": false, ":no": false} {

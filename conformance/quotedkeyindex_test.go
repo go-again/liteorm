@@ -17,7 +17,7 @@ import (
 type quotedKeyItem struct {
 	ID        int64
 	Code      string       `orm:"it's\\code,unique"`
-	DeletedAt sql.NullTime `orm:"gone\\at's,soft_delete"`
+	DeletedAt sql.NullTime `orm:"gone\\at's,softdelete"`
 }
 
 func (quotedKeyItem) TableName() string { return "quoted_key_items" }

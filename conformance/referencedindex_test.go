@@ -98,7 +98,7 @@ func TestReplaceReferencedIndex(t *testing.T) {
 					if !reflect.DeepEqual(after, before) {
 						t.Errorf("the refused call changed the indexes: %+v -> %+v", before, after)
 					}
-					if cols, err := orm.IntrospectColumns(ctx, db, "rix_parent"); err != nil || len(cols) != 4 {
+					if cols, err := orm.IntrospectColumnTypes(ctx, db, "rix_parent"); err != nil || len(cols) != 4 {
 						t.Errorf("the refused call changed the columns: %+v, %v", cols, err)
 					}
 					runMigrationSQL(t, db, up) // what is left to run runs

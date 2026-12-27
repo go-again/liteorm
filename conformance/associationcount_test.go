@@ -19,7 +19,7 @@ func (ascTag) TableName() string { return "asc_tags" }
 type ascMark struct {
 	ID        int64
 	Name      string
-	DeletedAt sql.NullTime `orm:"deleted_at,soft_delete"`
+	DeletedAt sql.NullTime `orm:"deleted_at,softdelete"`
 }
 
 func (ascMark) TableName() string { return "asc_marks" }
@@ -71,7 +71,7 @@ func TestAssociationCountAgreesWithLoad(t *testing.T) {
 					}
 				}
 			}
-			if err := orm.Attach(ctx, b.db, "Marks", &notes[0], marks...); err != nil {
+			if err := orm.Attach(ctx, b.db, &notes[0], "Marks", marks...); err != nil {
 				t.Fatal(err)
 			}
 			for _, stmt := range []string{
@@ -91,11 +91,11 @@ func TestAssociationCountAgreesWithLoad(t *testing.T) {
 				t.Fatal(err)
 			}
 			for i, want := range []struct{ tags, marks int }{{3, 1}, {2, 0}} {
-				tagRel, err := orm.Assoc[ascNote, ascTag](b.db, "Tags", &notes[i])
+				tagRel, err := orm.AssociationOf[ascNote, ascTag](b.db, &notes[i], "Tags")
 				if err != nil {
 					t.Fatal(err)
 				}
-				markRel, err := orm.Assoc[ascNote, ascMark](b.db, "Marks", &notes[i])
+				markRel, err := orm.AssociationOf[ascNote, ascMark](b.db, &notes[i], "Marks")
 				if err != nil {
 					t.Fatal(err)
 				}

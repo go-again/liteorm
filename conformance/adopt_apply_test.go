@@ -86,7 +86,7 @@ func adoptAfterFreshRunScenario(t *testing.T, db *liteorm.DB) {
 	if n := countRows(t, db, "ap_children"); n != 1 {
 		t.Fatalf("adopted children = %d rows, want 1", n)
 	}
-	fks, err := orm.IntrospectForeignKeys(ctx, db)
+	fks, err := orm.IntrospectAllForeignKeys(ctx, db)
 	if err != nil {
 		t.Fatal(err)
 	}

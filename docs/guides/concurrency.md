@@ -184,7 +184,7 @@ func saveDocument(ctx context.Context, docs *orm.Repo[Document], d *Document) er
 }
 ```
 
-`Save`, `Delete` and `Updates` work the same way; for `Updates`, name the version among the columns: `Updates(ctx, d, "body", "version")`. Give new rows a version of 1 or 0 in the struct, and make every writer of the table count up: an update that leaves the column alone goes unnoticed.
+`Save`, `Delete` and `UpdateOnly` work the same way; for `UpdateOnly`, name the version among the columns: `UpdateOnly(ctx, d, "body", "version")`. Give new rows a version of 1 or 0 in the struct, and make every writer of the table count up: an update that leaves the column alone goes unnoticed.
 
 Without the model at hand, the multi-row `query.Update` builder returns the rows-affected count, which is your conflict signal:
 

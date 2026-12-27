@@ -56,7 +56,7 @@ func TestLoadPointerSlices(t *testing.T) {
 			for _, title := range []string{"one", "two"} {
 				book := &psBook{AuthorID: author.ID, Title: title}
 				must(orm.NewRepo[psBook](b.db).Create(ctx, book))
-				must(orm.Attach(ctx, b.db, "Tags", book, tag))
+				must(orm.Attach(ctx, b.db, book, "Tags", tag))
 			}
 
 			authors := []psAuthor{*author}

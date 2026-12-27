@@ -92,7 +92,7 @@ func TestNativeNetworkTypesAllBackends(t *testing.T) {
 			if err := orm.AutoMigrateAll(ctx, db, []any{sharedLabel{}, netHost{}}); err != nil {
 				t.Fatalf("AutoMigrate: %v", err)
 			}
-			cols, err := orm.IntrospectColumns(ctx, db, "net_host")
+			cols, err := orm.IntrospectColumnTypes(ctx, db, "net_host")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -176,12 +176,12 @@ func TestNativeNetworkTypesAllBackends(t *testing.T) {
 			if err := orm.NewRepo[sharedLabel](db).Create(ctx, &label); err != nil {
 				t.Fatal(err)
 			}
-			labels, err := orm.Assoc[netHost, sharedLabel](db, "Labels", &full)
+			labels, err := orm.AssociationOf[netHost, sharedLabel](db, &full, "Labels")
 			if err == nil {
-				err = labels.Append(ctx, &label)
+				err = labels.Attach(ctx, &label)
 			}
 			if err != nil {
-				t.Fatalf("Append: %v", err)
+				t.Fatalf("Attach: %v", err)
 			}
 			loaded := []netHost{full}
 			if err := orm.Load[netHost, sharedLabel](ctx, db, loaded, "Labels"); err != nil || len(loaded[0].Labels) != 1 || loaded[0].Labels[0] != label {

@@ -98,9 +98,9 @@ func TestKeyCodec(t *testing.T) {
 				if _, err := grants.Get(ctx, kcScope{"a": "9"}); !errors.Is(err, liteorm.ErrNoRows) {
 					t.Errorf("Get of no row: %v", err)
 				}
-				rows, err := grants.GetByKeys(ctx, wide(), kcScope{"n": "1", "a": "<2>"}, kcScope{})
+				rows, err := grants.GetMany(ctx, wide(), kcScope{"n": "1", "a": "<2>"}, kcScope{})
 				if err != nil || len(rows) != 2 {
-					t.Errorf("GetByKeys = %+v, %v; want two rows", rows, err)
+					t.Errorf("GetMany = %+v, %v; want two rows", rows, err)
 				}
 				seen := 0
 				check("FindInBatches", grants.FindInBatches(ctx, 1, func(rows []kcGrant) error { seen += len(rows); return nil }))
@@ -154,7 +154,7 @@ func TestKeyCodec(t *testing.T) {
 				check("Create", grants.Create(ctx, &other))
 
 				roots := []kcGrant{{ID: wide()}, {ID: kcScope{"o": "1"}}}
-				check("Load has-many", orm.Load[kcGrant, kcUse](ctx, b.db, roots, "Uses", orm.LoadOrderBy("note")))
+				check("Load has-many", orm.Load[kcGrant, kcUse](ctx, b.db, roots, "Uses", orm.LoadOrderBy(query.Asc(query.Col[string]("note")))))
 				check("Load has-one", orm.Load[kcGrant, kcFinal](ctx, b.db, roots, "Latest"))
 				check("Load many-to-many", orm.Load[kcGrant, kcTag](ctx, b.db, roots, "Tags"))
 				check("LoadPath belongs-to", orm.LoadPath(ctx, b.db, roots, "Uses.Grant"))
@@ -166,7 +166,7 @@ func TestKeyCodec(t *testing.T) {
 					t.Errorf("the other owner got %+v", r)
 				}
 
-				uses, err := orm.Assoc[kcGrant, kcUse](b.db, "Uses", &other)
+				uses, err := orm.AssociationOf[kcGrant, kcUse](b.db, &other, "Uses")
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -177,25 +177,25 @@ func TestKeyCodec(t *testing.T) {
 					}
 				}
 				first, second := &g.Uses[0], &g.Uses[1]
-				check("Append", uses.Append(ctx, first, second))
+				check("Attach", uses.Attach(ctx, first, second))
 				if first.GrantID == nil || !maps.Equal(*first.GrantID, other.ID) {
-					t.Errorf("Append set %v", first.GrantID)
+					t.Errorf("Attach set %v", first.GrantID)
 				}
 				count(2)
-				check("Delete", uses.Delete(ctx, first))
+				check("Detach", uses.Detach(ctx, first))
 				count(1)
 				check("Clear", uses.Clear(ctx))
 				count(0)
-				linked, err := orm.Assoc[kcGrant, kcTag](b.db, "Tags", &other)
+				linked, err := orm.AssociationOf[kcGrant, kcTag](b.db, &other, "Tags")
 				if err != nil {
 					t.Fatal(err)
 				}
-				check("Append a tag", linked.Append(ctx, &old))
-				check("Append it again", orm.Attach(ctx, b.db, "Tags", &other, &old))
+				check("Attach a tag", linked.Attach(ctx, &old))
+				check("Attach it again", orm.Attach(ctx, b.db, &other, "Tags", &old))
 				if n, err := linked.Count(ctx); err != nil || n != 1 {
 					t.Errorf("Count = %d, %v; want 1", n, err)
 				}
-				check("Detach", orm.Detach(ctx, b.db, "Tags", &other, &old))
+				check("Detach", orm.Detach(ctx, b.db, &other, "Tags", &old))
 				check("Clear", linked.Clear(ctx))
 				got, err := query.Select[kcTag](b.db).Filter(query.Col[[]byte]("id").Eq([]byte("old"))).All(ctx)
 				if err != nil || len(got) != 1 || got[0].Name != "old" {

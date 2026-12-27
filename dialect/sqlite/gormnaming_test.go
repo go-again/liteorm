@@ -27,7 +27,7 @@ func openTemp(t *testing.T) *liteorm.DB {
 
 func columnNames(t *testing.T, db *liteorm.DB, table string) []string {
 	t.Helper()
-	cols, err := orm.IntrospectColumns(context.Background(), db, table)
+	cols, err := orm.IntrospectColumnTypes(context.Background(), db, table)
 	if err != nil {
 		t.Fatal(err)
 	}

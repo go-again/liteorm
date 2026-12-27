@@ -8,13 +8,13 @@ It complements the scenario-style `conformance` suite next door: that one proves
 
 | File | What it covers |
 | --- | --- |
-| `create_test.go` | `Create`, `CreateInBatches`, `Save` (upsert-by-identity), `FirstOrCreate` |
+| `create_test.go` | `Create`, `CreateMany`, `Save` (upsert-by-identity), `FirstOrCreate` |
 | `firstorinit_test.go` | `FirstOrInit` — load-or-prepare without persisting |
 | `automigrateall_test.go` | `AutoMigrateAll` over several models, re-run as a no-op, pointer models, non-struct rejection |
 | `query_test.go` | `First` / `Find` / `Exists`, typed predicates, limit/offset |
 | `findinbatches_test.go` | `FindInBatches` keyset batch scan, abort-on-error, single-PK guard |
-| `batches_test.go` | `FindInBatches` paging the view once, a re-run `Preloader` dropping removed relations, `CreateInBatches` all or nothing |
-| `update_test.go` | `Update` (bumps `autoupdatetime`), `Updates` + `Select`/`Omit`, multi-row update builder |
+| `batches_test.go` | `FindInBatches` paging the view once, a re-run `Preloader` dropping removed relations, `CreateMany` all or nothing |
+| `update_test.go` | `Update` (bumps `autoupdatetime`), `UpdateOnly` + `Only`/`Omit`, multi-row update builder |
 | `delete_test.go` | `Delete`, `ForceDelete`, multi-row delete builder |
 | `scopes_test.go` | reusable `Scope[T]` filters, soft-delete tri-state (with / include / only deleted) |
 | `multitenant_test.go` | tenant isolation via an explicit scope and context-stamped writes (no hidden filter) |
@@ -32,10 +32,10 @@ It complements the scenario-style `conformance` suite next door: that one proves
 | `transaction_test.go` | commit / rollback, nested savepoints, orm↔query interop on one transaction |
 | `txcompose_test.go` | a repository function over `liteorm.Session` composes onto a `*DB` or a transaction |
 | `upsert_test.go` | `OnConflict` upsert (query + `orm.Repo.Upsert`) |
-| `upsert_getbykeys_restore_test.go` | `orm.Repo.Upsert`, `GetByKeys` (batch by PK), `Restore` (un-soft-delete) |
+| `upsert_getmany_restore_test.go` | `orm.Repo.Upsert`, `GetMany` (batch by PK), `Restore` (un-soft-delete) |
 | `rowsaffected_test.go` | keyed `Update`/`Delete` return `ErrNoRows` on no match |
-| `associations_test.go` | belongs-to, has-one, has-many, many-to-many, self-referential writes + the `Assoc` handle |
-| `writestate_test.go` | a soft `Delete` leaves the struct holding the stored deletion time; `Append` of a never-created target links nothing |
+| `associations_test.go` | belongs-to, has-one, has-many, many-to-many, self-referential writes + the `AssociationOf` handle |
+| `writestate_test.go` | a soft `Delete` leaves the struct holding the stored deletion time; `Attach` of a never-created target links nothing |
 | `preload_test.go` | N+1-safe eager loading: dotted `LoadPath`, multi-path `Preloader` |
 | `filteredload_test.go` | filtered and ordered eager load (`LoadWhere`/`LoadOrderBy`), one query |
 | `compositepk_test.go` | composite primary keys (multi-column `Get`/`Update`/`Delete`) |

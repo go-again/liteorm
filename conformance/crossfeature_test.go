@@ -52,9 +52,9 @@ func TestConcurrentLinks(t *testing.T) {
 		errs := make([]error, 12)
 		for i := range errs {
 			wg.Go(func() {
-				friends, err := orm.Assoc[xfMember, xfMember](b.db, "Friends", &ms[0])
+				friends, err := orm.AssociationOf[xfMember, xfMember](b.db, &ms[0], "Friends")
 				if err == nil {
-					err = friends.Append(ctx, &xfMember{ID: ms[1+i%2].ID})
+					err = friends.Attach(ctx, &xfMember{ID: ms[1+i%2].ID})
 				}
 				errs[i] = err
 			})
@@ -85,7 +85,7 @@ func TestNamesThatNeedQuotes(t *testing.T) {
 		ctx := context.Background()
 		rows := orm.NewRepo[xfOdd](b.db)
 		v := xfOdd{Order: "1", Slot: "s", Dash: "d"}
-		if err := errors.Join(rows.Create(ctx, &v), rows.Updates(ctx, &v, "a-b"), rows.Update(ctx, &v)); err != nil {
+		if err := errors.Join(rows.Create(ctx, &v), rows.UpdateOnly(ctx, &v, "a-b"), rows.Update(ctx, &v)); err != nil {
 			t.Fatal(err)
 		}
 		if err := rows.Upsert(ctx, &xfOdd{Order: "2", Slot: "s", Dash: "e"}, query.OnConflict("the group")); err != nil {
@@ -168,7 +168,7 @@ func TestUpsertStoresDefaults(t *testing.T) {
 			t.Errorf("stored %+v, %v, in the struct %+v; want %+v", got, err, v, want)
 		}
 		v.Name = ""
-		if err := contacts.UpsertInBatches(ctx, []*xfContact{&v}, query.OnConflict("id"), 0); err != nil {
+		if err := contacts.UpsertMany(ctx, []*xfContact{&v}, 0, query.OnConflict("id")); err != nil {
 			t.Fatal(err)
 		}
 		if n, err := contacts.Where("name IS NULL").Count(ctx); n != 1 || err != nil {
@@ -187,7 +187,7 @@ func TestBatchesOfAPage(t *testing.T) {
 		for _, name := range []string{"a", "b", "c", "d", "e", "f", "g"} {
 			all = append(all, &xfMember{Name: name})
 		}
-		if err := members.CreateInBatches(ctx, all, 0); err != nil {
+		if err := members.CreateMany(ctx, all, 0); err != nil {
 			t.Fatal(err)
 		}
 		var got []string
@@ -247,7 +247,7 @@ func TestKeysTheDatabaseMakes(t *testing.T) {
 		}
 		const set = "11111111-1111-1111-1111-111111111111"
 		batch := []*xfEntry{{Title: "u"}, {ID: set, Title: "v"}}
-		if err := entries.CreateInBatches(ctx, batch, 0); err != nil || len(batch[0].ID) != len(set) || batch[1].ID != set {
+		if err := entries.CreateMany(ctx, batch, 0); err != nil || len(batch[0].ID) != len(set) || batch[1].ID != set {
 			t.Errorf("batch keys %q and %q, %v", batch[0].ID, batch[1].ID, err)
 		}
 	}

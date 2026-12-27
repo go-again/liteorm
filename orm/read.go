@@ -57,7 +57,7 @@ func (r *repoCore) with(v *repoCore, sc readScope) {
 // [query.SelectBuilder.Where].
 //
 // The conditions of a view, which Filter and Scopes add to too, confine its reads and its
-// writes by key: Update, Updates, Save, Delete, ForceDelete and Restore change a row only
+// writes by key: Update, UpdateOnly, Save, Delete, ForceDelete and Restore change a row only
 // when it matches them, and return liteorm.ErrNoRows otherwise. A condition on the version
 // that was read makes an update fail when the row has changed since:
 //
@@ -68,8 +68,8 @@ func (r *repoCore) with(v *repoCore, sc readScope) {
 // A write by key takes conditions only. On a view with an order, a limit, an offset, a
 // join or another clause it is an error, before any hook runs.
 //
-// Create, CreateInBatches, CreateIfAbsent and CreateWithRelations don't look at the
-// conditions. Upsert and UpsertInBatches, which could update a row outside them, are an
+// Create, CreateMany, CreateIfAbsent and CreateWithRelations don't look at the
+// conditions. Upsert and UpsertMany, which could update a row outside them, are an
 // error on a view that has any, except with DoNothing.
 func (r *Repo[T]) Where(frag string, args ...any) *Repo[T] {
 	v := new(Repo[T])
@@ -89,7 +89,7 @@ func (r *Repo[T]) Filter(preds ...query.Predicate) *Repo[T] {
 // column with query.Asc or query.Desc (validated against the model and quoted by the
 // dialect) or a raw fragment with query.RawOrderTerm (emitted verbatim). A typed
 // term puts NULLs first ascending and last descending on every backend (see
-// query.OrderTerm). Get and GetByKeys ignore the order, and a write by key refuses it
+// query.OrderTerm). Get and GetMany ignore the order, and a write by key refuses it
 // (see Where).
 func (r *Repo[T]) OrderBy(terms ...query.OrderTerm) *Repo[T] {
 	v := new(Repo[T])
@@ -97,7 +97,7 @@ func (r *Repo[T]) OrderBy(terms ...query.OrderTerm) *Repo[T] {
 	return v
 }
 
-// Limit caps the number of rows a read returns. Get, GetByKeys, FirstOrCreate and
+// Limit caps the number of rows a read returns. Get, GetMany, FirstOrCreate and
 // FirstOrInit ignore it, and a write by key refuses it (see Where).
 func (r *Repo[T]) Limit(n int) *Repo[T] {
 	v := new(Repo[T])
@@ -105,7 +105,7 @@ func (r *Repo[T]) Limit(n int) *Repo[T] {
 	return v
 }
 
-// Offset skips the first n rows of a read. Get, GetByKeys, FirstOrCreate and
+// Offset skips the first n rows of a read. Get, GetMany, FirstOrCreate and
 // FirstOrInit ignore it, and a write by key refuses it (see Where).
 func (r *Repo[T]) Offset(n int) *Repo[T] {
 	v := new(Repo[T])

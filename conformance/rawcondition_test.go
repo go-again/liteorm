@@ -28,7 +28,7 @@ type rcItem struct {
 	ID        int64
 	OwnerID   int64      `orm:"owner_id"`
 	Name      string     `orm:"name,size:20"`
-	DeletedAt *time.Time `orm:"deleted_at,soft_delete"`
+	DeletedAt *time.Time `orm:"deleted_at,softdelete"`
 }
 
 type rcMark struct {
@@ -41,7 +41,7 @@ type rcMark struct {
 type rcTag struct {
 	ID        int64
 	Name      string     `orm:"name,size:20"`
-	DeletedAt *time.Time `orm:"deleted_at,soft_delete"`
+	DeletedAt *time.Time `orm:"deleted_at,softdelete"`
 }
 
 func (rcOwner) TableName() string { return "rc_owners" }
@@ -112,9 +112,9 @@ func TestRawConditionWithOr(t *testing.T) {
 				for _, g := range tags {
 					must(orm.NewRepo[rcTag](db).Create(ctx, g))
 				}
-				link, err := orm.Assoc[rcOwner, rcTag](db, "Tags", &owners[0])
+				link, err := orm.AssociationOf[rcOwner, rcTag](db, &owners[0], "Tags")
 				must(err)
-				must(link.Append(ctx, tags...))
+				must(link.Attach(ctx, tags...))
 			}
 			// named writes the names of the owners in place of their keys.
 			named := func(s string) string {
@@ -183,7 +183,7 @@ func TestRawConditionWithOr(t *testing.T) {
 					}
 					return "a row", err
 				}, "no row"},
-				{"GetByKeys", func() (string, error) { return list(items.Where(aOrB).GetByKeys(ctx, itemC)) }, ""},
+				{"GetMany", func() (string, error) { return list(items.Where(aOrB).GetMany(ctx, itemC)) }, ""},
 				{"FindInBatches", func() (string, error) {
 					var all []rcItem
 					err := mine.Where(aOrB).FindInBatches(ctx, 1, func(batch []rcItem) error {
@@ -369,7 +369,7 @@ type rcCode struct {
 	ID        int64
 	Code      string     `gorm:"size:20;uniqueIndex:ux_rc_code,where:kind = 'a' OR kind = 'b'"`
 	Kind      string     `gorm:"size:20"`
-	DeletedAt *time.Time `orm:"deleted_at,soft_delete"`
+	DeletedAt *time.Time `orm:"deleted_at,softdelete"`
 }
 
 func (rcCode) TableName() string { return "rc_codes" }

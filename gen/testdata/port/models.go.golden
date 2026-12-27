@@ -21,8 +21,8 @@ type APIUser struct {
 	Home       Audit      `orm:"embedded,embeddedprefix:home_"`
 	Extra      Payload    `orm:"extra,codec:json"`
 	Meta       Payload    `orm:"meta,codec:json"`
-	Gone       *time.Time `orm:"gone,soft_delete"`
-	RemovedAt  *time.Time `orm:"removed_at,soft_delete"`
+	Gone       *time.Time `orm:"gone,softdelete"`
+	RemovedAt  *time.Time `orm:"removed_at,softdelete"`
 }
 
 // TableName returns the table GORM created for APIUser.

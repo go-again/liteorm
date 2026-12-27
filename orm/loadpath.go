@@ -12,7 +12,6 @@ import (
 	"time"
 
 	liteorm "liteorm.org"
-	"liteorm.org/dialect"
 	"liteorm.org/internal/scan"
 	"liteorm.org/internal/sqlgen"
 )
@@ -66,7 +65,7 @@ func NewPreloader[Root any](sess liteorm.Session) *Preloader[Root] {
 // and returns the preloader for chaining. LoadWhere and LoadOrderBy filter and order the
 // rows of the path's last segment, so each level gets an order from a With of its own:
 //
-//	With("Posts", orm.LoadOrderBy("rank")).With("Posts.Comments", orm.LoadOrderBy("id"))
+//	With("Posts", orm.LoadOrderBy(query.Asc(Rank))).With("Posts.Comments", orm.LoadOrderBy(query.Asc(ID)))
 //
 // The options of several paths that end at the same relation add up. A relation that
 // several paths go through includes soft-deleted rows when one of them asks for it.
@@ -185,7 +184,7 @@ func fetchRelated(ctx context.Context, sess liteorm.Session, parents []reflect.V
 		extra++
 	}
 	for chunk := range slices.Chunk(ownerVals, opts.chunk(sess.Dialect(), extra)) {
-		q, args, err := relationQuery(sess.Dialect(), rel, cs, chunk, opts)
+		q, args, err := relationQuery(sess, rel, cs, chunk, opts)
 		if err != nil {
 			return found, err
 		}
@@ -197,7 +196,7 @@ func fetchRelated(ctx context.Context, sess liteorm.Session, parents []reflect.V
 	}
 	keys := make([]reflect.Value, children.Len())
 	for ci := range keys {
-		keys[ci] = children.Index(ci).FieldByIndex(targetField.Index)
+		keys[ci] = children.Index(ci).FieldByIndex(targetField.GoIndex)
 	}
 	return matchOwners(len(parents), rel, byKey, keys, children, norm, nil)
 }
@@ -207,7 +206,12 @@ func fetchRelated(ctx context.Context, sess liteorm.Session, parents []reflect.V
 // select them), of the target rows whose TargetKey is one of ownerVals (and
 // whose type column names the owner, for a polymorphic relation), in the
 // soft-delete scope and with the caller's filters and order.
-func relationQuery(d dialect.Dialect, rel *Relation, cs *Schema, ownerVals []any, opts loadOpts) (string, []any, error) {
+func relationQuery(sess liteorm.Session, rel *Relation, cs *Schema, ownerVals []any, opts loadOpts) (string, []any, error) {
+	d := sess.Dialect()
+	order, err := opts.orderBy(sess, rel, cs)
+	if err != nil {
+		return "", nil, err
+	}
 	keys, err := scan.KeysOf(d, cs.Type, rel.TargetKey, ownerVals)
 	if err != nil {
 		return "", nil, err
@@ -227,7 +231,7 @@ func relationQuery(d dialect.Dialect, rel *Relation, cs *Schema, ownerVals []any
 		sel.Where = append(sel.Where, sqlgen.Expr{SQL: pred})
 	}
 	sel.Where = append(sel.Where, opts.where...) // caller filters (one query, still N+1-safe)
-	sel.OrderBy = opts.order
+	sel.OrderBy = order
 	return sel.Build(d)
 }
 
@@ -319,7 +323,7 @@ func rowIdentity(s *Schema) func(reflect.Value) any {
 	return func(row reflect.Value) any {
 		var id any
 		for _, f := range s.PKs {
-			fv, err := row.FieldByIndexErr(f.Index)
+			fv, err := row.FieldByIndexErr(f.GoIndex)
 			if err != nil {
 				return nil
 			}
@@ -504,7 +508,7 @@ func fetchRelatedM2M(ctx context.Context, sess liteorm.Session, parents []reflec
 		if err != nil {
 			return found, err
 		}
-		sqlStr, args, err := m2mQuery(sess.Dialect(), rel, cs, stored, opts)
+		sqlStr, args, err := m2mQuery(sess, rel, cs, stored, opts)
 		if err != nil {
 			return found, err
 		}
@@ -539,7 +543,7 @@ func groupByOwnerKey(sess liteorm.Session, parents []reflect.Value, ownerField *
 	var ownerVals []any
 	zeroIsNull := !ownerField.NotNull && scan.ModeFor(sess, scan.CheckNone).NullAsZero
 	for i, p := range parents {
-		fv, err := p.FieldByIndexErr(ownerField.Index)
+		fv, err := p.FieldByIndexErr(ownerField.GoIndex)
 		if err != nil {
 			continue // the key sits in a nil embedded pointer
 		}
@@ -580,12 +584,12 @@ func (n *loadNode) assign(parents []reflect.Value, rel *Relation, found relatedR
 	}
 	for oi, rows := range found.owned {
 		if len(rows) == 0 && !rel.Kind.ToMany() {
-			if fv, err := parents[oi].FieldByIndexErr(rel.Index); err == nil {
+			if fv, err := parents[oi].FieldByIndexErr(rel.GoIndex); err == nil {
 				fv.SetZero()
 			}
 			continue
 		}
-		fv := allocFieldByIndex(parents[oi], rel.Index)
+		fv := allocFieldByIndex(parents[oi], rel.GoIndex)
 		switch {
 		case rel.Kind.ToMany():
 			// Replace, not append: loading a relation is idempotent, so a re-load
@@ -628,7 +632,7 @@ func (n *loadNode) unshare(row reflect.Value) {
 		return // n loaded the row's relations, so its model has a schema
 	}
 	for _, c := range n.next {
-		fv, err := row.FieldByIndexErr(s.Relations[c.field].Index)
+		fv, err := row.FieldByIndexErr(s.Relations[c.field].GoIndex)
 		if err != nil {
 			continue
 		}

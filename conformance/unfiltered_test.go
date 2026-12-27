@@ -13,7 +13,7 @@ type guardedRow struct {
 	ID      int64      `orm:"id,pk,noauto"`
 	Tenant  int64      `orm:"tenant"`
 	N       int64      `orm:"n"`
-	Deleted *time.Time `orm:"deleted_at,soft_delete"`
+	Deleted *time.Time `orm:"deleted_at,softdelete"`
 }
 
 func (guardedRow) TableName() string { return "guarded_rows" }

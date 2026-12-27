@@ -26,7 +26,7 @@ var shapeColumns = []struct {
 	{"small", true, []string{"Small uint8|", "Small uint16|notnull,default:7", "Small *uint32|", "Small int8|", "Small uint64|"}},
 	{"order", true, []string{"Order int64|", "Order *int64|", "Sort int64|notnull,default:1"}},
 	{"home", false, []string{"Home Place|embeddedprefix:home_", "Address Place|embeddedprefix:home_"}},
-	{"deleted_at", false, []string{"DeletedAt *time.Time|soft_delete", "DeletedAt *time.Time|", "Deleted sql.NullTime|soft_delete"}},
+	{"deleted_at", false, []string{"DeletedAt *time.Time|softdelete", "DeletedAt *time.Time|", "Deleted sql.NullTime|softdelete"}},
 }
 
 // shapeSource writes the source of n versions of one table.

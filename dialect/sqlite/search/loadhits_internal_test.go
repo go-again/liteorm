@@ -11,7 +11,7 @@ import (
 )
 
 // These tests exercise loadHits directly (it is unexported), covering the paths the
-// batched GetByKeys hydration must preserve but that the end-to-end search tests
+// batched GetMany hydration must preserve but that the end-to-end search tests
 // don't reach: a scored key whose row is absent, rank-order preservation across a
 // gap, soft-delete scope exclusion, score correlation, and the empty short-circuit.
 
@@ -25,7 +25,7 @@ func (hitDoc) TableName() string { return "hit_docs" }
 type hitSoftDoc struct {
 	ID        int64
 	Name      string
-	DeletedAt sql.NullTime `orm:"deleted_at,soft_delete"`
+	DeletedAt sql.NullTime `orm:"deleted_at,softdelete"`
 }
 
 func (hitSoftDoc) TableName() string { return "hit_soft_docs" }

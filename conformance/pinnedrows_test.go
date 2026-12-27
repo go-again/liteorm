@@ -36,7 +36,7 @@ func TestPinnedHandleBesideItsTransaction(t *testing.T) {
 			for range 2000 {
 				rows = append(rows, &shrRow{Name: strings.Repeat("x", 150)})
 			}
-			if err := orm.NewRepo[shrRow](b.db).CreateInBatches(ctx, rows, 0); err != nil {
+			if err := orm.NewRepo[shrRow](b.db).CreateMany(ctx, rows, 0); err != nil {
 				t.Fatal(err)
 			}
 			for name, among := range map[string]func(p *liteorm.DB, tx *liteorm.Tx) (reads, writes liteorm.Session){

@@ -66,10 +66,10 @@ func TestUpsertKeepsCreateTime(t *testing.T) {
 			}
 			check("Upsert of a struct with times", "set", born, now)
 			v = row("batch")
-			if err := byOrm.UpsertInBatches(ctx, []*upsertCreated{&v, {Slug: "b"}}, slug, 10); err != nil {
+			if err := byOrm.UpsertMany(ctx, []*upsertCreated{&v, {Slug: "b"}}, 10, slug); err != nil {
 				t.Fatal(err)
 			}
-			check("UpsertInBatches", "batch", born, now)
+			check("UpsertMany", "batch", born, now)
 			v = row("query")
 			if err := byQuery.Upsert(ctx, &v, slug); err != nil {
 				t.Fatal(err)

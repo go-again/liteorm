@@ -113,7 +113,7 @@ func TestSmallNumbersAllBackends(t *testing.T) {
 				write func() error
 			}{
 				{"Create", each(func(n *smallNumber) error { return repo.Create(ctx, n) })},
-				{"CreateInBatches", func() error { return repo.CreateInBatches(ctx, pointers(), 3) }},
+				{"CreateMany", func() error { return repo.CreateMany(ctx, pointers(), 3) }},
 				{"CreateIfAbsent", each(func(n *smallNumber) error { _, err := repo.CreateIfAbsent(ctx, n, "key"); return err })},
 				{"InsertMany", func() error { return plain.InsertMany(ctx, all()) }},
 				{"InsertMany in a transaction", func() error {
@@ -274,15 +274,15 @@ func TestSmallKeysAllBackends(t *testing.T) {
 			if err := orm.NewRepo[smallTag](b.db).Create(ctx, tag); err != nil {
 				t.Fatal(err)
 			}
-			if err := orm.Attach(ctx, b.db, "Tags", &smallKey{ID: -2}, tag); err != nil {
+			if err := orm.Attach(ctx, b.db, &smallKey{ID: -2}, "Tags", tag); err != nil {
 				t.Fatal(err)
 			}
 			v, err := keys.Preload("Children.Key").Preload("Tags").Get(ctx, int8(-2))
 			if err != nil || v.Name != "-2" || len(v.Children) != 1 || v.Children[0].Key == nil || v.Children[0].Key.ID != -2 || len(v.Tags) != 1 || v.Tags[0].ID != -9 {
 				t.Errorf("Get(-2) = %+v, %v", v, err)
 			}
-			if vs, err := keys.GetByKeys(ctx, int8(-3), int8(-1)); err != nil || len(vs) != 2 {
-				t.Errorf("GetByKeys = %+v, %v", vs, err)
+			if vs, err := keys.GetMany(ctx, int8(-3), int8(-1)); err != nil || len(vs) != 2 {
+				t.Errorf("GetMany = %+v, %v", vs, err)
 			}
 			var pages []int8
 			err = keys.FindInBatches(ctx, 2, func(batch []smallKey) error {
@@ -296,7 +296,7 @@ func TestSmallKeysAllBackends(t *testing.T) {
 			if err != nil || !slices.Equal(pages, []int8{-3, -2, -1, 0, 1}) {
 				t.Errorf("FindInBatches read %v, %v", pages, err)
 			}
-			if err := keys.Updates(ctx, &smallKey{ID: -3, Name: "x"}, "name"); err != nil {
+			if err := keys.UpdateOnly(ctx, &smallKey{ID: -3, Name: "x"}, "name"); err != nil {
 				t.Error(err)
 			}
 			if err := keys.Delete(ctx, &smallKey{ID: -3}); err != nil {

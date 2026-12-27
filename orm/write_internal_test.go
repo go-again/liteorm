@@ -116,7 +116,7 @@ func TestUpsertWritesTheRepoColumnSet(t *testing.T) {
 			[]string{"slug", "title", "body"}, []string{"title", "body"}},
 		{"Omit", func(r *Repo[wrPost]) *Repo[wrPost] { return r.Omit("Body") },
 			[]string{"slug", "title"}, []string{"title"}},
-		{"Select", func(r *Repo[wrPost]) *Repo[wrPost] { return r.Select("slug", "body") },
+		{"Only", func(r *Repo[wrPost]) *Repo[wrPost] { return r.Only("slug", "body") },
 			[]string{"slug", "body"}, []string{"body"}},
 	}
 	for _, c := range cases {
@@ -172,7 +172,7 @@ func TestCreateInBatchesStaysUnderBindLimit(t *testing.T) {
 			for i := range vs {
 				vs[i] = &wrWide{ID: int64(i + 1)}
 			}
-			if err := NewRepo[wrWide](rec).CreateInBatches(context.Background(), vs, size); err != nil {
+			if err := NewRepo[wrWide](rec).CreateMany(context.Background(), vs, size); err != nil {
 				t.Fatal(err)
 			}
 			total := 0
@@ -199,7 +199,7 @@ func (wrNoKey) TableName() string { return "wr_no_keys" }
 type wrSoft struct {
 	ID        int64
 	Name      string
-	DeletedAt *time.Time `orm:"deleted_at,soft_delete"`
+	DeletedAt *time.Time `orm:"deleted_at,softdelete"`
 }
 
 func (wrSoft) TableName() string { return "wr_softs" }
@@ -208,7 +208,7 @@ func verbsOnNil[T any]() map[string]func(context.Context, *Repo[T]) error {
 	return map[string]func(context.Context, *Repo[T]) error{
 		"Create":      func(ctx context.Context, r *Repo[T]) error { return r.Create(ctx, nil) },
 		"Update":      func(ctx context.Context, r *Repo[T]) error { return r.Update(ctx, nil) },
-		"Updates":     func(ctx context.Context, r *Repo[T]) error { return r.Updates(ctx, nil, "name") },
+		"UpdateOnly":  func(ctx context.Context, r *Repo[T]) error { return r.UpdateOnly(ctx, nil, "name") },
 		"Delete":      func(ctx context.Context, r *Repo[T]) error { return r.Delete(ctx, nil) },
 		"ForceDelete": func(ctx context.Context, r *Repo[T]) error { return r.ForceDelete(ctx, nil) },
 		"Restore":     func(ctx context.Context, r *Repo[T]) error { return r.Restore(ctx, nil) },
@@ -250,17 +250,17 @@ func TestWriteVerbsRejectNilModel(t *testing.T) {
 func TestUnknownWriteNamesAreErrors(t *testing.T) {
 	ctx := context.Background()
 	cases := map[string]func(*Repo[wrPost], *wrPost) error{
-		"Select.Create": func(r *Repo[wrPost], p *wrPost) error { return r.Select("Titel").Create(ctx, p) },
-		"Select.Update": func(r *Repo[wrPost], p *wrPost) error { return r.Select("Titel").Update(ctx, p) },
+		"Select.Create": func(r *Repo[wrPost], p *wrPost) error { return r.Only("Titel").Create(ctx, p) },
+		"Select.Update": func(r *Repo[wrPost], p *wrPost) error { return r.Only("Titel").Update(ctx, p) },
 		"Omit.Create":   func(r *Repo[wrPost], p *wrPost) error { return r.Omit("Titel").Create(ctx, p) },
 		"Omit.Update":   func(r *Repo[wrPost], p *wrPost) error { return r.Omit("Titel").Update(ctx, p) },
-		"Updates":       func(r *Repo[wrPost], p *wrPost) error { return r.Updates(ctx, p, "title", "Titel") },
-		"Select.Save":   func(r *Repo[wrPost], p *wrPost) error { return r.Select("Titel").Save(ctx, p) },
+		"UpdateOnly":    func(r *Repo[wrPost], p *wrPost) error { return r.UpdateOnly(ctx, p, "title", "Titel") },
+		"Select.Save":   func(r *Repo[wrPost], p *wrPost) error { return r.Only("Titel").Save(ctx, p) },
 		"Omit.Upsert": func(r *Repo[wrPost], p *wrPost) error {
 			return r.Omit("Titel").Upsert(ctx, p, query.OnConflict("slug"))
 		},
-		"Select.CreateInBatches": func(r *Repo[wrPost], p *wrPost) error {
-			return r.Select("Titel").CreateInBatches(ctx, []*wrPost{p}, 10)
+		"Select.CreateMany": func(r *Repo[wrPost], p *wrPost) error {
+			return r.Only("Titel").CreateMany(ctx, []*wrPost{p}, 10)
 		},
 	}
 	for name, run := range cases {
@@ -277,7 +277,7 @@ func TestUnknownWriteNamesAreErrors(t *testing.T) {
 	}
 	t.Run("knownNamesPass", func(t *testing.T) {
 		rec := &recordSession{d: sqlgen.SQLite}
-		if err := NewRepo[wrPost](rec).Select("Title", "body").Omit("views").Update(ctx, &wrPost{ID: 1}); err != nil {
+		if err := NewRepo[wrPost](rec).Only("Title", "body").Omit("views").Update(ctx, &wrPost{ID: 1}); err != nil {
 			t.Fatal(err)
 		}
 	})
@@ -296,9 +296,9 @@ func TestKeyLookupsIgnorePaging(t *testing.T) {
 		_, _ = paged(rec).Get(ctx, 1)
 		assertUnpaged(t, rec, true)
 	})
-	t.Run("GetByKeys", func(t *testing.T) {
+	t.Run("GetMany", func(t *testing.T) {
 		rec := &recordSession{d: sqlgen.SQLite}
-		_, _ = paged(rec).GetByKeys(ctx, 1, 2)
+		_, _ = paged(rec).GetMany(ctx, 1, 2)
 		assertUnpaged(t, rec, false)
 	})
 	t.Run("FirstOrInitKeepsOrder", func(t *testing.T) {
@@ -348,17 +348,17 @@ type selKeyPair struct {
 
 func (selKeyPair) TableName() string { return "sel_key_pairs" }
 
-// A Select scope narrows the written value columns; an insert still writes the
+// An Only scope narrows the written value columns; an insert still writes the
 // caller-assigned key columns, which identify the row.
 func TestSelectCreateKeepsAssignedKey(t *testing.T) {
 	ctx := context.Background()
 	t.Run("noauto", func(t *testing.T) {
 		rec := &recordSession{d: sqlgen.SQLite}
-		r := NewRepo[selKeyDoc](rec).Select("title")
+		r := NewRepo[selKeyDoc](rec).Only("title")
 		if err := r.Create(ctx, &selKeyDoc{Code: "k1", Title: "t", Body: "b"}); err != nil {
 			t.Fatal(err)
 		}
-		if err := r.CreateInBatches(ctx, []*selKeyDoc{{Code: "k2", Title: "t"}}, 10); err != nil {
+		if err := r.CreateMany(ctx, []*selKeyDoc{{Code: "k2", Title: "t"}}, 10); err != nil {
 			t.Fatal(err)
 		}
 		for _, q := range rec.stmts {
@@ -370,7 +370,7 @@ func TestSelectCreateKeepsAssignedKey(t *testing.T) {
 	})
 	t.Run("composite", func(t *testing.T) {
 		rec := &recordSession{d: sqlgen.SQLite}
-		if err := NewRepo[selKeyPair](rec).Select("Body").Create(ctx, &selKeyPair{A: 1, B: 2, Body: "b"}); err != nil {
+		if err := NewRepo[selKeyPair](rec).Only("Body").Create(ctx, &selKeyPair{A: 1, B: 2, Body: "b"}); err != nil {
 			t.Fatal(err)
 		}
 		got, _ := upsertColumns(t, rec.stmts[0])
@@ -380,7 +380,7 @@ func TestSelectCreateKeepsAssignedKey(t *testing.T) {
 	})
 	t.Run("update unchanged", func(t *testing.T) {
 		rec := &recordSession{d: sqlgen.SQLite}
-		if err := NewRepo[selKeyDoc](rec).Select("title").Update(ctx, &selKeyDoc{Code: "k1", Title: "t"}); err != nil {
+		if err := NewRepo[selKeyDoc](rec).Only("title").Update(ctx, &selKeyDoc{Code: "k1", Title: "t"}); err != nil {
 			t.Fatal(err)
 		}
 		if q := rec.stmts[0]; !strings.Contains(q, `SET "title" = ?`) || strings.Contains(q, `SET "code"`) {
@@ -395,7 +395,7 @@ type wrStamped struct {
 	ID        int64
 	Name      string
 	UpdatedAt time.Time    `orm:"updated_at,autoupdatetime"`
-	DeletedAt sql.NullTime `orm:"deleted_at,soft_delete"`
+	DeletedAt sql.NullTime `orm:"deleted_at,softdelete"`
 }
 
 func (wrStamped) TableName() string { return "wr_stampeds" }

@@ -92,17 +92,17 @@ func TestAssociationWrites(t *testing.T) {
 	p1, p2 := &Pet{Name: "aw-p1"}, &Pet{Name: "aw-p2"}
 	mustCreate(t, p1)
 	mustCreate(t, p2)
-	pets, err := orm.Assoc[User, Pet](DB, "Pets", u)
+	pets, err := orm.AssociationOf[User, Pet](DB, u, "Pets")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := pets.Append(ctx, p1, p2); err != nil {
+	if err := pets.Attach(ctx, p1, p2); err != nil {
 		t.Fatal(err)
 	}
 	if n, _ := pets.Count(ctx); n != 2 {
-		t.Errorf("has-many Count after Append = %d, want 2", n)
+		t.Errorf("has-many Count after Attach = %d, want 2", n)
 	}
-	if err := pets.Delete(ctx, p1); err != nil {
+	if err := pets.Detach(ctx, p1); err != nil {
 		t.Fatal(err)
 	}
 	if n, _ := pets.Count(ctx); n != 1 {
@@ -113,11 +113,11 @@ func TestAssociationWrites(t *testing.T) {
 	en, fr := &Language{Code: "aw-en", Name: "en"}, &Language{Code: "aw-fr", Name: "fr"}
 	mustCreate(t, en)
 	mustCreate(t, fr)
-	langs, err := orm.Assoc[User, Language](DB, "Languages", u)
+	langs, err := orm.AssociationOf[User, Language](DB, u, "Languages")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := langs.Append(ctx, en); err != nil {
+	if err := langs.Attach(ctx, en); err != nil {
 		t.Fatal(err)
 	}
 	if err := langs.Replace(ctx, fr); err != nil { // set becomes exactly {fr}

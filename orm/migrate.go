@@ -54,7 +54,7 @@ type migrateConfig struct {
 // migration and bulk loads stay simple. A table that exists gets no
 // constraint, since that can fail on its rows; [WithMissingForeignKeys] adds them. A single relation of any kind can opt in without this global flag via
 // the `orm:"constraint:fk"` tag, or by naming what the constraint does, as in
-// `orm:"onDelete:cascade"`; `constraint:-` keeps the flag off a relation. Migrate
+// `orm:"ondelete:cascade"`; `constraint:-` keeps the flag off a relation. Migrate
 // referenced tables first, so the target exists when the constraint is created. The
 // database names the constraint, except under GormNaming.
 func WithForeignKeys() MigrateOption { return func(c *migrateConfig) { c.foreignKeys = true } }
@@ -638,7 +638,7 @@ func checkEmbeddedIDs(ctx context.Context, sess liteorm.Session, s *Schema) erro
 	if !slices.ContainsFunc(s.Fields, func(f *Field) bool { return f.embeddedID }) {
 		return nil
 	}
-	cols, err := IntrospectColumnsFull(ctx, sess, s.Table)
+	cols, err := columnsOf(ctx, sess, s.Table)
 	if err != nil {
 		return fmt.Errorf("orm: reading the columns of %q: %w", s.Table, err)
 	}
@@ -648,7 +648,7 @@ func checkEmbeddedIDs(ctx context.Context, sess liteorm.Session, s *Schema) erro
 	for _, f := range s.Fields {
 		if f.embeddedID && keyed(f.Column) {
 			return fmt.Errorf("orm: the primary key of table %q includes %q, but the model %s has it as an ordinary column, since it is the ID of an embedded struct; make the key of the table (%s), or tag %s pk to keep it in the key",
-				s.Table, f.Column, s.Type.Name(), strings.Join(s.pkColumns(), ", "), scan.FieldPath(s.Type, f.Index))
+				s.Table, f.Column, s.Type.Name(), strings.Join(s.pkColumns(), ", "), scan.FieldPath(s.Type, f.GoIndex))
 		}
 	}
 	return nil
@@ -1020,7 +1020,7 @@ func dropFullPrefixes(ctx context.Context, sess liteorm.Session, table string, s
 				continue
 			}
 			if width == nil {
-				cols, err := IntrospectColumnsFull(ctx, sess, table)
+				cols, err := columnsOf(ctx, sess, table)
 				if err != nil {
 					return err
 				}
