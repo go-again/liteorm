@@ -14,10 +14,11 @@ import (
 	"liteorm.org/internal/sqlgen"
 )
 
-// insertFromBuilder is an INSERT into T's table of the rows of a query (see InsertFrom).
-type insertFromBuilder[T any] struct{ core insertFromCore }
+// InsertFromBuilder builds an INSERT into T's table of the rows of a query. Start one with
+// InsertFrom, then Set the columns and end with Exec or Returning.
+type InsertFromBuilder[T any] struct{ core insertFromCore }
 
-// insertFromCore is an insertFromBuilder without its row type (see selectCore).
+// insertFromCore is an InsertFromBuilder without its row type (see selectCore).
 type insertFromCore struct {
 	model    reflect.Type
 	sess     liteorm.Session
@@ -73,8 +74,8 @@ type insertFromCore struct {
 // which rows there are, and the assignments read the columns of the result.
 //
 // T may be the source's model too: the statement reads the rows from before it.
-func InsertFrom[T any](sess liteorm.Session, source Subquery) *insertFromBuilder[T] {
-	b := &insertFromBuilder[T]{insertFromCore{model: reflect.TypeFor[T](), sess: sess}}
+func InsertFrom[T any](sess liteorm.Session, source Subquery) *InsertFromBuilder[T] {
+	b := &InsertFromBuilder[T]{insertFromCore{model: reflect.TypeFor[T](), sess: sess}}
 	if source != nil {
 		b.core.source = source.base()
 	}
@@ -82,7 +83,7 @@ func InsertFrom[T any](sess liteorm.Session, source Subquery) *insertFromBuilder
 }
 
 // Set adds assignments, each of a column of T (see InsertFrom).
-func (b *insertFromBuilder[T]) Set(assignments ...Assignment) *insertFromBuilder[T] {
+func (b *InsertFromBuilder[T]) Set(assignments ...Assignment) *InsertFromBuilder[T] {
 	appendAll(&b.core.set, assignments)
 	return b
 }
@@ -107,14 +108,14 @@ func (b *insertFromBuilder[T]) Set(assignments ...Assignment) *insertFromBuilder
 //
 // After a deadlock a statement with OnConflict runs again as that of Repo.InsertIfAbsent
 // does: on a *liteorm.DB, a few times, and not in a transaction.
-func (b *insertFromBuilder[T]) OnConflict(oc OnConflictSpec) *insertFromBuilder[T] {
+func (b *InsertFromBuilder[T]) OnConflict(oc OnConflictSpec) *InsertFromBuilder[T] {
 	b.core.conflict = &oc
 	return b
 }
 
 // Exec runs the statement and returns the number of rows it inserted, or updated on a
 // conflict, without those it left out or left as they were.
-func (b *insertFromBuilder[T]) Exec(ctx context.Context) (int64, error) {
+func (b *InsertFromBuilder[T]) Exec(ctx context.Context) (int64, error) {
 	return b.core.exec(ctx)
 }
 
@@ -129,7 +130,7 @@ func (b *insertFromCore) exec(ctx context.Context) (int64, error) {
 // Returning runs the statement and returns the rows that Exec would count as []T, in no
 // particular order, an empty, non-nil slice when there is none. As UpdateBuilder.Returning, it is an
 // error on MySQL and MariaDB.
-func (b *insertFromBuilder[T]) Returning(ctx context.Context) ([]T, error) {
+func (b *InsertFromBuilder[T]) Returning(ctx context.Context) ([]T, error) {
 	out := []T{}
 	if err := b.core.returning(ctx, &out); err != nil {
 		return nil, err

@@ -41,18 +41,18 @@ var (
 // TestInsertFromSQL: the statement of each dialect.
 func TestInsertFromSQL(t *testing.T) {
 	all := []dialect.Dialect{sqlgen.Postgres, sqlgen.SQLite, sqlgen.MySQL, sqlgen.MSSQL}
-	kindOf := func(s liteorm.Session, src Subquery) *insertFromBuilder[ifJob] {
+	kindOf := func(s liteorm.Session, src Subquery) *InsertFromBuilder[ifJob] {
 		return InsertFrom[ifJob](s, src).Set(ifKind.To("network"), ifResource.ToExpr("?", ifID))
 	}
 	from := func(s liteorm.Session) *SelectBuilder[ifSource] { return Select[ifSource](s) }
 	for _, c := range []struct {
 		what  string
-		build func(s liteorm.Session) *insertFromBuilder[ifJob]
+		build func(s liteorm.Session) *InsertFromBuilder[ifJob]
 		want  []string // for each of all
 		args  []any
 	}{
 		{
-			"plain", func(s liteorm.Session) *insertFromBuilder[ifJob] {
+			"plain", func(s liteorm.Session) *InsertFromBuilder[ifJob] {
 				return kindOf(s, from(s).Filter(ifScore.Gt(3))).Set(Col[*string]("note").ToExpr("now()"), Col[[]int]("tags").To([]int{1}))
 			},
 			[]string{
@@ -64,7 +64,7 @@ func TestInsertFromSQL(t *testing.T) {
 			[]any{"network", "[1]", int64(3)},
 		},
 		{
-			"do nothing", func(s liteorm.Session) *insertFromBuilder[ifJob] {
+			"do nothing", func(s liteorm.Session) *InsertFromBuilder[ifJob] {
 				return kindOf(s, from(s)).OnConflict(OnConflict("kind", "resource_id").DoNothing())
 			},
 			[]string{
@@ -76,7 +76,7 @@ func TestInsertFromSQL(t *testing.T) {
 			[]any{"network"},
 		},
 		{
-			"do nothing on any key", func(s liteorm.Session) *insertFromBuilder[ifJob] {
+			"do nothing on any key", func(s liteorm.Session) *InsertFromBuilder[ifJob] {
 				return kindOf(s, from(s).Limit(1)).OnConflict(OnConflict().DoNothing())
 			},
 			[]string{
@@ -87,7 +87,7 @@ func TestInsertFromSQL(t *testing.T) {
 			[]any{"network"},
 		},
 		{
-			"ordered, with a common table expression", func(s liteorm.Session) *insertFromBuilder[ifJob] {
+			"ordered, with a common table expression", func(s liteorm.Session) *InsertFromBuilder[ifJob] {
 				return kindOf(s, from(s).WithCTE("best", from(s).Filter(ifScore.Gt(3))).From("best").OrderBy(Desc(ifScore))).
 					OnConflict(OnConflict("kind", "resource_id").DoNothing())
 			},
@@ -100,7 +100,7 @@ func TestInsertFromSQL(t *testing.T) {
 			[]any{int64(3), "network"},
 		},
 		{
-			"a union", func(s liteorm.Session) *insertFromBuilder[ifJob] {
+			"a union", func(s liteorm.Session) *InsertFromBuilder[ifJob] {
 				return kindOf(s, from(s).Filter(ifID.Eq(1)).Union(from(s).Filter(ifID.Eq(2))).OrderBy(Asc(ifID)).Limit(1))
 			},
 			[]string{
@@ -112,7 +112,7 @@ func TestInsertFromSQL(t *testing.T) {
 			[]any{"network", int64(1), int64(2)},
 		},
 		{
-			"distinct", func(s liteorm.Session) *insertFromBuilder[ifJob] {
+			"distinct", func(s liteorm.Session) *InsertFromBuilder[ifJob] {
 				return kindOf(s, from(s).Distinct().Filter(ifScore.Gt(3)))
 			},
 			[]string{
@@ -124,7 +124,7 @@ func TestInsertFromSQL(t *testing.T) {
 			[]any{"network", int64(3)},
 		},
 		{
-			"an update", func(s liteorm.Session) *insertFromBuilder[ifJob] {
+			"an update", func(s liteorm.Session) *InsertFromBuilder[ifJob] {
 				return kindOf(s, from(s)).Set(Col[*string]("note").ToExpr("?", ifName)).
 					OnConflict(OnConflict("kind").DoUpdate("note").Set(ifResource.ToExpr("? + ? * ?", ifResource, ifResource.Proposed(), 2)))
 			},
@@ -137,7 +137,7 @@ func TestInsertFromSQL(t *testing.T) {
 			[]any{"network", 2},
 		},
 		{
-			"an update of every column on a condition", func(s liteorm.Session) *insertFromBuilder[ifJob] {
+			"an update of every column on a condition", func(s liteorm.Session) *InsertFromBuilder[ifJob] {
 				return kindOf(s, from(s).Filter(ifScore.Gt(3))).OnConflict(OnConflict("kind").Filter(ifResource.Lt(9)))
 			},
 			[]string{
@@ -149,7 +149,7 @@ func TestInsertFromSQL(t *testing.T) {
 			[]any{"network", int64(3), int64(9)},
 		},
 		{
-			"a key, and a list", func(s liteorm.Session) *insertFromBuilder[ifJob] {
+			"a key, and a list", func(s liteorm.Session) *InsertFromBuilder[ifJob] {
 				return InsertFrom[ifJob](s, from(s)).Set(ifID.Unvalidated().To(5), ifKind.ToExpr("CASE WHEN ? IN ? THEN ? END -- why", ifID, []int{1, 2}, "x"))
 			},
 			[]string{
