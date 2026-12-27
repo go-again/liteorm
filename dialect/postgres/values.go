@@ -72,10 +72,34 @@ func (b *byteaString) ScanBytes(v []byte) error {
 	return nil
 }
 
-// byteaDests returns dest with each destination of the columns cols that is a string,
-// or a pointer to one, replaced by a byteaString. A destination that scans itself
+// uuidBytes scans a UUID that comes as text into a slice of bytes as its 16 bytes, as pgx
+// scans one that comes in binary; it would store the characters. NULL and pointers go as
+// with byteaString.
+type uuidBytes struct{ dst reflect.Value }
+
+func (u *uuidBytes) ScanUUID(v pgtype.UUID) error {
+	dst := u.dst
+	if !v.Valid {
+		dst.SetZero()
+		return nil
+	}
+	for dst.Kind() == reflect.Pointer {
+		dst.Set(reflect.New(dst.Type().Elem()))
+		dst = dst.Elem()
+	}
+	dst.SetBytes(v.Bytes[:])
+	return nil
+}
+
+func isString(t reflect.Type) bool { return t.Kind() == reflect.String }
+func isBytes(t reflect.Type) bool {
+	return t.Kind() == reflect.Slice && t.Elem().Kind() == reflect.Uint8
+}
+
+// scanDests returns dest with each destination of the columns cols that is an is, or a
+// pointer to one, replaced by what scanner makes for it. A destination that scans itself
 // stays. It never modifies dest.
-func byteaDests(dest []any, cols []int) []any {
+func scanDests(dest []any, cols []int, is func(reflect.Type) bool, scanner func(reflect.Value) any) []any {
 	out := dest
 	for _, i := range cols {
 		if i >= len(dest) {
@@ -92,13 +116,13 @@ func byteaDests(dest []any, cols []int) []any {
 		for t.Kind() == reflect.Pointer {
 			t = t.Elem()
 		}
-		if t.Kind() != reflect.String {
+		if !is(t) {
 			continue
 		}
 		if &out[0] == &dest[0] {
 			out = slices.Clone(dest)
 		}
-		out[i] = &byteaString{dst.Elem()}
+		out[i] = scanner(dst.Elem())
 	}
 	return out
 }

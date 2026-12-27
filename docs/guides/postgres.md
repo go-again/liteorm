@@ -16,7 +16,7 @@ Postgres has `RETURNING`, so an insert reads its generated key back in the same 
 
 ## LISTEN / NOTIFY
 
-`postgres.Listen` subscribes to one or more channels on one connection of its own (LISTEN is connection-scoped, so it cannot ride the pool's round-robin). Pass the `*liteorm.DB` returned by `postgres.Open`; a transaction or a pinned handle is an error. `Receive` blocks until a notification arrives or the context is cancelled.
+`postgres.Listen` subscribes to one or more channels on one connection of its own (LISTEN is connection-scoped, so it cannot ride the pool's round-robin). Pass the `*liteorm.DB` returned by `postgres.Open`; a transaction or a pinned handle is an error, and so is a PgBouncer that shares its connections, where it can be told ([behind a pooler](#behind-a-connection-pooler)). `Receive` blocks until a notification arrives or the context is cancelled.
 
 ```go
 l, err := postgres.Listen(ctx, db, "jobs")
@@ -58,6 +58,59 @@ The channel name is passed as a bound parameter to `pg_notify`, so there is no i
 - A hook of the pool's configuration (`BeforeClose`, `AfterRelease`) that blocks.
 
 A listener isn't among them: it has [a connection of its own](#listen--notify). When the server doesn't answer any more, pgx gives up on each connection after a while, so `Close` can then take some seconds.
+
+## Behind a connection pooler
+
+A pooler such as PgBouncer sits between your program and the server and gives a connection of the server to several clients in turn. How it does that decides what works:
+
+- **By the session** (`pool_mode = session`): a client keeps its connection of the server for as long as it is connected. Everything works as over a direct connection.
+- **By the transaction** (`pool_mode = transaction`): a client has a connection of the server for one transaction, or for one statement outside of a transaction. The rest of this section is about this mode. Pooling by the statement allows no transactions, and isn't enough for LiteORM.
+
+### The query mode
+
+pgx prepares each statement under a name, and the pooler has to know about those names:
+
+| PgBouncer | `default_query_exec_mode` |
+| --- | --- |
+| 1.21 or later with `max_prepared_statements` above 0, which is the default from 1.24 on | leave it out |
+| older, or with `max_prepared_statements = 0` | `cache_describe` |
+
+With the wrong one, statements fail with `prepared statement "stmtcache_…" already exists` (`42P05`) or `does not exist` (`26000`). `cache_describe` has no named statements, needs no more round trips than the default, and sends values the same way. `exec` and `simple_protocol` work behind a pooler too, but nothing there calls for them; see [pgx's query modes](connecting.md#pgxs-query-modes).
+
+### What works, and what doesn't
+
+Queries, transactions with their savepoints and row locks, `InsertMany` with its `COPY`, `Notify`, `AutoMigrate` and migrations work as they do over a direct connection, also when several instances migrate at once. A transaction that is cut short, because its context ended or the program died, is rolled back, and the next client never finds it open.
+
+What belongs to a *session* of the server doesn't work, and mostly nothing says so. `RunPinned` keeps one connection to the pooler, not one to the server, so two statements in it may run on two connections of the server:
+
+| | Behind the pooler |
+| --- | --- |
+| `SET`, in `RunPinned`, in an `AfterConnect` hook or in a migration without a transaction | **no error:** counts for some of your statements, and for those of other clients until the pooler closes that connection |
+| temporary tables | `relation … does not exist`, now and then |
+| `pg_advisory_lock` | **no error:** the unlock may miss, and the lock stays with the pooler |
+| `postgres.Listen` | an error when PgBouncer names its `pool_mode` at the login (1.26 or later), else **no error** and no notifications |
+| settings in the DSN, such as `statement_timeout` | PgBouncer refuses the login, `unsupported startup parameter`, unless it is told to ignore them |
+| `timezone` and `application_name` in the DSN | work |
+| `search_path` in the DSN | refused by some versions of PgBouncer; **others accept it, and statements can still run with the path of another client** |
+
+Do this instead:
+
+- Set what should always count on the server, for the role or the database: `ALTER ROLE app SET search_path = app` or `ALTER DATABASE app SET statement_timeout = '5s'`. New connections of the server get it.
+- Set what one piece of work needs inside a transaction, with `SET LOCAL`. The same goes for temporary tables (`ON COMMIT DROP`) and advisory locks (`pg_advisory_xact_lock`).
+- Open a second `*liteorm.DB` over a direct connection for a `Listener`, and for migrations that need a setting outside a transaction.
+
+A `NoTx` migration in Go needs two connections, of your pool and of the pooler's: a transaction on the second one holds the lock that makes other instances wait.
+
+A login that PgBouncer refuses is `liteorm.ErrAuth`, as one that the server refuses. Two messages of PgBouncer can surprise. `prepared statement name is already in use` closes a connection on which a statement that can't be prepared, such as one with a wrong column name, is tried again; correct the statement. And a statement of a program that has died goes on to its end on the server, with its locks, before its transaction is rolled back; `statement_timeout` limits that.
+
+### After a change to a table
+
+A server connection keeps the statements that were prepared on it, and what they return. When a column that a statement returns gets another type, or a `SELECT *` more or fewer columns, the statement fails with `cached plan must not change result type` (`0A000`). Statements that LiteORM builds name their columns, so a new column in the table doesn't concern them.
+
+- Over a direct connection each statement fails once on each connection that has it prepared, and works from then on.
+- Behind PgBouncer it goes on failing until the pooler replaces its connections to the server, after `server_lifetime`, an hour by default. Run `RECONNECT` on PgBouncer's admin console after such a migration. In the query mode `cache_describe` the error doesn't come up, for the price that the server plans every statement anew.
+
+**The types of the arguments are kept as well, without an error.** After `ALTER COLUMN … TYPE`, a program that is still running sends values as the old type: into a column that was an `INTEGER` and is now `NUMERIC` it writes 2 for 2.1, and into one that was a `TIMESTAMP` and is now a `TIMESTAMPTZ`, a time in the zone of the session. So stop the programs that write the column before you change its type, run `RECONNECT` if there is a PgBouncer, and start them again. Where they can't stop, add a new column instead and [move over to it](deploying-migrations.md#online-vs-offline-changes).
 
 ## JSONB and array operators
 

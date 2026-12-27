@@ -29,6 +29,9 @@ func TestFailedMigrationLeavesNoSetting(t *testing.T) {
 	boom := errors.New("boom")
 	for _, b := range liveBackends(t) {
 		t.Run(string(b.id), func(t *testing.T) {
+			if behindPooler(t, b.db) {
+				t.Skip("a pooler keeps the server's connection, with its settings, when a client closes its own")
+			}
 			set, get := sessionSettings[b.id][0], sessionSettings[b.id][1]
 			clean := func() {
 				dropTables(t, b.db, "fm_ledger", "fm_history", "fm_children", "fm_parents")

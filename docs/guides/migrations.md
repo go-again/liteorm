@@ -454,7 +454,7 @@ An app whose functions can all run again after stopping anywhere, because they c
 
 ### Several instances of the app
 
-Instances that start together take turns: one runs a migration while the others wait, and then find it in the history. They wait until the context ends. On Postgres and SQL Server the lock ends with the transaction, and that of a `NoTx` migration, like every one on MySQL, belongs to a connection, so on Postgres run `NoTx` migrations over a direct connection, not through a pooler that shares connections by the transaction. SQLite has no lock that outlasts a transaction: there the others wait about ten seconds for a `NoTx` migration of another process, and then return an `UnfinishedError`.
+Instances that start together take turns: one runs a migration while the others wait, and then find it in the history. They wait until the context ends. On Postgres and SQL Server the lock ends with the transaction, and that of a `NoTx` migration, like every one on MySQL, belongs to a connection. [Behind a pooler](postgres.md#behind-a-connection-pooler) such as PgBouncer, which gives a connection of the server to others in between, a transaction on a second connection of the pool holds that lock, so a `NoTx` migration needs a pool of at least two there, and so does the pooler. SQLite has no lock that outlasts a transaction: there the others wait about ten seconds for a `NoTx` migration of another process, and then return an `UnfinishedError`.
 
 ### Status
 

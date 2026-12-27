@@ -38,6 +38,9 @@ func TestPostgresStringLiteralSetting(t *testing.T) {
 	}
 	ctx := context.Background()
 	for _, setting := range []string{"on", "off"} {
+		if setting == "off" && strings.Contains(dsn, "simple_protocol") {
+			continue // pgx refuses every statement with arguments then
+		}
 		sep := " " // a keyword/value DSN
 		if strings.Contains(dsn, "://") {
 			sep = "?"

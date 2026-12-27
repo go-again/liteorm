@@ -50,6 +50,11 @@ func TestNormalizeError(t *testing.T) {
 	if got := normalizeError(&pgconn.PgError{Code: "42P01"}); errors.Is(got, liteorm.ErrLockTimeout) || errors.Is(got, liteorm.ErrDeadlock) {
 		t.Error("an unmapped SQLSTATE must pass through")
 	}
+	for message, want := range map[string]bool{"SASL authentication failed": true, "no such user": true, "unsupported startup parameter: lock_timeout": false} {
+		if got := normalizeError(&pgconn.PgError{Code: "08P01", Message: message}); errors.Is(got, liteorm.ErrAuth) != want {
+			t.Errorf("08P01 %q → %v, want ErrAuth: %t", message, got, want)
+		}
+	}
 	for _, err := range []error{pgx.ErrTxClosed, fmt.Errorf("commit: %w", pgx.ErrTxClosed)} {
 		if got := normalizeError(err); !errors.Is(got, sql.ErrTxDone) || !errors.Is(got, pgx.ErrTxClosed) {
 			t.Errorf("%v → %v, want it to match sql.ErrTxDone and pgx.ErrTxClosed", err, got)
