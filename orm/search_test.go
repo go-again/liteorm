@@ -403,9 +403,9 @@ func TestSearchTagUnknownKey(t *testing.T) {
 	t.Run("fts", func(t *testing.T) {
 		type m struct {
 			ID    int64
-			Title string `fts:"tokenise=porter"`
+			Title string `fts:"tokenizer=porter"`
 		}
-		mustSchemaErr(t, func() (*orm.Schema, error) { return orm.SchemaOf[m]() }, `field "Title": unknown fts tag key "tokenise"`)
+		mustSchemaErr(t, func() (*orm.Schema, error) { return orm.SchemaOf[m]() }, `field "Title": unknown fts tag key "tokenizer"`)
 	})
 	t.Run("fts takes no vector key", func(t *testing.T) {
 		type m struct {

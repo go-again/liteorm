@@ -238,7 +238,7 @@ var pinners = map[string]func(context.Context, liteorm.Session) (*liteorm.DB, fu
 // TestPin_ReleaseEndsWhatIsOpen: release returns at once whatever the pinned
 // handle left open. It closes rows, rolls back a transaction and reports only
 // the transaction, also when the context is done, and a one-connection pool is
-// usable afterwards.
+// usable afterward.
 func TestPin_ReleaseEndsWhatIsOpen(t *testing.T) {
 	insert := func(ctx context.Context, s liteorm.Session) error {
 		_, err := s.ExecContext(ctx, "INSERT INTO t (v) VALUES ('left open')")

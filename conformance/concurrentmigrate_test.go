@@ -152,7 +152,7 @@ func TestConcurrentAdoption(t *testing.T) {
 }
 
 // TestConcurrentAutoMigrateInTransactions: callers that migrate inside their own
-// transactions serialise on the same lock.
+// transactions serialize on the same lock.
 func TestConcurrentAutoMigrateInTransactions(t *testing.T) {
 	ctx := context.Background()
 	for _, b := range liveBackends(t) {

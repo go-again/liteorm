@@ -45,7 +45,7 @@ func toObject(r blobstore.ObjectRecord) Object {
 // ascending id order — the enumeration a storage browser needs (per-store size /
 // age reporting, orphan sweeps). It reads the store directly and is independent
 // of which rows reference which objects, so it also surfaces objects no row
-// points at any more.
+// points at anymore.
 //
 // It materializes the whole set; for a store with a very large object count,
 // stream with [Objects] or page with [ListAfter] instead.

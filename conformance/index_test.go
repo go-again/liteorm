@@ -398,7 +398,7 @@ func indexScenarios(t *testing.T, id conformance.BackendID, db *liteorm.DB) {
 			t.Fatal(err)
 		}
 		if err := repo.Create(ctx, &ixcSoft{Code: "c1"}); err != nil {
-			t.Errorf("re-using a soft-deleted unique value: %v", err)
+			t.Errorf("reusing a soft-deleted unique value: %v", err)
 		}
 	})
 
@@ -449,7 +449,7 @@ func indexScenarios(t *testing.T, id conformance.BackendID, db *liteorm.DB) {
 		}
 		err := repo.Create(ctx, &ixcSoftPair{A: "x", B: "y"})
 		if scoped && err != nil {
-			t.Errorf("re-using a soft-deleted pair: %v", err)
+			t.Errorf("reusing a soft-deleted pair: %v", err)
 		}
 		if !scoped && !liteorm.IsUniqueViolation(err) {
 			t.Errorf("without live-rows unique indexes a soft-deleted pair stays taken: err = %v", err)

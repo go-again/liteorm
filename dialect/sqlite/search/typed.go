@@ -45,7 +45,7 @@ func For[T any](sess liteorm.Session) *Searcher[T] { return &Searcher[T]{sess: s
 // same kind, naming the model field the index covers. Returns a new Searcher.
 func (s *Searcher[T]) Field(name string) *Searcher[T] { c := *s; c.field = name; return &c }
 
-// Vector runs a nearest-neighbour search over T's vector index, nearest first.
+// Vector runs a nearest-neighbor search over T's vector index, nearest first.
 //
 // It returns up to k hits, each a live model. An index entry whose model is
 // soft-deleted, missing or out of scope is dropped after ranking, and the search

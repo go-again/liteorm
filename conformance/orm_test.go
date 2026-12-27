@@ -893,7 +893,7 @@ func ormScenarios(t *testing.T, db *liteorm.DB) {
 				t.Errorf("type change must be commented (not executable): %q", line)
 			}
 		}
-		// ...and is NOT applied: the change is still pending afterwards.
+		// ...and is NOT applied: the change is still pending afterward.
 		again, err := orm.Diff[typedV2](ctx, db)
 		if err != nil {
 			t.Fatal(err)

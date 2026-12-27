@@ -128,7 +128,7 @@ type PoolLimits struct {
 // WithPool limits the backend's connection pool. The last WithPool given wins,
 // whole: its zero fields do not keep what an earlier one set.
 //
-// The SQLite, Postgres, MySQL and SQL Server backends honour it. The pgx pool
+// The SQLite, Postgres, MySQL and SQL Server backends honor it. The pgx pool
 // behind Postgres has no cap on idle connections, so MaxIdle has no effect
 // there: it keeps released connections, up to MaxOpen, until MaxIdleTime closes
 // them. A backend that cannot size its pool (it is not a PoolSizer) logs a

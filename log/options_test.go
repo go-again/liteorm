@@ -12,7 +12,7 @@ import (
 	liteorm "liteorm.org"
 )
 
-// unsetNoColor clears NO_COLOR for the test, restoring it afterwards.
+// unsetNoColor clears NO_COLOR for the test, restoring it afterward.
 func unsetNoColor(t *testing.T) {
 	t.Helper()
 	t.Setenv("NO_COLOR", "")
@@ -77,7 +77,7 @@ func TestStatementLineAttrs(t *testing.T) {
 
 // TestGroupPrefixesKeys: WithGroup qualifies the keys of later attributes, on
 // statement lines and plain lines alike; the statement attributes themselves
-// are still recognised.
+// are still recognized.
 func TestGroupPrefixesKeys(t *testing.T) {
 	var buf bytes.Buffer
 	logger := slog.New(NewHandler(&buf, nil)).With("app", "shop").WithGroup("db").With("pool", "main")

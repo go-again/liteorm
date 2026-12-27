@@ -321,7 +321,7 @@ func manyLinksInOneCall(t *testing.T, db *liteorm.DB) {
 
 func replaceIsAtomic(t *testing.T, db *liteorm.DB) {
 	ctx := context.Background()
-	p := &WrPost{Title: "labelled"}
+	p := &WrPost{Title: "labeled"}
 	create(t, db, p)
 	l1, l2, l3 := &WrLabel{Name: "one"}, &WrLabel{Name: "two"}, &WrLabel{Name: "three"}
 	create(t, db, l1, l2, l3)

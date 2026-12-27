@@ -9,9 +9,9 @@ import (
 	"liteorm.org/internal/scan"
 )
 
-// honouredIndexOpts is a valid entry of each gorm index option a gorm tag
-// honours; every other option of scan.IndexOptKeys is rejected there.
-var honouredIndexOpts = map[scan.IndexOptKey]string{
+// honoredIndexOpts is a valid entry of each gorm index option a gorm tag
+// honors; every other option of scan.IndexOptKeys is rejected there.
+var honoredIndexOpts = map[scan.IndexOptKey]string{
 	scan.IndexOptPriority: "priority:2",
 	scan.IndexOptUnique:   "unique",
 	scan.IndexOptClass:    "class:UNIQUE",
@@ -43,19 +43,19 @@ func TestOrmTagRejectsIndexSubOptions(t *testing.T) {
 	}
 }
 
-// TestGormIndexValueOptions: a gorm index value accepts the options it honours
+// TestGormIndexValueOptions: a gorm index value accepts the options it honors
 // and rejects every other gorm index option, and any other key, by name.
 func TestGormIndexValueOptions(t *testing.T) {
 	for _, k := range scan.IndexOptKeys() {
-		opt, honoured := honouredIndexOpts[k]
-		if !honoured {
+		opt, honored := honoredIndexOpts[k]
+		if !honored {
 			opt = string(k) + ":x"
 		}
 		_, err := parseGormIndexValue("F", "ix, "+strings.ToUpper(opt[:1])+opt[1:])
 		switch {
-		case honoured && err != nil:
+		case honored && err != nil:
 			t.Errorf("%s: %v", opt, err)
-		case !honoured && (err == nil || !strings.Contains(err.Error(), "is not supported (supported: priority, unique, class:UNIQUE, where, sort, length, composite, includeDeleted)")):
+		case !honored && (err == nil || !strings.Contains(err.Error(), "is not supported (supported: priority, unique, class:UNIQUE, where, sort, length, composite, includeDeleted)")):
 			t.Errorf("%s: err = %v, want the unsupported-option error", opt, err)
 		}
 	}

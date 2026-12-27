@@ -167,7 +167,7 @@ func TestConcat(t *testing.T) {
 // open on the connection, on a local and on a remote session. It closes rows and
 // returns the changeset; it rolls back a transaction, whose changes are lost, and
 // returns an error and no changeset. The function's own error comes first. A
-// one-connection pool is usable afterwards, with no capture left on it.
+// one-connection pool is usable afterward, with no capture left on it.
 func TestCapture_EndsWhatIsLeftOpen(t *testing.T) {
 	ctx := context.Background()
 	errOwn := errors.New("the function's own error")
@@ -202,7 +202,7 @@ func TestCapture_EndsWhatIsLeftOpen(t *testing.T) {
 		fn      func(ctx context.Context, s liteorm.Session) error
 		wantErr bool
 		wantIs  error
-		rows    int64 // in t afterwards, which starts with one
+		rows    int64 // in t afterward, which starts with one
 	}{
 		"nothing": {fn: insert, rows: 2},
 		"rows": {fn: func(ctx context.Context, s liteorm.Session) error {

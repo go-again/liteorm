@@ -110,7 +110,7 @@ func newPool(db *sql.DB, ids guids) *pool {
 	})}
 }
 
-// txEnded reports whether tx has no transaction any more: the server rolls one back itself
+// txEnded reports whether tx has no transaction anymore: the server rolls one back itself
 // when it picks it to break a deadlock, and for most errors under XACT_ABORT. The driver
 // refuses the statements of such a transaction with an error of its own, numbered 0. A
 // closed connection has none either.
@@ -144,7 +144,7 @@ const resetIsolation = "SET TRANSACTION ISOLATION LEVEL READ COMMITTED"
 // matches liteorm.ErrUnsupported.
 var errReadOnlyTx = unsupported.Mark(errors.New("mssql: read-only transactions are not supported"))
 
-// checkTx refuses transaction options SQL Server cannot honour, before the
+// checkTx refuses transaction options SQL Server cannot honor, before the
 // driver is asked.
 func checkTx(o liteorm.TxOptions) error {
 	if o.ReadOnly {

@@ -154,7 +154,7 @@ type zoneShortType struct {
 	At time.Time `orm:"at,type:timestamptz,tz:UTC"`
 }
 
-// A tz: option that can't be honoured is an error of the model that names the
+// A tz: option that can't be honored is an error of the model that names the
 // field.
 func TestZone_ModelErrors(t *testing.T) {
 	for name, c := range map[string]struct {

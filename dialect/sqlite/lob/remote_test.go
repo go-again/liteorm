@@ -30,7 +30,7 @@ func openRemote(t *testing.T) (*liteorm.DB, *remotefake.Server) {
 
 // TestRemote_WriteFromRejectsOptions: over a remote session the store is
 // provisioned with the field's tag options and objects take those; a per-call
-// option cannot be honoured there, so WriteFrom reports it as unsupported, naming
+// option cannot be honored there, so WriteFrom reports it as unsupported, naming
 // the option, before allocating anything. Without options the write succeeds.
 func TestRemote_WriteFromRejectsOptions(t *testing.T) {
 	ctx := context.Background()

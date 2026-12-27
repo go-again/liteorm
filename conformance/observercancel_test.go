@@ -10,7 +10,7 @@ import (
 	"liteorm.org/query"
 )
 
-// cancelingObserver scopes a cancellable context to each statement.
+// cancelingObserver scopes a cancelable context to each statement.
 type cancelingObserver struct{}
 
 type cancelKey struct{}
@@ -32,8 +32,8 @@ type wideRow struct {
 func (wideRow) TableName() string { return "wide_rows" }
 
 // TestObserverCancelKeepsRowsAllBackends: a result too large to be buffered is
-// read whole although the observer cancelled its own context when the query
-// returned, and the connection is free afterwards.
+// read whole although the observer canceled its own context when the query
+// returned, and the connection is free afterward.
 func TestObserverCancelKeepsRowsAllBackends(t *testing.T) {
 	ctx := context.Background()
 	const rows = 20000

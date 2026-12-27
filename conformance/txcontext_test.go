@@ -49,9 +49,9 @@ func seedCtxRows(t *testing.T, db *liteorm.DB) *orm.Repo[ctxRow] {
 	return repo
 }
 
-// TestWriteAfterCancelledTransaction: once Rollback or Commit of a transaction whose context
+// TestWriteAfterCanceledTransaction: once Rollback or Commit of a transaction whose context
 // ended has returned, a write on the same pinned connection is not part of it.
-func TestWriteAfterCancelledTransaction(t *testing.T) {
+func TestWriteAfterCanceledTransaction(t *testing.T) {
 	ends := map[string]func(ctx context.Context, tx *liteorm.BoundTx) error{
 		"rollback": func(ctx context.Context, tx *liteorm.BoundTx) error { return tx.Rollback(ctx) },
 		"commit":   func(ctx context.Context, tx *liteorm.BoundTx) error { return tx.Commit(ctx) },
@@ -72,7 +72,7 @@ func TestWriteAfterCancelledTransaction(t *testing.T) {
 					if err != nil {
 						return err
 					}
-					if err := orm.NewRepo[ctxRow](tx).Create(ctx, &ctxRow{Name: "cancelled"}); err != nil {
+					if err := orm.NewRepo[ctxRow](tx).Create(ctx, &ctxRow{Name: "canceled"}); err != nil {
 						return err
 					}
 					defer among(p, tx)()
@@ -91,8 +91,8 @@ func TestWriteAfterCancelledTransaction(t *testing.T) {
 				if n, err := repo.Where("name = ?", "next").Count(ctx); err != nil || n != want {
 					t.Errorf("%d rows of the write after the transaction, %v; the write returned %v", n, err, stored)
 				}
-				if n, err := repo.Where("name = ?", "cancelled").Count(ctx); err != nil || n != 0 {
-					t.Errorf("%d rows of the cancelled transaction, %v", n, err)
+				if n, err := repo.Where("name = ?", "canceled").Count(ctx); err != nil || n != 0 {
+					t.Errorf("%d rows of the canceled transaction, %v", n, err)
 				}
 				if _, err := query.Delete[ctxRow](b.db).Where("name <> ?", "seed").Exec(ctx); err != nil {
 					t.Fatal(err)
@@ -133,7 +133,7 @@ func TestWriteAfterCancelledTransaction(t *testing.T) {
 }
 
 // TestErrorsAfterTransactionContext: when the context of a transaction has ended, the errors
-// of its rows and its Commit are the context's, cancelled or past its deadline.
+// of its rows and its Commit are the context's, canceled or past its deadline.
 func TestErrorsAfterTransactionContext(t *testing.T) {
 	for _, b := range liveBackends(t) {
 		t.Run(string(b.id), func(t *testing.T) {

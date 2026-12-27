@@ -173,7 +173,7 @@ func (r *startedRows) Columns() ([]string, error) { return r.cols, r.colsErr }
 // the query's rows, before AfterQuery: from then on the derived context's end no
 // longer affects them.
 //
-// Until release, the statement is cancelled when either context ends. A derived
+// Until release, the statement is canceled when either context ends. A derived
 // context that adds no cancellation of its own is used as it is.
 func statementContext(caller, derived context.Context) (ctx context.Context, release func(Rows) Rows) {
 	if done := derived.Done(); done == nil || done == caller.Done() {
@@ -191,10 +191,10 @@ func statementContext(caller, derived context.Context) (ctx context.Context, rel
 	}
 }
 
-// queryContext is a query's context when an observer derived a cancellable one:
+// queryContext is a query's context when an observer derived a cancelable one:
 // it carries the derived context's values over a cancellation of its own.
 type queryContext struct {
-	context.Context // a child of caller, cancelled too when derived ends before release
+	context.Context // a child of caller, canceled too when derived ends before release
 	caller, derived context.Context
 }
 

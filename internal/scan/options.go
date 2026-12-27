@@ -234,7 +234,7 @@ func ParseGormIgnore(v string) (g GormIgnore, ok bool) {
 // matched in any letter case (see IndexOptionKey).
 type IndexOptKey string
 
-// The gorm index options. A gorm tag honours priority, unique, class:UNIQUE,
+// The gorm index options. A gorm tag honors priority, unique, class:UNIQUE,
 // where, sort, length, composite and includedeleted, which GORM ignores; the others have
 // no LiteORM form. The comma-separated orm tag attaches none of them to an index: a key
 // position, a direction, a length and includedeleted are written
@@ -256,7 +256,7 @@ const (
 	IndexOptIncludeDeleted IndexOptKey = "includedeleted"
 )
 
-// The class and sort values LiteORM honours, in any letter case: an index of
+// The class and sort values LiteORM honors, in any letter case: an index of
 // class UNIQUE is a unique index, and a key column is ascending unless its sort is
 // desc.
 const (

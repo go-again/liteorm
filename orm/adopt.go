@@ -50,7 +50,7 @@ type PreviousTableNamer interface {
 // Server a lock that blocks all access to each table involved, ACCESS EXCLUSIVE
 // and TABLOCKX respectively; SQL Server readers that use row versioning still
 // read the last committed rows until the rename), then checks the state again
-// under it, so concurrent processes adopting the same table serialise and the
+// under it, so concurrent processes adopting the same table serialize and the
 // later one finds nothing left to do, and a failure part way rolls every change
 // back. When the check under table locks needs a table that wasn't locked, the
 // attempt is rolled back and planned again, at most three times before an error
@@ -58,7 +58,7 @@ type PreviousTableNamer interface {
 // MySQL commits each DDL statement implicitly, so a failure part way leaves the
 // earlier statements applied there (re-running then finishes the adoption), and a
 // rename commits any transaction the caller has open. The lock AutoMigrate takes
-// for its other changes makes concurrent AutoMigrate calls serialise, but doesn't
+// for its other changes makes concurrent AutoMigrate calls serialize, but doesn't
 // keep out a session that writes to the empty current table meanwhile.
 //
 // Dropping an empty current table fails on Postgres, MySQL and SQL Server while a
@@ -118,7 +118,7 @@ var ErrAdoptionContended = errors.New("orm: adopt previous tables: the tables to
 // transaction (or a savepoint), the apply runs in one: take the write lock, plan
 // again under it (another process may have adopted meanwhile), drop the empty
 // current tables children-first, then rename — so the work is all-or-nothing and
-// concurrent adopters serialise. Otherwise the plan is made again and applied
+// concurrent adopters serialize. Otherwise the plan is made again and applied
 // under the schema-change lock, which only other AutoMigrate calls respect.
 func adopt(ctx context.Context, sess liteorm.Session, targets []adoptTarget) error {
 	d := sess.Dialect()

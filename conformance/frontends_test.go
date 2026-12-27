@@ -205,7 +205,7 @@ func feJSON(v any) string {
 }
 
 // feRun stores the rows of c by each of the inserts of both front-ends, and compares the
-// rows and what the structs hold afterwards.
+// rows and what the structs hold afterward.
 func feRun[T any](t *testing.T, name string, b liveDB, c feCase[T]) {
 	ctx, db := t.Context(), b.db
 	oc := query.OnConflict(c.on...)

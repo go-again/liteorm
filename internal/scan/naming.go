@@ -60,7 +60,7 @@ func SetNaming(n Naming) {
 // codec.Register replaces a codec. Read it before
 // deriving metadata, and stamp the result with it
 // (GenCache does both): a result derived while a registration changed then
-// carries the older generation and is never served afterwards.
+// carries the older generation and is never served afterward.
 func Generation() uint64 { return generation.Current() }
 
 // ActiveNaming returns the process-wide naming strategy.

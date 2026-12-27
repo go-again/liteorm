@@ -99,7 +99,7 @@ PRAGMA foreign_keys=ON;`
 
 // TestRemote_GoMigrationSetsForeignKeys: what a Go migration does isn't known before it runs,
 // so on a remote session one that turns foreign keys off with a statement of its own is
-// unfinished afterwards. One that sends the rebuild as one text works.
+// unfinished afterward. One that sends the rebuild as one text works.
 func TestRemote_GoMigrationSetsForeignKeys(t *testing.T) {
 	ctx := context.Background()
 	db := openRemoteFake(t)

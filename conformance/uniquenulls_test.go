@@ -39,7 +39,7 @@ func (unSoft) TableName() string { return "un_softs" }
 
 // TestUniqueNulls: a unique index admits any number of rows with NULL in its
 // key on every backend and still refuses a duplicate value, and the indexes are
-// recognised as the model's on the next run.
+// recognized as the model's on the next run.
 func TestUniqueNulls(t *testing.T) {
 	ctx := context.Background()
 	str := func(s string) *string { return &s }

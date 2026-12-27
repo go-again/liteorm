@@ -106,7 +106,7 @@ func TestChangeset_RemoteDriverWithoutChangesets(t *testing.T) {
 }
 
 // TestCapture_RemoteEndsCaptureOrDiscardsConn: a remote capture is ended on the
-// server even when the caller's context was cancelled, and a connection whose
+// server even when the caller's context was canceled, and a connection whose
 // capture could not be ended is discarded, so no pooled connection is handed
 // out with a capture still recording.
 func TestCapture_RemoteEndsCaptureOrDiscardsConn(t *testing.T) {
@@ -125,7 +125,7 @@ func TestCapture_RemoteEndsCaptureOrDiscardsConn(t *testing.T) {
 		return db, srv
 	}
 
-	t.Run("cancelled context", func(t *testing.T) {
+	t.Run("canceled context", func(t *testing.T) {
 		db, srv := open(t)
 		cctx, cancel := context.WithCancel(ctx)
 		_, err := changeset.Capture(cctx, db, nil, func(ctx context.Context, s liteorm.Session) error {

@@ -26,7 +26,7 @@ const (
 )
 
 // Repo is the declarative repository for T over a liteorm.Session: model
-// writes that fire hooks and stamp auto times, and reads that honour the
+// writes that fire hooks and stamp auto times, and reads that honor the
 // soft-delete scope. Reads run through the query front-end on the same
 // session. The conditions of a view (see Where) hold for reads and for writes by key.
 type Repo[T any] struct {

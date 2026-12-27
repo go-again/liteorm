@@ -282,7 +282,7 @@ func (ins Insert) checkConflict() error {
 }
 
 // checkAssigned rejects an upsert that assigns a column twice, which some databases
-// refuse and others settle in favour of the last one, and an assignment or a condition
+// refuse and others settle in favor of the last one, and an assignment or a condition
 // that reads the proposed value of a column the insert gives none.
 func (ins Insert) checkAssigned() error {
 	c := ins.OnConflict

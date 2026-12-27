@@ -304,7 +304,7 @@ func TestAdoptGivesUpWhenTablesKeepChanging(t *testing.T) {
 }
 
 // TestAdoptLockFailureLeadsTheError: the attempts run out with a lock that failed
-// on a table the adoption still needs (here a cancelled statement; in production a
+// on a table the adoption still needs (here a canceled statement; in production a
 // lock timeout or a deadlock). The error reports that failure, not tables that
 // kept changing.
 func TestAdoptLockFailureLeadsTheError(t *testing.T) {

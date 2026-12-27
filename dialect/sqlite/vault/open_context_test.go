@@ -39,7 +39,7 @@ func TestOpen_DoneContext(t *testing.T) {
 			db, err := c.open(ctx, path)
 			if err == nil {
 				_ = db.Close()
-				t.Fatal("open with a cancelled context succeeded, want an error")
+				t.Fatal("open with a canceled context succeeded, want an error")
 			}
 			if !errors.Is(err, context.Canceled) {
 				t.Errorf("err = %v, want it to match context.Canceled", err)

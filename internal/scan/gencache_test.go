@@ -28,7 +28,7 @@ func TestGenCacheNeverServesValueDerivedAcrossSwitch(t *testing.T) {
 
 // TestGenCacheStampSurvivesConcurrentAdvance: a value whose derivation a switch
 // overtook is stored after another caller has already moved the cache to the new
-// generation, so nothing clears it any more; its stamp keeps it from being served.
+// generation, so nothing clears it anymore; its stamp keeps it from being served.
 func TestGenCacheStampSurvivesConcurrentAdvance(t *testing.T) {
 	defer SetNaming(NativeNaming)
 	var c GenCache[string, string]

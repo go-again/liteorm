@@ -124,7 +124,7 @@ type Beginner interface {
 	// Begin starts a transaction with the default options.
 	Begin(ctx context.Context) (Tx, error)
 	// BeginTx starts a transaction with opts, or returns an error for an
-	// option the backend cannot honour.
+	// option the backend cannot honor.
 	BeginTx(ctx context.Context, opts TxOptions) (Tx, error)
 }
 

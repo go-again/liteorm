@@ -46,7 +46,7 @@ func Notify(ctx context.Context, sess liteorm.Session, channel, payload string) 
 }
 
 // Listener subscribes to LISTEN channels on a connection of its own, since LISTEN counts
-// for one connection. Receive blocks until a notification arrives or ctx is cancelled.
+// for one connection. Receive blocks until a notification arrives or ctx is canceled.
 // Run one Receive loop per Listener: Add, Remove and Receive are not for
 // concurrent use, and one called while another runs returns an error. Close may
 // be called from any goroutine at any time. Always Close it: nothing else closes the
@@ -70,7 +70,7 @@ var errListenerBusy = errors.New("postgres: the Listener is in use by another go
 // channel. sess must be a *liteorm.DB opened by this package.
 //
 // The connection is made as every one of the pool, with its BeforeConnect and AfterConnect
-// hooks, but doesn't count for the pool any more: the pool keeps its size, and each
+// hooks, but doesn't count for the pool anymore: the pool keeps its size, and each
 // Listener is one server connection above it. Listen waits until the pool has a connection
 // to give, or room to make one, until ctx ends. DB.Close neither waits for a Listener nor
 // ends it: it goes on until its own Close.
@@ -161,7 +161,7 @@ func (l *Listener) with(ctx context.Context, f func(context.Context, *pgx.Conn) 
 }
 
 // Close closes the connection, after the BeforeClose hook of the pool's configuration. A
-// cancelled ctx doesn't prevent it. Close may run while a Receive is blocked in another
+// canceled ctx doesn't prevent it. Close may run while a Receive is blocked in another
 // goroutine, which then returns ErrListenerClosed. It is idempotent, safe for concurrent use
 // and always returns nil, once the connection is closed.
 func (l *Listener) Close(ctx context.Context) error {

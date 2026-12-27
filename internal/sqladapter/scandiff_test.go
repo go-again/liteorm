@@ -168,7 +168,7 @@ func TestScanAgreesWithDatabaseSQL(t *testing.T) {
 				}
 				break
 			}
-			if panicked { // the plain rows keep their lock and can't be used any more
+			if panicked { // the plain rows keep their lock and can't be used anymore
 				break
 			}
 		}

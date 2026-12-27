@@ -11,7 +11,7 @@
 // [Migrator] built on a *liteorm.DB, each step runs in its own transaction: the
 // step's statements and its ledger update commit together, and a failure rolls
 // both back, leaving the ledger clean at the previous version with none of the
-// step's statements applied. The same transaction serialises concurrent runners
+// step's statements applied. The same transaction serializes concurrent runners
 // (several processes booting against one database): each takes the ledger's
 // write lock first, re-reads the version, and skips a step another runner has
 // already applied, so every version is applied exactly once. A runner that
@@ -122,8 +122,8 @@
 // transaction and never commits or rolls back itself: the caller owns the
 // outcome. Committing applies the run; rolling back (for example after Up
 // returned an error) leaves the schema and the ledger as they were, including a
-// ledger created by that run. Serialising concurrent runners is then the
-// caller's concern. A no-transaction step cannot be honoured inside the
+// ledger created by that run. Serializing concurrent runners is then the
+// caller's concern. A no-transaction step cannot be honored inside the
 // caller's transaction, so Up, UpTo, Rollback and DownTo refuse a run that
 // includes one.
 //
@@ -573,7 +573,7 @@ func (m *Migrator) checkStep(ctx context.Context, mig Migration, dir direction) 
 	noTx := mig.noTx(dir)
 	_, callerTx := m.sess.(*liteorm.BoundTx)
 	if callerTx && noTx {
-		return fmt.Errorf("migrate: %s is marked no-transaction, which a Migrator inside a caller-owned transaction cannot honour; run it with a Migrator on the *liteorm.DB", stepLabel(mig, dir))
+		return fmt.Errorf("migrate: %s is marked no-transaction, which a Migrator inside a caller-owned transaction cannot honor; run it with a Migrator on the *liteorm.DB", stepLabel(mig, dir))
 	}
 	if _, ownTx := m.stepDB(noTx); !ownTx && !callerTx {
 		if err := m.refuseConnScoped(mig, dir, checks); err != nil {

@@ -195,13 +195,13 @@ func (r *remoteSession) refuse(ctx context.Context, src any, query string) error
 // unanswered reports whether err, of a statement in a remote transaction, came without an
 // answer of SQLite, whose errors have a result code. The quicSQL driver has no type for the
 // others: the context of the statement ended while the server ran it, the network failed, or
-// the server has no such transaction any more.
+// the server has no such transaction anymore.
 func unanswered(err error) bool {
 	var code interface{ ExtendedCode() int }
 	return !errors.As(err, &code) && !errors.Is(err, sql.ErrTxDone) && !errors.Is(err, liteorm.ErrInvalidArgument)
 }
 
-// remoteTxEnded reports whether tx has no transaction any more, or the server doesn't take
+// remoteTxEnded reports whether tx has no transaction anymore, or the server doesn't take
 // statements for it: after one that got no answer, the driver can't go on with the
 // transaction, which the server rolls back when it has been idle for a while.
 func remoteTxEnded(ctx context.Context, tx *sql.Tx) bool {
@@ -214,7 +214,7 @@ func remoteTxEnded(ctx context.Context, tx *sql.Tx) bool {
 	return true
 }
 
-// checkRemoteTx refuses transaction options a remote session cannot honour.
+// checkRemoteTx refuses transaction options a remote session cannot honor.
 func checkRemoteTx(o liteorm.TxOptions) error {
 	if o.ReadOnly {
 		return errRemoteReadOnly

@@ -84,7 +84,7 @@ func TestStatementWithOpenRows(t *testing.T) {
 
 // TestNestedRollbackWithOpenRows: a nested transaction that fails, or panics, among the rows
 // of a query it runs is undone like any other, and the outer one goes on. When its context
-// was cancelled the connection may be gone, and with it the outer transaction, whose
+// was canceled the connection may be gone, and with it the outer transaction, whose
 // statements and Commit are errors then. In no case is the nested work stored without the outer one's.
 func TestNestedRollbackWithOpenRows(t *testing.T) {
 	errStop := errors.New("stop")
@@ -169,7 +169,7 @@ func TestNestedRollbackWithOpenRows(t *testing.T) {
 						return nil
 					})
 					if !errors.Is(err, context.Canceled) {
-						return rows, fmt.Errorf("after a cancelled context: %w", err)
+						return rows, fmt.Errorf("after a canceled context: %w", err)
 					}
 					return rows, errStop
 				},

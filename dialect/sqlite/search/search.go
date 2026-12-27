@@ -150,7 +150,7 @@ func (v *Vector) Search(ctx context.Context, query []float32, k int) ([]int64, e
 	return keys(scored), nil
 }
 
-// SearchScored is Search but also reports each neighbour's raw distance (smaller
+// SearchScored is Search but also reports each neighbor's raw distance (smaller
 // is nearer).
 func (v *Vector) SearchScored(ctx context.Context, query []float32, k int) ([]Scored, error) {
 	if err := checkK(k); err != nil {

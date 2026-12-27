@@ -139,7 +139,7 @@ func TestInsertRepeats(t *testing.T) {
 			}
 		})
 	}
-	t.Run("cancelled", func(t *testing.T) {
+	t.Run("canceled", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
 		db := deadlocking{deadlocks: 1000, fails: deadlock}

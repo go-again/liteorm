@@ -130,7 +130,7 @@ func IntrospectColumnsFull(ctx context.Context, sess liteorm.Session, table stri
 // single query via the dialect's [dialect.AllColumnsIntrospector], keyed by table
 // name — so a schema browser scales to hundreds of tables with one round trip. The
 // bool is false (with no error) when the dialect does not implement the capability,
-// signalling the caller to fall back to per-table [IntrospectColumnsFull]. A
+// signaling the caller to fall back to per-table [IntrospectColumnsFull]. A
 // default the catalog can't report in full is read from its table, in one more
 // query for each table that has one.
 func IntrospectAllColumnsFull(ctx context.Context, sess liteorm.Session) (map[string][]ColumnInfo, bool, error) {

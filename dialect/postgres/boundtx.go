@@ -36,7 +36,7 @@ const (
 //   - Whoever ends the transaction owns the connection until that is done. For a context
 //     that ends, this is the goroutine that context.AfterFunc starts, unless a Commit, a
 //     Rollback or a statement on the pinned handle finds out first and does it.
-//   - When a call owns the connection as the context ends, its own context is cancelled,
+//   - When a call owns the connection as the context ends, its own context is canceled,
 //     and pgx stops it. The connection changes hands when it has returned.
 //
 // Closing the network connection is the one thing another goroutine may do meanwhile.
@@ -113,7 +113,7 @@ type binding struct {
 	stop func() bool // ends the watch over ctx
 	err  error       // why the transaction takes no more statements
 	late bool        // because ctx has ended
-	over bool        // it has ended, and nothing here uses the connection any more
+	over bool        // it has ended, and nothing here uses the connection anymore
 	seen bool        // other code has the pgx.Tx, and may ask it for the *pgx.Conn
 	lent bool        // other code has the *pgx.Conn, whose use nothing can see
 }
@@ -161,7 +161,7 @@ func (b *binding) isOver() bool {
 	return b.over
 }
 
-// gone reports whether there is no transaction on the connection any more.
+// gone reports whether there is no transaction on the connection anymore.
 func (b *binding) gone() bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()

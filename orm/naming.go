@@ -21,7 +21,7 @@ const (
 	NativePluralNaming = scan.NativePluralNaming
 	// GormNaming reproduces GORM's default naming strategy exactly, for ASCII
 	// identifiers: capital runs split before the next word and GORM's fixed list
-	// of common initialisms is honoured (TLSMode -> "tls_mode", APIKey ->
+	// of common initialisms is honored (TLSMode -> "tls_mode", APIKey ->
 	// "api_key", HAProxyHTTPSRule -> "ha_proxy_http_s_rule"), and table names
 	// are GORM's plurals (ALBSnippet -> "alb_snippets", Person -> "people").
 	// An index declared without a name is named as GORM names it,
@@ -64,5 +64,5 @@ func UseNamingStrategy(s NamingStrategy) { scan.SetNaming(s) }
 // Under GormNaming a registered word extends GORM's built-in irregulars: it
 // matches the end of the whole table name and is tried after them, as an
 // irregular added to GORM's pluralizer would be. Register plurals at startup;
-// a schema resolved before the registration is resolved again afterwards.
+// a schema resolved before the registration is resolved again afterward.
 func RegisterPlural(singular, plural string) { scan.RegisterPlural(singular, plural) }

@@ -20,7 +20,7 @@ type Doc struct {
 func (Doc) TableName() string { return "docs" }
 
 // corpus: a tiny 3-dimensional embedding space plus titles, chosen so the
-// nearest-neighbour and full-text results are unambiguous.
+// nearest-neighbor and full-text results are unambiguous.
 var corpus = []struct {
 	id    int64
 	title string

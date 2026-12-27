@@ -109,7 +109,7 @@ type Field struct {
 	indexDecls []indexDecl // index memberships from the tag, grouped by resolveIndexes
 	autoAsked  bool        // AutoIncrement is set by an option, and not only by the type of a key
 	embeddedID bool        // the ID of a struct embedded with a prefix, which is no key of the model
-	idxErr     error       // an index tag that can't be honoured, surfaced by resolveIndexes
+	idxErr     error       // an index tag that can't be honored, surfaced by resolveIndexes
 }
 
 // Relation is an association. For has-many/belongs-to, OwnerKey/TargetKey are the

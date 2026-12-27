@@ -84,7 +84,7 @@ func usable(t *testing.T, db *liteorm.DB, table string) {
 		time.Sleep(time.Millisecond)
 	}
 	if _, err := db.ExecContext(ctx, "DELETE FROM "+table+" WHERE id = 0"); err != nil {
-		t.Fatalf("a write afterwards: %v", err)
+		t.Fatalf("a write afterward: %v", err)
 	}
 }
 

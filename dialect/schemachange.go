@@ -1,6 +1,6 @@
 package dialect
 
-// SchemaChangeLocker is an optional capability for serialising the schema
+// SchemaChangeLocker is an optional capability for serializing the schema
 // changes of concurrent sessions, the creation of a table included: a table
 // that does not exist yet can't be locked with a [TableLocker].
 //

@@ -73,7 +73,7 @@ func TestIndexBeforeAfterHooks(t *testing.T) {
 	type want struct{ column, own int }
 	for name, tc := range map[string]struct {
 		effect afterEffect
-		want   want // the embedding indexed afterwards
+		want   want // the embedding indexed afterward
 	}{
 		"nothing":        {afterEffect{}, want{2, 2}},
 		"drop":           {afterEffect{Drop: true}, want{2, 2}},

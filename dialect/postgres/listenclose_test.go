@@ -142,12 +142,12 @@ func TestListenerRefusesConcurrentUse(t *testing.T) {
 	}
 }
 
-// TestListenerReceiveCancelled: a cancelled Receive reports the context's error
+// TestListenerReceiveCanceled: a canceled Receive reports the context's error
 // and leaves the Listener usable.
-func TestListenerReceiveCancelled(t *testing.T) {
+func TestListenerReceiveCanceled(t *testing.T) {
 	ctx := context.Background()
 	db := openSingleConn(t)
-	l, err := postgres.Listen(ctx, db, "listener_cancelled")
+	l, err := postgres.Listen(ctx, db, "listener_canceled")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,7 +157,7 @@ func TestListenerReceiveCancelled(t *testing.T) {
 	if _, err := l.Receive(rctx); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("Receive = %v, want context.DeadlineExceeded", err)
 	}
-	if err := l.Add(ctx, "listener_cancelled_more"); err != nil {
-		t.Errorf("Add after a cancelled Receive: %v", err)
+	if err := l.Add(ctx, "listener_canceled_more"); err != nil {
+		t.Errorf("Add after a canceled Receive: %v", err)
 	}
 }

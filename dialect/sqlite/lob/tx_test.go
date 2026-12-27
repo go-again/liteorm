@@ -150,12 +150,12 @@ func TestLOB_InTx_DropAtomic(t *testing.T) {
 	}
 }
 
-// TestLOB_InTx_CancelledContextRollsBack: when the caller's context is cancelled
+// TestLOB_InTx_CanceledContextRollsBack: when the caller's context is canceled
 // inside the callback, InTx still rolls the transaction back, so the connection
 // it pinned goes back to the pool clean. With a single-connection pool the next
 // transaction runs on that same connection: it must start normally and must not
 // see the rolled-back row.
-func TestLOB_InTx_CancelledContextRollsBack(t *testing.T) {
+func TestLOB_InTx_CanceledContextRollsBack(t *testing.T) {
 	ctx := context.Background()
 	db := openDB(t)
 	g, _ := sqlite.Native(db)

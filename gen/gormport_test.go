@@ -1102,7 +1102,7 @@ func TestPortSourceKeepsGormTagForInexpressibleIndex(t *testing.T) {
 	}
 }
 
-// A gorm index option the orm package doesn't honour (collate, type, another sort,
+// A gorm index option the orm package doesn't honor (collate, type, another sort,
 // class other than UNIQUE, expression) is dropped with a note, so the ported
 // model still resolves; only a field whose sole unportable option is where:
 // keeps its gorm tag.

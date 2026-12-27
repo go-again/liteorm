@@ -374,7 +374,7 @@ func appendLock(b []byte, d dialect.Dialect, lock *Lock) []byte {
 // FeatRowLockHint, and nothing elsewhere. UPDLOCK holds an update lock to the end
 // of the transaction, as REPEATABLEREAD does a shared one, whatever the
 // transaction's isolation level; ROWLOCK asks for row rather than page locks, so
-// that a neighbouring row stays free.
+// that a neighboring row stays free.
 func appendLockHint(b []byte, d dialect.Dialect, lock *Lock) []byte {
 	if lock == nil || !d.Features().Has(dialect.FeatRowLockHint) {
 		return b

@@ -208,7 +208,7 @@ func errIncludeDeletedPlain(field string) error {
 }
 
 // gormIndexDecls parses every `unique`, `index:` and `uniqueIndex:` entry of a
-// gorm tag. An index value is "<name>[,<option>...]"; the honoured options are
+// gorm tag. An index value is "<name>[,<option>...]"; the honored options are
 // priority:<n>, unique, class:UNIQUE, where:<predicate>, sort:asc, sort:desc,
 // length:<n>, composite:<name>, which names an unnamed index after <name> so that several
 // fields share it, and includeDeleted, LiteORM's own, which GORM ignores — any other option
@@ -299,7 +299,7 @@ func parseGormIndexValue(field, v string) (indexDecl, error) {
 	return d, nil
 }
 
-// splitEscaped splits s on sep, honouring a backslash-escaped separator.
+// splitEscaped splits s on sep, honoring a backslash-escaped separator.
 func splitEscaped(s string, sep byte) []string {
 	var out []string
 	var b strings.Builder
@@ -844,7 +844,7 @@ func (spec indexSpec) keyOrder(i int) string {
 	return ""
 }
 
-// indexKeySQL renders the parenthesised key of spec, what follows it and its WHERE
+// indexKeySQL renders the parenthesized key of spec, what follows it and its WHERE
 // clause. On a
 // dialect without partial indexes (dialect.FeatPartialIndex) but with functional
 // ones, a "<column> IS NULL" scope becomes functional key parts that yield NULL

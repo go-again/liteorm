@@ -393,7 +393,7 @@ func (gfNativeRenamed) TableName() string            { return "snippets" }
 func (gfNativeRenamed) PreviousTableNames() []string { return []string{"alb_snippets"} }
 
 // TestGormFixtureAdoptionRefusesNamingCollision: an adoption whose table
-// AutoMigrate could not sync afterwards (a column under the other naming) is
+// AutoMigrate could not sync afterward (a column under the other naming) is
 // refused before the rename, leaving gorm's table where it was.
 func TestGormFixtureAdoptionRefusesNamingCollision(t *testing.T) {
 	db := openGormFixture(t)

@@ -163,7 +163,7 @@ func TransactionValue[R any](ctx context.Context, db Transactor, fn func(tx *Bou
 		err = ErrManagedTransaction
 	}
 	if err == nil && nested {
-		// A cancelled context stops the commit of a transaction, not of a savepoint.
+		// A canceled context stops the commit of a transaction, not of a savepoint.
 		err = ctx.Err()
 	}
 	if err == nil {

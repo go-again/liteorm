@@ -71,7 +71,7 @@ func TestZoneRoundTrip(t *testing.T) {
 				t.Errorf("%v in %v is bound with an offset of %ds", at, loc, offset)
 			}
 			for _, typ := range []string{"DATETIME", "DATETIME2", "SMALLDATETIME", "DATE", "TIME"} {
-				// The driver returns the column's wall clock labelled UTC.
+				// The driver returns the column's wall clock labeled UTC.
 				if got := z.readTime(typ)(withWallClock(arg, time.UTC)); !got.Equal(at) {
 					t.Errorf("%v through a %s in %v reads back as %v", at, typ, loc, got)
 				}

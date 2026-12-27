@@ -1,6 +1,6 @@
 // Package random_test compares LiteORM with a model of a database in memory. From a seed
 // it makes a sequence of operations on a few models, runs it on a backend and checks what
-// each call returns, what its struct holds afterwards and every row of every table.
+// each call returns, what its struct holds afterward and every row of every table.
 package random_test
 
 import (
@@ -240,8 +240,8 @@ func (r *runner) step(ctx context.Context, sess liteorm.Session, o *op, indent s
 		}
 	}
 	if err != nil {
-		if r.ended(ctx) && (isCancelled(got.err) || errors.Is(got.err, sql.ErrTxDone)) {
-			return errCancelled, nil
+		if r.ended(ctx) && (isCanceled(got.err) || errors.Is(got.err, sql.ErrTxDone)) {
+			return errCanceled, nil
 		}
 		return got.class, err
 	}
@@ -359,8 +359,8 @@ func (r *runner) transaction(ctx context.Context, sess liteorm.Session, o *op, i
 	}
 	r.code = append(r.code, indent+"liteorm.Transaction(ctx, "+onCode+", func(db *liteorm.BoundTx) error {")
 	var lost error
-	gone := false // no statement of the transaction works any more
-	cut := false  // a statement in it was cancelled
+	gone := false // no statement of the transaction works anymore
+	cut := false  // a statement in it was canceled
 	got := liteorm.Transaction(calls, on, func(tx *liteorm.BoundTx) error {
 		for _, sub := range o.body {
 			class, err := r.step(calls, tx, sub, indent+"\t")
@@ -368,8 +368,8 @@ func (r *runner) transaction(ctx context.Context, sess liteorm.Session, o *op, i
 				lost = err
 				return err
 			}
-			cut = cut || class == errCancelled
-			if class == errCancelled && !r.ended(ctx) {
+			cut = cut || class == errCanceled
+			if class == errCanceled && !r.ended(ctx) {
 				if sub.verb != transaction {
 					return errAbort
 				}
@@ -383,7 +383,7 @@ func (r *runner) transaction(ctx context.Context, sess liteorm.Session, o *op, i
 					gone = true
 					r.losses++
 				case err != nil:
-					lost = fmt.Errorf("after a nested transaction that was cancelled: %w", err)
+					lost = fmt.Errorf("after a nested transaction that was canceled: %w", err)
 					return lost
 				default:
 					continue
@@ -427,17 +427,17 @@ func (r *runner) transaction(ctx context.Context, sess liteorm.Session, o *op, i
 	}
 	if ended := gone || cut || r.ended(ctx); ended && got != nil {
 		// A savepoint may find the transaction gone before it finds out why.
-		if !gone && !isCancelled(got) && !errors.Is(got, errAbort) && (begun == nil || !errors.Is(got, sql.ErrTxDone)) {
-			return noError, fmt.Errorf("the transaction was cancelled, but failed with: %w", got)
+		if !gone && !isCanceled(got) && !errors.Is(got, errAbort) && (begun == nil || !errors.Is(got, sql.ErrTxDone)) {
+			return noError, fmt.Errorf("the transaction was canceled, but failed with: %w", got)
 		}
 		r.cancels++
 		now := r.st.now
 		r.st = before
 		r.st.now = now
 		if sess != liteorm.Session(r.db) {
-			return errCancelled, nil
+			return errCanceled, nil
 		}
-		return errCancelled, r.compare(parent, sess)
+		return errCanceled, r.compare(parent, sess)
 	}
 	if got != nil && !errors.Is(got, errAbort) {
 		return noError, fmt.Errorf("the transaction failed: %w", got)
@@ -451,7 +451,7 @@ func (r *runner) transaction(ctx context.Context, sess liteorm.Session, o *op, i
 			if !errors.Is(got, liteorm.ErrTransactionLost) {
 				return noError, fmt.Errorf("the transaction is lost, but its error doesn't say so: %w", got)
 			}
-			return errCancelled, nil
+			return errCanceled, nil
 		}
 	}
 	return class, r.compare(parent, sess)

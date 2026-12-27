@@ -17,7 +17,7 @@ import (
 )
 
 // migrateServer is a live server backend with transactional DDL, on which the
-// migration runner serialises concurrent runners and rolls failed steps back.
+// migration runner serializes concurrent runners and rolls failed steps back.
 type migrateServer struct {
 	id   conformance.BackendID
 	open func() (*liteorm.DB, error)
@@ -76,7 +76,7 @@ func serverTableExists(t *testing.T, db *liteorm.DB, name string) bool {
 }
 
 // TestMigrateConcurrentRunnersServer: runners on separate pools against one
-// fresh Postgres or SQL Server database serialise on the ledger, from its
+// fresh Postgres or SQL Server database serialize on the ledger, from its
 // creation and seeding on; each version is applied exactly once, and no runner
 // sees a dirty ledger, a lock error or a deadlock.
 func TestMigrateConcurrentRunnersServer(t *testing.T) {

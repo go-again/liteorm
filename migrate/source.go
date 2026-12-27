@@ -33,7 +33,7 @@ var (
 // comments may precede it. In a split file it marks that direction only; in a
 // single file it marks both directions when it precedes the first section
 // marker, or one direction when it sits at the top of that section. The
-// established opt-outs of the other formats are honoured too: goose's
+// established opt-outs of the other formats are honored too: goose's
 // -- +goose NO TRANSACTION marks both directions of its file, and sql-migrate's
 // -- +migrate Up notransaction / -- +migrate Down notransaction mark one
 // direction. Annotations are read more leniently than goose reads them:
@@ -254,7 +254,7 @@ var errPreambleSQL = errors.New("SQL before the first -- +goose Up / -- +migrate
 
 // parseDirective inspects the body of a line comment (the text after "--") for
 // a liteorm directive. It reports whether the line is the no-transaction
-// directive, and errors on any other "liteorm:" line: an unknown or misspelt
+// directive, and errors on any other "liteorm:" line: an unknown or misspelled
 // directive, or trailing text not introduced by whitespace and "--". Matching
 // is case-insensitive, like the goose and sql-migrate annotations.
 func parseDirective(body string) (bool, error) {
@@ -434,7 +434,7 @@ const (
 )
 
 // parseAnnotation reads a goose or sql-migrate marker from a line-comment body,
-// normalised the way those tools read them: "--+goose" and "-- +goose" alike,
+// normalized the way those tools read them: "--+goose" and "-- +goose" alike,
 // any run of whitespace between words, any case. noTx reports sql-migrate's
 // per-direction "notransaction" option.
 func parseAnnotation(body string) (a annotation, noTx bool) {

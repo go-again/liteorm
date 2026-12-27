@@ -125,7 +125,7 @@ func (m *Model) Lookup(beside []int, name string) *Field {
 // nearest returns the field that is the key called after name: the one whose column is one
 // of Candidates(n, name, "ID"), else the one whose Go name is <name>ID; nil when there is
 // none. For a relation field at the index path beside it looks in the embedded struct that
-// holds the field first, then outwards, so that structs embedded with a prefix each keep
+// holds the field first, then outward, so that structs embedded with a prefix each keep
 // their own key. Two candidates in one place are an error.
 func (m *Model) nearest(n scan.Naming, beside []int, name string) (*Field, error) {
 	cands := Candidates(n, name, "ID")

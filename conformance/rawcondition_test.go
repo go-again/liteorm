@@ -375,7 +375,7 @@ type rcCode struct {
 func (rcCode) TableName() string { return "rc_codes" }
 
 // TestIndexPredicateWithOr: the predicate of a unique index is one condition next to the
-// scope of the live rows, and the index is no difference afterwards.
+// scope of the live rows, and the index is no difference afterward.
 func TestIndexPredicateWithOr(t *testing.T) {
 	ctx := context.Background()
 	for _, b := range liveBackends(t) {

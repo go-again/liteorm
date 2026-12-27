@@ -81,7 +81,7 @@ var (
 // CREATE TABLE on MySQL commits by itself, and when the connection is closed, as the
 // drivers for Postgres and MySQL do when the context of a statement ends while it runs. The
 // error wraps the one that led to it, so IsRetryable is true after a deadlock. No statement
-// is sent any more, since it would run on its own and be stored whatever becomes of the
+// is sent anymore, since it would run on its own and be stored whatever becomes of the
 // rest: return the error and begin the work again. It matches sql.ErrTxDone too.
 //
 // It is found when a nested transaction begins or ends. On a remote SQLite session it is

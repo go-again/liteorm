@@ -25,7 +25,7 @@ var closeKinds = map[string]func(t *testing.T) (*liteorm.DB, error){
 }
 
 // TestClose_Concurrent: Close may be called from several goroutines at once,
-// while others use the handle, and again afterwards; every call returns nil.
+// while others use the handle, and again afterward; every call returns nil.
 func TestClose_Concurrent(t *testing.T) {
 	for name, open := range closeKinds {
 		t.Run(name, func(t *testing.T) {

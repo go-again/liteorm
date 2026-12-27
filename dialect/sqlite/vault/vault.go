@@ -94,7 +94,7 @@ func Open(ctx context.Context, path string, opts ...liteorm.Option) (*liteorm.DB
 // opened or created, with an error matching ctx.Err(). Loading an existing
 // container stops between its reads when ctx ends, and the first connection
 // and its setup statements run under ctx; a single read, the key resolution
-// and a new container's initialisation run to completion once begun. On an
+// and a new container's initialization run to completion once begun. On an
 // error the VFS is unregistered and cfg.VFSCloser closed.
 func OpenConfig(ctx context.Context, cfg gosqlite.Config, vopts Options, opts ...liteorm.Option) (*liteorm.DB, error) {
 	g, err := gvault.Open(ctx, withDefaultTxLock(cfg), vopts)

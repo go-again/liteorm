@@ -796,7 +796,7 @@ func TestIndexUniqueAndPlainUnderGormNaming(t *testing.T) {
 	}
 }
 
-// Malformed quoting never panics the canonicaliser or the index paths that use
+// Malformed quoting never panics the canonicalizer or the index paths that use
 // it: an empty quoted identifier keeps its literal text as a token.
 func TestCanonicalSQLEmptyQuotedIdentifier(t *testing.T) {
 	for _, in := range []string{`x = (-"")`, `(-"") IS NULL`, `""(1)`, `x = "`, `x = (-")`, "x = (-``)", `x = (-[)`, `"`} {
@@ -906,7 +906,7 @@ func TestResolveIndexesOrderAndFieldFlags(t *testing.T) {
 }
 
 // canonicalSQL expands a top-level IN or BETWEEN only when its whole shape is
-// recognised, and leaves every other spelling as written.
+// recognized, and leaves every other spelling as written.
 func TestCanonicalSQLComparisonEdges(t *testing.T) {
 	cases := map[string]string{
 		`x IN (1, 2)`:                   `x = 1 or x = 2`,

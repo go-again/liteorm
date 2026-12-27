@@ -115,7 +115,7 @@ func (tx *Tx) Session() liteorm.Session { return tx.sess }
 // commit did not take effect and leaves them if it did, or if the row can't be
 // read. After an error from COMMIT, re-read the rows before retrying.
 //
-// The rollback runs even when ctx is cancelled, so the pinned connection returns
+// The rollback runs even when ctx is canceled, so the pinned connection returns
 // to the pool without an open transaction; if the rollback itself fails, the
 // connection is discarded rather than reused.
 //
@@ -160,7 +160,7 @@ func InTx(ctx context.Context, sess liteorm.Session, fn func(tx *Tx) error) erro
 }
 
 // rollbackOrDiscard rolls back the transaction open on sc and reports whether it
-// did. The rollback must run even when ctx is already cancelled (often the very
+// did. The rollback must run even when ctx is already canceled (often the very
 // reason the transaction failed), so it is detached from ctx's cancellation. If
 // the rollback still fails, the connection is discarded instead of returning to
 // the pool with the transaction open: a Raw callback returning driver.ErrBadConn

@@ -35,7 +35,7 @@ func (bitDoc) SearchIndexes() []orm.SearchIndex {
 }
 
 // TestVector_Encodings: a local vector search queries an int8 or bit index with
-// the index's own encoding and returns the expected nearest neighbour.
+// the index's own encoding and returns the expected nearest neighbor.
 func TestVector_Encodings(t *testing.T) {
 	ctx := context.Background()
 	db, err := sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "enc.db"))

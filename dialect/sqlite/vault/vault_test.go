@@ -300,7 +300,7 @@ func TestVault_ReadWriteTransactionTakesWriteLock(t *testing.T) {
 }
 
 // TestVault_RefusesItsOwnPragmasInExtra: a pragma the vault applies itself is
-// refused in Pragmas.Extra, naming it, and the field for it is honoured.
+// refused in Pragmas.Extra, naming it, and the field for it is honored.
 func TestVault_RefusesItsOwnPragmasInExtra(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "app.db.vault")

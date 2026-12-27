@@ -70,7 +70,7 @@ func TestRawWithMarkersCountsThem(t *testing.T) {
 }
 
 // TestLiteralQuestionMarkInASubquery: an operator spelled with a ? keeps its
-// meaning and its neighbours their numbers when the query around it renders the
+// meaning and its neighbors their numbers when the query around it renders the
 // text again, twice for a subquery in a subquery.
 func TestLiteralQuestionMarkInASubquery(t *testing.T) {
 	pg := mockSession{d: sqlgen.Postgres}

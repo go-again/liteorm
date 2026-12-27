@@ -40,7 +40,7 @@ func assertEmptyDir(t *testing.T, dir string) {
 // fails with an error matching the context's, before it creates the database
 // file or registers a VFS, and closes the VFSCloser it was handed.
 func TestOpen_DoneContext(t *testing.T) {
-	cancelled, cancel := context.WithCancel(t.Context())
+	canceled, cancel := context.WithCancel(t.Context())
 	cancel()
 	expired, cancelExpired := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
 	defer cancelExpired()
@@ -73,7 +73,7 @@ func TestOpen_DoneContext(t *testing.T) {
 		name string
 		ctx  context.Context
 		want error
-	}{{"canceled", cancelled, context.Canceled}, {"deadline", expired, context.DeadlineExceeded}} {
+	}{{"canceled", canceled, context.Canceled}, {"deadline", expired, context.DeadlineExceeded}} {
 		for _, c := range cases {
 			t.Run(done.name+"/"+c.name, func(t *testing.T) {
 				dir := t.TempDir()
@@ -96,10 +96,10 @@ func TestOpen_DoneContext(t *testing.T) {
 			if path != gosqlite.InMemory {
 				path = filepath.Join(t.TempDir(), path)
 			}
-			db, err := sqlite.OpenConfig(cancelled, gosqlite.Config{Path: path, VFSCloser: &cc})
+			db, err := sqlite.OpenConfig(canceled, gosqlite.Config{Path: path, VFSCloser: &cc})
 			if err == nil {
 				_ = db.Close()
-				t.Fatalf("%s: open with a cancelled context succeeded", path)
+				t.Fatalf("%s: open with a canceled context succeeded", path)
 			}
 			if got := cc.n.Load(); got != 1 {
 				t.Errorf("%s: VFSCloser closed %d times, want 1", path, got)

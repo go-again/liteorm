@@ -180,7 +180,7 @@ func (o *op) written(c int) bool {
 	return !slices.Contains(o.omit, c)
 }
 
-// prepare gives the row that an insert of r stores, what the struct holds afterwards and
+// prepare gives the row that an insert of r stores, what the struct holds afterward and
 // which columns the insert writes.
 func (st *state) prepare(o *op, r row, stampUpdate bool) (stored, after row, wrote []int, class errClass) {
 	s := o.schema
@@ -674,7 +674,7 @@ func (e *expectation) check(got *outcome) error {
 	if len(e.structs) > 0 && got.structs != nil {
 		for i, w := range e.structs {
 			if !sameRow(w, got.structs[i]) {
-				return fmt.Errorf("struct %d holds afterwards\n  got  %s\n  want %s", i, showRow(got.structs[i]), showRow(w))
+				return fmt.Errorf("struct %d holds afterward\n  got  %s\n  want %s", i, showRow(got.structs[i]), showRow(w))
 			}
 		}
 	}

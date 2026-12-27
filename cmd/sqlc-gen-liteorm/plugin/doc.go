@@ -5,7 +5,7 @@
 // these types.
 //
 // codegen.proto is sqlc's plugin protocol definition, vendored with its MIT
-// licence notice; codegen.pb.go is generated from it by protoc-gen-go and must
+// license notice; codegen.pb.go is generated from it by protoc-gen-go and must
 // not be edited by hand.
 package plugin
 

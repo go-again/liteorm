@@ -107,7 +107,7 @@ func OpenConfig(ctx context.Context, cfg *driver.Config, opts ...liteorm.Option)
 	return out, nil
 }
 
-// txEnded reports whether tx has no transaction any more: the server rolls one back
+// txEnded reports whether tx has no transaction anymore: the server rolls one back
 // itself when it picks it to break a deadlock, and commits it before a statement such as
 // CREATE TABLE. A savepoint then lasts no longer than the statement that sets it. The
 // driver closes the connection when a context ends while a statement runs, and the server

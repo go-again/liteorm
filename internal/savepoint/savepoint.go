@@ -24,7 +24,7 @@ type Stack struct {
 	open   []int
 	failed error // the error of the last statement that failed since a savepoint last ended
 	doubt  error // the error of a statement after which the transaction may be gone
-	lost   error // why no statement may run any more, once the database has ended the transaction
+	lost   error // why no statement may run anymore, once the database has ended the transaction
 }
 
 // Next returns the number of the next savepoint, which is unique within the

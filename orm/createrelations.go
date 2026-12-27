@@ -29,7 +29,7 @@ import (
 //
 // The rows are written level by level: v, all its children, then theirs, each level in
 // the order of the fields. Every row is a statement of its own, so each struct has its
-// key afterwards on every backend, and an error names its row, as in
+// key afterward on every backend, and an error names its row, as in
 // "Flag.Segments[1].Constraints[0]". The create hooks fire for each row inserted, before
 // its children exist, and a Before hook sees the key of its owner. A hook-synced search
 // index (see SyncHooks) of any of the rows is written in the same transaction. For large

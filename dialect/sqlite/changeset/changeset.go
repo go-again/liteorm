@@ -331,7 +331,7 @@ func captureRemote(ctx context.Context, db *sql.DB, tables []string, fn func(ctx
 	}); err != nil {
 		return nil, err
 	}
-	// End the server-side SESSION even if fn panics or ctx is cancelled (often the
+	// End the server-side SESSION even if fn panics or ctx is canceled (often the
 	// very reason the capture is abandoned), so a capture never leaks onto the
 	// pooled connection: EndCapture runs on a context detached from ctx's
 	// cancellation, bounded by endCaptureTimeout, and if it still fails the

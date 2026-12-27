@@ -1,5 +1,5 @@
 // Command search is a tour of liteorm's SQLite-only advanced search: vector
-// (sqlite-vec) nearest-neighbour, full-text (FTS5) keyword/phrase queries, and
+// (sqlite-vec) nearest-neighbor, full-text (FTS5) keyword/phrase queries, and
 // the hybrid reciprocal-rank-fusion that combines them.
 //
 // It shows two layers. The DECLARATIVE layer is the recommended path: a model
@@ -130,7 +130,7 @@ func run() error {
 		}
 	}
 
-	// ---- Vector nearest-neighbour ----
+	// ---- Vector nearest-neighbor ----
 	section("Vector search: nearest to the 'space' topic")
 	vkeys, err := vidx.Search(ctx, spaceQuery, 3)
 	if err != nil {
@@ -173,7 +173,7 @@ func run() error {
 		fmt.Printf("  %.4f  %s\n", fused[i].Score, d.Title)
 	}
 	fmt.Println("  → 'The Software Behind Spaceflight' tops the list: it ranks in BOTH")
-	fmt.Println("    the vector neighbourhood and the text query, which neither alone ranks first.")
+	fmt.Println("    the vector neighborhood and the text query, which neither alone ranks first.")
 
 	fmt.Println()
 	return nil

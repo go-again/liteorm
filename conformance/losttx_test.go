@@ -260,7 +260,7 @@ func TestTransactionLostByClosedConnection(t *testing.T) {
 		if own[b.id] == "" {
 			continue // SQLite runs in the process
 		}
-		cancelled := func(tx *liteorm.BoundTx) error {
+		canceled := func(tx *liteorm.BoundTx) error {
 			short, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
 			defer cancel()
 			_, err := tx.ExecContext(short, slow[b.id])
@@ -290,8 +290,8 @@ func TestTransactionLostByClosedConnection(t *testing.T) {
 			time.Sleep(100 * time.Millisecond)
 			return lostAdd(ctx, tx, "nested")
 		}
-		for name, end := range map[string]func(*liteorm.BoundTx) error{"cancelled": cancelled, "killed": killed} {
-			if name == "cancelled" && slow[b.id] == "" {
+		for name, end := range map[string]func(*liteorm.BoundTx) error{"canceled": canceled, "killed": killed} {
+			if name == "canceled" && slow[b.id] == "" {
 				continue // the driver keeps the connection
 			}
 			for _, begins := range []bool{false, true} { // a savepoint that can't be set finds out too
@@ -307,7 +307,7 @@ func TestTransactionLostByClosedConnection(t *testing.T) {
 						if !errors.Is(err, liteorm.ErrTransactionLost) || !errors.Is(err, sql.ErrTxDone) || !errors.Is(err, cause) {
 							t.Errorf("%s: %v; want ErrTransactionLost and %v", what, err, cause)
 						}
-						if name == "cancelled" && !errors.Is(err, context.DeadlineExceeded) {
+						if name == "canceled" && !errors.Is(err, context.DeadlineExceeded) {
 							t.Errorf("%s: %v; want the context's error too", what, err)
 						}
 					}

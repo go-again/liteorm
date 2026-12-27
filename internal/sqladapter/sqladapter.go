@@ -47,7 +47,7 @@ type Config struct {
 	Normalize NormalizeFunc // nil: driver errors are returned as they are
 	// Check runs before every transaction begins, on the pool and on any
 	// connection pinned from it. A backend uses it to refuse options its driver
-	// accepts but does not honour. Nil accepts every option.
+	// accepts but does not honor. Nil accepts every option.
 	Check TxCheck
 	Begin BeginFunc // nil: BeginTx
 	// Args, when set, rewrites the arguments of every statement run on the
@@ -265,7 +265,7 @@ func (r runner) failed(ctx context.Context, err error) error {
 }
 
 // cause returns err, or the error of begun, the context the transaction began with, when that
-// one has ended it: database/sql sees only the transaction's own context, which is cancelled
+// one has ended it: database/sql sees only the transaction's own context, which is canceled
 // then, also where the caller's has passed its deadline. ctx is the context of the statement.
 func cause(ctx, begun context.Context, err error) error {
 	if begun != nil && errors.Is(err, context.Canceled) && !errors.Is(ctx.Err(), context.Canceled) {

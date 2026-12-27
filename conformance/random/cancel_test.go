@@ -16,21 +16,21 @@ import (
 
 // cancelHelpers are what the printed program needs for a context that ends at a statement.
 // The tests use a copy of them.
-const cancelHelpers = `type canceller struct {
+const cancelHelpers = `type canceler struct {
 	left   int
 	after  bool
 	wait   time.Duration // cancel so long after the statement began
 	cancel context.CancelFunc
-	up     *canceller
+	up     *canceler
 }
 
 type cancelKey struct{}
 
-// cancelAt gives a context that is cancelled before its n-th statement or after it, or, with
+// cancelAt gives a context that is canceled before its n-th statement or after it, or, with
 // a wait, while it runs.
 func cancelAt(ctx context.Context, n int, after bool, wait time.Duration) context.Context {
-	c := &canceller{left: n, after: after, wait: wait}
-	c.up, _ = ctx.Value(cancelKey{}).(*canceller)
+	c := &canceler{left: n, after: after, wait: wait}
+	c.up, _ = ctx.Value(cancelKey{}).(*canceler)
 	ctx, c.cancel = context.WithCancel(ctx)
 	return context.WithValue(ctx, cancelKey{}, c)
 }
@@ -46,7 +46,7 @@ func (b begunWith) Begin(context.Context) (*liteorm.BoundTx, error) { return b.D
 type cancelObserver struct{}
 
 func (cancelObserver) BeforeQuery(ctx context.Context, _ *liteorm.QueryEvent) context.Context {
-	c, _ := ctx.Value(cancelKey{}).(*canceller)
+	c, _ := ctx.Value(cancelKey{}).(*canceler)
 	for ; c != nil; c = c.up {
 		if c.left--; c.left == 0 && !c.after {
 			if c.wait > 0 {
@@ -60,7 +60,7 @@ func (cancelObserver) BeforeQuery(ctx context.Context, _ *liteorm.QueryEvent) co
 }
 
 func (cancelObserver) AfterQuery(ctx context.Context, _ *liteorm.QueryEvent) {
-	c, _ := ctx.Value(cancelKey{}).(*canceller)
+	c, _ := ctx.Value(cancelKey{}).(*canceler)
 	for ; c != nil; c = c.up {
 		if c.left == 0 && c.after {
 			c.cancel()
@@ -70,19 +70,19 @@ func (cancelObserver) AfterQuery(ctx context.Context, _ *liteorm.QueryEvent) {
 
 `
 
-type canceller struct {
+type canceler struct {
 	left   int
 	after  bool
 	wait   time.Duration // cancel so long after the statement began
 	cancel context.CancelFunc
-	up     *canceller
+	up     *canceler
 }
 
 type cancelKey struct{}
 
 func cancelAt(ctx context.Context, n int, after bool, wait time.Duration) context.Context {
-	c := &canceller{left: n, after: after, wait: wait}
-	c.up, _ = ctx.Value(cancelKey{}).(*canceller)
+	c := &canceler{left: n, after: after, wait: wait}
+	c.up, _ = ctx.Value(cancelKey{}).(*canceler)
 	ctx, c.cancel = context.WithCancel(ctx)
 	return context.WithValue(ctx, cancelKey{}, c)
 }
@@ -98,7 +98,7 @@ func (b begunWith) Begin(context.Context) (*liteorm.BoundTx, error) { return b.D
 type cancelObserver struct{}
 
 func (cancelObserver) BeforeQuery(ctx context.Context, _ *liteorm.QueryEvent) context.Context {
-	c, _ := ctx.Value(cancelKey{}).(*canceller)
+	c, _ := ctx.Value(cancelKey{}).(*canceler)
 	for ; c != nil; c = c.up {
 		if c.left--; c.left == 0 && !c.after {
 			if c.wait > 0 {
@@ -112,7 +112,7 @@ func (cancelObserver) BeforeQuery(ctx context.Context, _ *liteorm.QueryEvent) co
 }
 
 func (cancelObserver) AfterQuery(ctx context.Context, _ *liteorm.QueryEvent) {
-	c, _ := ctx.Value(cancelKey{}).(*canceller)
+	c, _ := ctx.Value(cancelKey{}).(*canceler)
 	for ; c != nil; c = c.up {
 		if c.left == 0 && c.after {
 			c.cancel()
@@ -122,10 +122,10 @@ func (cancelObserver) AfterQuery(ctx context.Context, _ *liteorm.QueryEvent) {
 
 // uncounted is ctx for the statements of the test itself.
 func uncounted(ctx context.Context) context.Context {
-	return context.WithValue(ctx, cancelKey{}, (*canceller)(nil))
+	return context.WithValue(ctx, cancelKey{}, (*canceler)(nil))
 }
 
-func isCancelled(err error) bool {
+func isCanceled(err error) bool {
 	return errors.Is(err, context.Canceled) || errors.Is(err, liteorm.ErrTransactionLost)
 }
 
@@ -153,10 +153,10 @@ func (r *runner) cancelStep(ctx context.Context, sess liteorm.Session, o *op, ne
 		}
 	}
 	inTx := sess != liteorm.Session(r.db)
-	if inTx && r.ended(ctx) && (errors.Is(got.err, sql.ErrTxDone) || isCancelled(got.err)) {
+	if inTx && r.ended(ctx) && (errors.Is(got.err, sql.ErrTxDone) || isCanceled(got.err)) {
 		// The transaction's context ended, and that of the call may not know it yet.
 		r.cancels++
-		return errCancelled, nil
+		return errCanceled, nil
 	}
 	switch {
 	case own.Err() == nil && wrong != nil:
@@ -165,30 +165,30 @@ func (r *runner) cancelStep(ctx context.Context, sess liteorm.Session, o *op, ne
 		return got.class, nil // the transaction is over, on Postgres at least
 	case own.Err() == nil, wrong == nil && !inTx:
 		return got.class, r.compare(ctx, sess)
-	case wrong != nil && !isCancelled(got.err):
-		return got.class, fmt.Errorf("the context was cancelled: %w", wrong)
+	case wrong != nil && !isCanceled(got.err):
+		return got.class, fmt.Errorf("the context was canceled: %w", wrong)
 	}
 	r.cancels++
 	if inTx {
-		return errCancelled, nil // the documentation says to end the transaction
+		return errCanceled, nil // the documentation says to end the transaction
 	}
 	// The statement ran or it didn't. A server that lost its client may still run it.
 	if o.cancelWait > 0 && r.target.traits.name != "sqlite" {
 		if err := r.settle(ctx); err != nil {
-			return errCancelled, err
+			return errCanceled, err
 		}
 	}
 	if r.compare(ctx, sess) == nil {
-		return errCancelled, nil
+		return errCanceled, nil
 	}
 	before := r.st
 	r.st = next
 	err := r.compare(ctx, sess)
 	if err != nil {
 		r.st = before
-		return errCancelled, fmt.Errorf("a cancelled call left neither the rows from before nor all of its own: %w", err)
+		return errCanceled, fmt.Errorf("a canceled call left neither the rows from before nor all of its own: %w", err)
 	}
-	return errCancelled, nil
+	return errCanceled, nil
 }
 
 // settle waits for the statements of clients that are gone. Postgres tells when the last one
@@ -281,7 +281,7 @@ func TestRandomCancel(t *testing.T) {
 				annotate(g, ops[2*len(modelList):], os.Getenv("LITEORM_RANDOM_DURING") != "")
 				return ops
 			})
-			t.Logf("%d cancelled calls and transactions, %d transactions lost", r.cancels, r.losses)
+			t.Logf("%d canceled calls and transactions, %d transactions lost", r.cancels, r.losses)
 		})
 	}
 }

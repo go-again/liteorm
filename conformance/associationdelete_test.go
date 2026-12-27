@@ -60,7 +60,7 @@ func TestAssociationDeleteKeepsOtherLinks(t *testing.T) {
 			}
 			for _, c := range []struct {
 				name              string
-				row, struct_, end *int64 // the owner in the row, in the struct, and in both afterwards
+				row, struct_, end *int64 // the owner in the row, in the struct, and in both afterward
 			}{
 				{"own", &one.ID, &one.ID, nil},
 				{"own, stale struct with another owner", &one.ID, &two.ID, nil},

@@ -16,7 +16,7 @@ type cancelRow struct {
 
 func (cancelRow) TableName() string { return "iter_cancel_rows" }
 
-// TestIterStopsOnCancelAllBackends: a sequence whose context is cancelled while
+// TestIterStopsOnCancelAllBackends: a sequence whose context is canceled while
 // it is ranged yields none of the rows the driver has buffered since, but the
 // context's error, and gives its connection back.
 func TestIterStopsOnCancelAllBackends(t *testing.T) {
@@ -59,7 +59,7 @@ func TestIterStopsOnCancelAllBackends(t *testing.T) {
 				t.Errorf("%d rows after the cancel, ending with %v; want at most one, then context.Canceled", after, last)
 			}
 			if n, err := query.Select[cancelRow](b.db).Count(t.Context()); err != nil || n != total {
-				t.Errorf("Count after the cancelled sequence = %d, %v; want %d", n, err, total)
+				t.Errorf("Count after the canceled sequence = %d, %v; want %d", n, err, total)
 			}
 		})
 	}

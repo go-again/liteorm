@@ -22,7 +22,7 @@ import (
 // primary keys, so create them first with a Repo. For has-many/has-one, Delete and
 // Clear detach by setting the target's foreign key to NULL (the column must be
 // nullable); they never delete target rows. These methods write the database;
-// call orm.Load to refresh the owner's field afterwards.
+// call orm.Load to refresh the owner's field afterward.
 type Association[P any, C any] struct {
 	_    [0]*P // keeps the Associations of two owners from converting to each other
 	core associationCore
@@ -319,7 +319,7 @@ func holdsBytes(key reflect.Value) bool {
 // detachSet is the SET list that breaks the owner link: null the foreign key. For
 // a polymorphic relation the type column is also cleared — to the empty string
 // rather than NULL, since a non-nullable string type column can't scan a NULL back.
-// The broken link is signalled by the null owner id.
+// The broken link is signaled by the null owner id.
 func (a *associationCore) detachSet() []sqlgen.SetClause {
 	set := []sqlgen.SetClause{{Column: a.rel.TargetKey, Arg: nil}}
 	if a.rel.PolymorphicType != "" {

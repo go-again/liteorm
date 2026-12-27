@@ -247,7 +247,7 @@ type regItem struct {
 }
 
 // TestOptionRegistryAliases: column and relation options resolve through one
-// registry, so every accepted spelling (orm or gorm, any case) is honoured.
+// registry, so every accepted spelling (orm or gorm, any case) is honored.
 func TestOptionRegistryAliases(t *testing.T) {
 	o, err := orm.SchemaOf[regOwner]()
 	if err != nil {
@@ -263,11 +263,11 @@ func TestOptionRegistryAliases(t *testing.T) {
 		t.Fatal(err)
 	}
 	if it.SoftDelete == nil || it.SoftDelete.Column != "deleted_at" {
-		t.Errorf("gorm softDelete not recognised: %+v", it.SoftDelete)
+		t.Errorf("gorm softDelete not recognized: %+v", it.SoftDelete)
 	}
 	for _, f := range it.Fields {
 		if f.GoName == "Note" && !f.NotNull {
-			t.Error("gorm NOT NULL not recognised")
+			t.Error("gorm NOT NULL not recognized")
 		}
 	}
 }
@@ -335,7 +335,7 @@ func TestPolymorphicKeyErrors(t *testing.T) {
 type plOctopus struct{ ID int64 }
 
 // TestRegisterPluralRefreshesResolvedSchemas: a schema resolved before
-// RegisterPlural picks up the new plural afterwards.
+// RegisterPlural picks up the new plural afterward.
 func TestRegisterPluralRefreshesResolvedSchemas(t *testing.T) {
 	orm.UseNamingStrategy(orm.NativePluralNaming)
 	t.Cleanup(func() { orm.UseNamingStrategy(orm.NativeNaming) })

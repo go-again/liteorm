@@ -151,7 +151,7 @@ func TestLoadAnnotationSpelling(t *testing.T) {
 
 func TestLoadDirectiveScanning(t *testing.T) {
 	fsys := fstest.MapFS{
-		// a directive after a block comment on the same line is recognised
+		// a directive after a block comment on the same line is recognized
 		"001_inline.up.sql": {Data: []byte("/* rebuild */ -- liteorm:no-transaction\nVACUUM;")},
 		// a liteorm-looking line inside a multi-line string is data, not a directive
 		"002_string.up.sql": {Data: []byte("INSERT INTO notes (body) VALUES ('first line\n-- liteorm:anything\nlast line');")},

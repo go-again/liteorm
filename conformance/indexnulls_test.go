@@ -110,7 +110,7 @@ func TestNullableIndexes(t *testing.T) {
 				t.Fatal(err)
 			}
 			// The live indexes have the model's columns and the server's own NULL
-			// order, but for old_deleted: read backwards it sorts as the model's, so
+			// order, but for old_deleted: read backward it sorts as the model's, so
 			// only its direction differs.
 			execAll(t, db,
 				"CREATE INDEX old_nick ON inu_item (nick)",

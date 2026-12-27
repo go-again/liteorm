@@ -781,7 +781,7 @@ func (t *txAdapter) end(ctx context.Context, finish func(context.Context) error)
 }
 
 // lost returns err, the error of a statement that sets or ends a savepoint on conn. When
-// there is no transaction on conn any more, or conn is closed, no other statement is sent,
+// there is no transaction on conn anymore, or conn is closed, no other statement is sent,
 // and the error says so.
 func (t *txAdapter) lost(ctx context.Context, conn *pgx.Conn, err error) error {
 	if errors.Is(err, sql.ErrTxDone) {

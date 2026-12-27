@@ -732,7 +732,7 @@ func must(rows pgx.Rows, _ error) pgx.Rows { return rows }
 // BenchmarkTransaction is an empty transaction, whose context can end or can't.
 func BenchmarkTransaction(b *testing.B) {
 	db := txDB(b, "pgtx_bench", 1)
-	for name, ctx := range map[string]context.Context{"background": context.Background(), "cancellable": b.Context()} {
+	for name, ctx := range map[string]context.Context{"background": context.Background(), "cancelable": b.Context()} {
 		for _, stmts := range []int{0, 1} {
 			b.Run(fmt.Sprintf("%s/%d", name, stmts), func(b *testing.B) {
 				b.ReportAllocs()
@@ -758,7 +758,7 @@ func BenchmarkTransaction(b *testing.B) {
 // BenchmarkTransactionRows reads 1,000 rows in a transaction.
 func BenchmarkTransactionRows(b *testing.B) {
 	db := txDB(b, "pgtx_bench", 1)
-	for name, ctx := range map[string]context.Context{"background": context.Background(), "cancellable": b.Context()} {
+	for name, ctx := range map[string]context.Context{"background": context.Background(), "cancelable": b.Context()} {
 		b.Run(name, func(b *testing.B) {
 			tx, err := db.Begin(ctx)
 			if err != nil {

@@ -113,14 +113,14 @@ func TestOrmIndexValue(t *testing.T) {
 		}
 	}
 	for v, want := range map[string]string{
-		"index:desc":         "write index::desc",
-		"uniqueindex:ASC":    "write uniqueindex::ASC",
-		"index::2:desc":      "an index priority needs an index name",
-		"index:ix:desc:2":    `index priority "desc" is not an integer`,
-		"index:ix:2:down":    `index direction "down" is not asc or desc`,
-		"index:ix:2:desc:x":  `index direction "desc:x" is not asc or desc`,
-		"index:ix:2:":        `index direction "" is not asc or desc`,
-		"index:ix:downwards": `index priority "downwards" is not an integer`,
+		"index:desc":        "write index::desc",
+		"uniqueindex:ASC":   "write uniqueindex::ASC",
+		"index::2:desc":     "an index priority needs an index name",
+		"index:ix:desc:2":   `index priority "desc" is not an integer`,
+		"index:ix:2:down":   `index direction "down" is not asc or desc`,
+		"index:ix:2:desc:x": `index direction "desc:x" is not asc or desc`,
+		"index:ix:2:":       `index direction "" is not asc or desc`,
+		"index:ix:downward": `index priority "downward" is not an integer`,
 	} {
 		if _, err := ormIndexDecls("F", "c,"+v); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: err = %v, want %q", v, err, want)

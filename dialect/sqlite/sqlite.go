@@ -502,7 +502,7 @@ func inMemory(ctx context.Context, sc *sql.Conn) bool {
 	return err != nil || file.String == ""
 }
 
-// txEnded reports whether tx has no transaction any more: SQLite rolls one back itself
+// txEnded reports whether tx has no transaction anymore: SQLite rolls one back itself
 // when a write in it is interrupted, or fails under ON CONFLICT ROLLBACK. Only then can
 // another one begin, which holds no lock before it ends again.
 func txEnded(ctx context.Context, tx *sql.Tx) bool {

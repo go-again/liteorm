@@ -330,7 +330,7 @@ const (
 	errForeignKey errClass = "ErrForeignKey"
 	errUnfiltered errClass = "ErrUnfilteredWrite"
 	errCallback   errClass = "the callback's error"
-	errCancelled  errClass = "the context's error"
+	errCanceled   errClass = "the context's error"
 	errTwice      errClass = "a row is written twice"
 	errEmptyTime  errClass = "MySQL makes an empty text of a time"
 	errRefused    errClass = "an error from before the statement"

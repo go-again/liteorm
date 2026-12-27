@@ -69,7 +69,7 @@ func applyPlan(ctx context.Context, sess liteorm.Session, planOn func(liteorm.Se
 	}
 }
 
-// withSchemaLock runs fn holding the lock that serialises schema changes across
+// withSchemaLock runs fn holding the lock that serializes schema changes across
 // sessions. On a dialect with transactional DDL, fn runs in a transaction (a
 // savepoint inside a caller's transaction) that takes the lock with its first
 // statement, so its changes are all or nothing. Otherwise fn runs on one

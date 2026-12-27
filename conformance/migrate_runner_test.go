@@ -458,7 +458,7 @@ func TestMigrateNoTransactionOptOut(t *testing.T) {
 }
 
 // TestMigrateConcurrentRunners: runners on separate pools against one fresh
-// SQLite file serialise on the ledger; each version is applied exactly once and
+// SQLite file serialize on the ledger; each version is applied exactly once and
 // no runner sees a dirty ledger, a duplicate ledger table, or a busy error. It
 // holds whether a transaction takes the write lock when it begins (the default)
 // or at its first write (_txlock=deferred), where the order of the ledger write
@@ -768,7 +768,7 @@ func TestMigrateSeedsEmptyLedger(t *testing.T) {
 }
 
 // TestMigrateCallerOwnedTxRefusesNoTxStep: a no-transaction step cannot be
-// honoured inside a caller's transaction, so the run is refused before any step.
+// honored inside a caller's transaction, so the run is refused before any step.
 func TestMigrateCallerOwnedTxRefusesNoTxStep(t *testing.T) {
 	ctx := context.Background()
 	db := openSQLite(t)

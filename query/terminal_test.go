@@ -13,7 +13,7 @@ import (
 )
 
 // TestFirstLeavesBuilderUnchanged: First limits only its own statement, so All on
-// the same builder afterwards reads every row.
+// the same builder afterward reads every row.
 func TestFirstLeavesBuilderUnchanged(t *testing.T) {
 	ctx := context.Background()
 	fs := &fakeSession{d: sqlgen.SQLite, result: func(string, []any) *fakeRows {
@@ -39,7 +39,7 @@ func TestFirstLeavesBuilderUnchanged(t *testing.T) {
 }
 
 // TestTerminalsLeaveBuilderUnchanged: no terminal changes the statement the
-// builder renders afterwards.
+// builder renders afterward.
 func TestTerminalsLeaveBuilderUnchanged(t *testing.T) {
 	ctx := context.Background()
 	age := Col[int]("age")

@@ -72,7 +72,7 @@ func syntaxOf(d dialect.Dialect) sqlSyntax {
 //     a single token, a function call or a signed number.
 //
 // It is not a full SQL parser: expressions it can't see through keep their
-// structure, so two spellings it doesn't recognise as equal compare unequal
+// structure, so two spellings it doesn't recognize as equal compare unequal
 // (reported as a difference, never silently merged).
 func canonicalSQL(s string, syn sqlSyntax) string {
 	return canonExpr(rewriteTokens(tokenizeSQL(s, syn)))
@@ -807,7 +807,7 @@ func findTopComparison(t []sqlTok) int {
 	return -1
 }
 
-// expandIn expands lhs [NOT] IN rest, where rest must be one parenthesised
+// expandIn expands lhs [NOT] IN rest, where rest must be one parenthesized
 // list of values, none of them empty or a subquery.
 func expandIn(lhs, rest []sqlTok, neg bool) ([]sqlTok, bool) {
 	if len(rest) == 0 || rest[0].s != "(" || closing(rest, 0) != len(rest)-1 {
@@ -859,8 +859,8 @@ func compareTo(lhs []sqlTok, op string, v []sqlTok) []sqlTok {
 	return slices.Concat(lhs, []sqlTok{{s: op}}, v)
 }
 
-// canonAtom renders an expression with no top-level AND/OR. A parenthesised
-// group that is not a function's argument list is canonicalised recursively and
+// canonAtom renders an expression with no top-level AND/OR. A parenthesized
+// group that is not a function's argument list is canonicalized recursively and
 // keeps its parentheses unless it is a single token.
 func canonAtom(t []sqlTok) string {
 	var b strings.Builder

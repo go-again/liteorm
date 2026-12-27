@@ -53,10 +53,10 @@ func persistedID(t *testing.T, db *liteorm.DB, d *doc) int64 {
 
 const countDocObjects = "SELECT count(*) FROM docs_content_objects"
 
-// TestWriteFrom_CancelledFirstWriteCleansUp: a first write that fails because
+// TestWriteFrom_CanceledFirstWriteCleansUp: a first write that fails because
 // the caller's context ended still frees its object and clears the row's id,
 // so the row, the struct and the store agree and a retry allocates one object.
-func TestWriteFrom_CancelledFirstWriteCleansUp(t *testing.T) {
+func TestWriteFrom_CanceledFirstWriteCleansUp(t *testing.T) {
 	db := openDB(t)
 	d := createDoc(t, db)
 	cctx, cancel := context.WithCancel(context.Background())
@@ -82,8 +82,8 @@ func TestWriteFrom_CancelledFirstWriteCleansUp(t *testing.T) {
 	}
 }
 
-// TestRemote_WriteFromCancelledCleansUp: the same over a remote session.
-func TestRemote_WriteFromCancelledCleansUp(t *testing.T) {
+// TestRemote_WriteFromCanceledCleansUp: the same over a remote session.
+func TestRemote_WriteFromCanceledCleansUp(t *testing.T) {
 	db, srv := openRemote(t)
 	d := createDoc(t, db)
 	cctx, cancel := context.WithCancel(context.Background())

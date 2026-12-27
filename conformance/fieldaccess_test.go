@@ -109,7 +109,7 @@ func fieldAccessScenarios(t *testing.T, db *liteorm.DB) {
 	if err := orm.AutoMigrate[FaDoc](ctx, db); err != nil {
 		t.Fatalf("automigrate: %v", err)
 	}
-	t.Run("RepoWritesHonourPermissions", func(t *testing.T) { repoWritesHonourPermissions(t, db) })
+	t.Run("RepoWritesHonorPermissions", func(t *testing.T) { repoWritesHonorPermissions(t, db) })
 	t.Run("UnreadableFieldsAreNotSelected", func(t *testing.T) { unreadableFieldsAreNotSelected(t, db) })
 }
 
@@ -123,7 +123,7 @@ func faGet(t *testing.T, db *liteorm.DB, slug string) faRow {
 	return r
 }
 
-func repoWritesHonourPermissions(t *testing.T, db *liteorm.DB) {
+func repoWritesHonorPermissions(t *testing.T, db *liteorm.DB) {
 	ctx := context.Background()
 	repo := query.NewRepo[FaDoc](db)
 

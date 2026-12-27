@@ -9,9 +9,9 @@ import (
 )
 
 // TestPortGormIndexOptions: the porter carries over the gorm index options the
-// orm package honours and drops every other one, by the same list.
+// orm package honors and drops every other one, by the same list.
 func TestPortGormIndexOptions(t *testing.T) {
-	honoured := map[scan.IndexOptKey]string{
+	honored := map[scan.IndexOptKey]string{
 		scan.IndexOptPriority: "priority:2",
 		scan.IndexOptUnique:   "unique",
 		scan.IndexOptClass:    "class:UNIQUE",
@@ -21,7 +21,7 @@ func TestPortGormIndexOptions(t *testing.T) {
 		scan.IndexOptIncludeDeleted: "includeDeleted",
 	}
 	for _, k := range scan.IndexOptKeys() {
-		opt, ok := honoured[k]
+		opt, ok := honored[k]
 		if !ok {
 			opt = string(k) + ":x"
 		}
@@ -132,7 +132,7 @@ func TestPortGormSoftDeleteAndNoMigrate(t *testing.T) {
 
 // TestPortGormShorthandBesideCanonical: an orm-only spelling never overrides
 // the canonical gorm key it shares a name with; it is dropped with a note in
-// either order, and the key GORM honours is kept.
+// either order, and the key GORM honors is kept.
 func TestPortGormShorthandBesideCanonical(t *testing.T) {
 	for _, tag := range []string{"primaryKey;pk", "pk;primaryKey", "foreignKey:A;fk:B", "fk:B;foreignKey:A"} {
 		got, notes := portGormContent("Name", tag, false)

@@ -204,7 +204,7 @@ func rtCheck[T any](t *testing.T, b liveDB, create string, want map[string]strin
 		}
 	}
 	if ch, err := orm.Diff[T](ctx, b.db); err != nil || len(ch.Changed) != 0 {
-		t.Errorf("Diff afterwards = %+v, %v; want no type change", ch.Changed, err)
+		t.Errorf("Diff afterward = %+v, %v; want no type change", ch.Changed, err)
 	}
 	return down
 }

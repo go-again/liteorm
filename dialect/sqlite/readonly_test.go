@@ -149,10 +149,10 @@ func TestReadOnlyTxKeepsQueryOnlyConnection(t *testing.T) {
 	}
 }
 
-// TestReadOnlyTxCancelledContext: a ReadOnly transaction whose context is
-// cancelled before it ends still leaves its connection writable once it is
+// TestReadOnlyTxCanceledContext: a ReadOnly transaction whose context is
+// canceled before it ends still leaves its connection writable once it is
 // rolled back.
-func TestReadOnlyTxCancelledContext(t *testing.T) {
+func TestReadOnlyTxCanceledContext(t *testing.T) {
 	db := openReadOnlyTest(t)
 	g, ok := sqlite.Native(db)
 	if !ok {
@@ -167,7 +167,7 @@ func TestReadOnlyTxCancelledContext(t *testing.T) {
 	cancel()
 	_ = tx.Rollback(ctx) // the transaction may already be rolled back by the cancellation
 	if _, err := db.ExecContext(context.Background(), "INSERT INTO ro (n) VALUES (1)"); err != nil {
-		t.Fatalf("write after a cancelled read-only transaction: %v", err)
+		t.Fatalf("write after a canceled read-only transaction: %v", err)
 	}
 }
 
@@ -212,7 +212,7 @@ func TestReadOnlyTxReleasesConnectionWhenContextEnds(t *testing.T) {
 			wctx, stop := context.WithTimeout(context.Background(), 5*time.Second)
 			defer stop()
 			if _, err := db.ExecContext(wctx, "INSERT INTO ro (n) VALUES (4)"); err != nil {
-				t.Errorf("write while the cancelled transaction is not rolled back: %v", err)
+				t.Errorf("write while the canceled transaction is not rolled back: %v", err)
 			}
 			if err := end(tx); !errors.Is(err, sql.ErrTxDone) {
 				t.Errorf("%s after the context ended = %v, want sql.ErrTxDone", name, err)

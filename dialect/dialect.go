@@ -460,7 +460,7 @@ type QueryPlanExplainer interface {
 
 // IndexDefinitionIntrospector is an optional capability (checked separately from
 // [IndexIntrospector], which lists names only) describing each index of an
-// existing table by definition, so auto-migrate can recognise an equivalent
+// existing table by definition, so auto-migrate can recognize an equivalent
 // index under any name. IndexDefinitionsQuery returns SQL yielding one row per
 // index key part, or per column of an index without key columns, ordered by index
 // name then key position, the FIXED fourteen-column shape:
@@ -520,7 +520,7 @@ type SearchKind int
 const (
 	// SearchFullText is a full-text sidecar (e.g. SQLite FTS5).
 	SearchFullText SearchKind = iota
-	// SearchVector is a nearest-neighbour vector sidecar (e.g. sqlite-vec vec0).
+	// SearchVector is a nearest-neighbor vector sidecar (e.g. sqlite-vec vec0).
 	SearchVector
 )
 
@@ -824,7 +824,7 @@ func (m LockMode) String() string {
 	return "LockMode(" + strconv.Itoa(int(m)) + ")"
 }
 
-// TableLocker is an optional capability for serialising access to one table
+// TableLocker is an optional capability for serializing access to one table
 // inside a transaction. LockTableSQL returns a statement that, run in a
 // transaction, holds a lock of the given mode on table until the transaction
 // ends, so concurrent lockers queue on it and each then sees what the previous
@@ -901,13 +901,13 @@ type ColumnTypeAlterer interface {
 // without a size such as "(255)" or "(10,2)"), to a token that is the same for
 // every spelling of one type and different for different types. Size and
 // precision are dropped, so it tells int from text but not varchar(100) from
-// varchar(255). known is false for a spelling the dialect does not recognise.
+// varchar(255). known is false for a spelling the dialect does not recognize.
 // Schema diffing reports a column's type as changed only when both its live and
 // its model type are known and their tokens differ; on a dialect without this
 // capability it reports no type changes.
 type ColumnTypeCanonicalizer interface {
 	// CanonicalColumnType returns the token of the type raw spells, and whether the
-	// dialect recognises that spelling.
+	// dialect recognizes that spelling.
 	CanonicalColumnType(raw string) (canonical string, known bool)
 }
 

@@ -202,7 +202,7 @@ func (sqliteDialect) IndexesQuery(table string) string {
 // only the key columns count (the others locate the row); origin
 // tells a CREATE INDEX ('c') from a UNIQUE constraint ('u') and the primary key
 // ('pk', excluded). The partial predicate is the text after WHERE in the stored
-// CREATE INDEX statement (whitespace normalised in place, so offsets agree). A
+// CREATE INDEX statement (whitespace normalized in place, so offsets agree). A
 // key part's collation is told when the statement names one; otherwise it is the
 // column's own, which an index created without one takes again.
 func (sqliteDialect) IndexDefinitionsQuery(table string) string {

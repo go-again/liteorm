@@ -17,7 +17,7 @@ type sjDoc struct {
 func (sjDoc) TableName() string { return "sj_docs" }
 
 // TestSoftDeletePointerJSON: a *time.Time soft-delete field marshals to null while the
-// row is live and to the time of its deletion afterwards, in the model passed to a
+// row is live and to the time of its deletion afterward, in the model passed to a
 // write and in one read back.
 func TestSoftDeletePointerJSON(t *testing.T) {
 	ctx := context.Background()

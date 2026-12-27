@@ -285,7 +285,7 @@ func storedID(ctx context.Context, sess liteorm.Session, rv reflect.Value, b bin
 type wholeObjectStore interface {
 	creator
 	// createOptions converts per-call options to the options the store's Create
-	// takes, or reports the options it cannot honour.
+	// takes, or reports the options it cannot honor.
 	createOptions(o objOptions) ([]blobstore.CreateOption, error)
 	writeFrom(ctx context.Context, id int64, r io.Reader) (int64, error)
 	readAll(ctx context.Context, id int64) ([]byte, error)

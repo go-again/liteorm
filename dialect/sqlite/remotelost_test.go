@@ -67,7 +67,7 @@ func TestRemote_TransactionGoesOn(t *testing.T) {
 		done, cancel := context.WithCancel(ctx)
 		cancel()
 		if _, err := tx.ExecContext(done, "INSERT INTO ro (n) VALUES (1)"); !errors.Is(err, context.Canceled) {
-			t.Errorf("a cancelled context: %v", err)
+			t.Errorf("a canceled context: %v", err)
 		}
 		_, err := tx.ExecContext(ctx, "INSERT INTO ro (n) VALUES (2)")
 		return err

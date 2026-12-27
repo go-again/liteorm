@@ -32,7 +32,7 @@ type GoMigration struct {
 	Up func(ctx context.Context, db liteorm.Transactor) error
 	// NoTx runs Up outside a transaction, for what can't run in one, such as CREATE
 	// INDEX CONCURRENTLY on Postgres or PRAGMA foreign_keys on SQLite.
-	// The connection goes back to the pool afterwards, so Up has to undo what it sets for
+	// The connection goes back to the pool afterward, so Up has to undo what it sets for
 	// the connection. When Up fails, the connection is closed instead.
 	// A remote SQLite session has no connection of the server to itself, so there Up can't
 	// turn PRAGMA foreign_keys off, or begin a transaction, with a statement of its own: that

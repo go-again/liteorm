@@ -152,7 +152,7 @@ func TestTransactionNestedContext(t *testing.T) {
 	}
 	inner, cancel := context.WithCancel(ctx)
 	if err := Transaction(inner, tx, func(*BoundTx) error { cancel(); return nil }); !errors.Is(err, context.Canceled) || strings.Contains(err.Error(), "rolling back") {
-		t.Errorf("a cancelled context: %v", err)
+		t.Errorf("a canceled context: %v", err)
 	}
 	if got := strings.Join(c.log, " "); got != "begin save undo" {
 		t.Errorf("ran %s", got)

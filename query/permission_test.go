@@ -98,10 +98,10 @@ type permDoc struct {
 
 func (permDoc) TableName() string { return "perm_docs" }
 
-// TestRepoWritesHonourPermissions: Insert and InsertMany write only the
+// TestRepoWritesHonorPermissions: Insert and InsertMany write only the
 // creatable columns, Update sets only the updatable ones, and an upsert whose
 // only non-conflict column is create-only has nothing to update.
-func TestRepoWritesHonourPermissions(t *testing.T) {
+func TestRepoWritesHonorPermissions(t *testing.T) {
 	ctx := context.Background()
 	v := &permDoc{ID: 1, Title: "t", Views: 9, Born: "b", Touched: "u"}
 	cases := []struct {

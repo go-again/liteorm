@@ -182,7 +182,7 @@ func TestUserTypesKeepHooks(t *testing.T) {
 		if hook == "PrepareConn" {
 			cfg.PrepareConn = func(context.Context, *pgx.Conn) (bool, error) { acquired++; return true, nil }
 		} else {
-			cfg.BeforeAcquire = func(context.Context, *pgx.Conn) bool { acquired++; return true } //nolint:staticcheck // deprecated, but still honoured
+			cfg.BeforeAcquire = func(context.Context, *pgx.Conn) bool { acquired++; return true } //nolint:staticcheck // deprecated, but still honored
 		}
 		var own uint32
 		cfg.AfterConnect = func(ctx context.Context, pc *pgx.Conn) error {

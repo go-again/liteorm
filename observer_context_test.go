@@ -48,7 +48,7 @@ func (c *ctxConn) QueryContext(ctx context.Context, _ string, _ ...any) (Rows, e
 
 type spanKey struct{}
 
-// scopedObserver derives a cancellable context per statement and cancels it in
+// scopedObserver derives a cancelable context per statement and cancels it in
 // AfterQuery, as one that scopes a span or a timer to the statement does.
 type scopedObserver struct {
 	cancel  context.CancelFunc
@@ -113,7 +113,7 @@ func TestObserver_CallerCancelStopsRows(t *testing.T) {
 	}
 	cancel()
 	if rows.Next() || !errors.Is(rows.Err(), context.Canceled) {
-		t.Fatalf("after the caller cancelled: err = %v, want context.Canceled", rows.Err())
+		t.Fatalf("after the caller canceled: err = %v, want context.Canceled", rows.Err())
 	}
 }
 

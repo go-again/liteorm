@@ -83,9 +83,9 @@ func TestCommitAfterContextEnded(t *testing.T) {
 	}
 }
 
-// TestPoolAfterCancelledTransaction: a transaction whose context ends in the middle of a
+// TestPoolAfterCanceledTransaction: a transaction whose context ends in the middle of a
 // read gives a connection back to the pool that the next caller can use.
-func TestPoolAfterCancelledTransaction(t *testing.T) {
+func TestPoolAfterCanceledTransaction(t *testing.T) {
 	for _, b := range liveBackends(t) {
 		t.Run(string(b.id), func(t *testing.T) {
 			dropTables(t, b.db, "late_commits")
@@ -120,10 +120,10 @@ func TestPoolAfterCancelledTransaction(t *testing.T) {
 	}
 }
 
-// TestCommitAfterCancelledStatement: the same when the context ends while a statement runs
+// TestCommitAfterCanceledStatement: the same when the context ends while a statement runs
 // and the function goes on after its error, on a server whose driver closes the connection.
 // What it still sends fails with the error of the context too.
-func TestCommitAfterCancelledStatement(t *testing.T) {
+func TestCommitAfterCanceledStatement(t *testing.T) {
 	slow := map[string]string{"postgres": "SELECT pg_sleep(5)", "mysql": "SELECT SLEEP(5)", "mariadb": "SELECT SLEEP(5)", "mssql": "WAITFOR DELAY '00:00:05'"}
 	for _, b := range liveBackends(t) {
 		stmt := slow[string(b.id)]

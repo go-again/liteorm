@@ -184,7 +184,7 @@ func (c *migrateConfig) recordOptErr(err error) {
 //
 // On a dialect that sorts NULL as the largest value (dialect.FeatNullsSortHigh:
 // Postgres), an index column that can hold NULL, by its Go type and without
-// notnull, is built NULLS FIRST, the order query.Asc asks for and, read backwards, query.Desc, so one index serves
+// notnull, is built NULLS FIRST, the order query.Asc asks for and, read backward, query.Desc, so one index serves
 // both.
 //
 // Live indexes are matched by definition — the same ordered columns, uniqueness,
@@ -209,7 +209,7 @@ func (c *migrateConfig) recordOptErr(err error) {
 // soft-deleted row's value can't be reused there. A unique index with the
 // includedeleted option covers every row on each of them. A soft-delete model also gets
 // a plain index on its soft-delete column. A model whose index tags can't be
-// honoured fails schema resolution, so AutoMigrate returns the error before
+// honored fails schema resolution, so AutoMigrate returns the error before
 // running any DDL.
 //
 // MySQL with restrict_fk_on_non_standard_key on, its default, refuses to change a
@@ -224,7 +224,7 @@ func (c *migrateConfig) recordOptErr(err error) {
 // a foreign key: tag a unique column that others reference notnull.
 //
 // Processes that start at the same time may all call AutoMigrate. When a table
-// needs a change, the changes to it are made under a lock that serialises every
+// needs a change, the changes to it are made under a lock that serializes every
 // AutoMigrate of the database (SQLite's write lock, an advisory lock on
 // Postgres, a named lock on MySQL, an application lock on SQL Server), after
 // reading the catalog again, so each change is made once. On a dialect with
