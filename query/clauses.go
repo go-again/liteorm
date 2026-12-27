@@ -2,6 +2,7 @@ package query
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"reflect"
 	"slices"
@@ -141,22 +142,52 @@ func (b *SelectBuilder[T]) OrderBy(terms ...OrderTerm) *SelectBuilder[T] {
 // GROUP BY, DISTINCT ON, PARTITION BY), an aggregate, a window function or a
 // subquery. Build one from a typed column with Column.Expr, by name with Name,
 // from raw SQL with RawExpr, or as an aggregate with SumAs/AvgAs/MinAs/MaxAs/
-// CountAs. The referenced columns are validated against the model.
+// CountAs/CountDistinctAs. The referenced columns are validated against the model.
+// As names it in a select list.
 type Expr struct {
-	cols   []string
-	err    error // a construction error (e.g. an invalid scalar subquery), surfaced by Into
-	render func(d dialect.Dialect) (string, []any)
-	// renderIn is render, without binds, for an expression whose SQL depends on which
-	// columns can be NULL in the query it is part of; nil for any other.
-	renderIn func(mayBeNull func(OrderTerm) bool, d dialect.Dialect) string
-	// parts are the subqueries the expression renders, each built for the
+	cols  []string
+	err   error  // a construction error (e.g. an invalid scalar subquery), surfaced by the query
+	alias string // its name in a select list; a clause has none
+	// sql renders the expression without its alias. mayBeNull reports whether a column can be
+	// NULL in the query it is part of, which the SQL of a window depends on.
+	sql func(mayBeNull func(OrderTerm) bool, d dialect.Dialect) (string, []any)
+	// parts are the subqueries and raw texts the expression renders, each built for the
 	// query's dialect before it renders (see Predicate.parts).
 	parts []fragmenter
 }
 
 // plainExpr makes an Expr that renders s with no binds.
 func plainExpr(cols []string, render func(d dialect.Dialect) string) Expr {
-	return Expr{cols: cols, render: func(d dialect.Dialect) (string, []any) { return render(d), nil }}
+	return Expr{cols: cols, sql: func(_ func(OrderTerm) bool, d dialect.Dialect) (string, []any) { return render(d), nil }}
+}
+
+// As returns e with the name alias in a select list, in place of the one it may have:
+// <e> AS alias, with the alias quoted by the dialect. It is how a column or a RawExpr of a
+// subquery gets the name that the query around it reads:
+//
+//	query.RawExpr("lower(?)", key).As("key")
+//
+// GroupBy, DistinctOn and PartitionBy take the same Expr and leave its name out.
+func (e Expr) As(alias string) Expr {
+	e.alias = alias
+	if alias == "" && e.err == nil {
+		e.err = errors.New("query: the alias of an expression is empty")
+	}
+	return e
+}
+
+// item renders e for a select list.
+func (e Expr) item(mayBeNull func(OrderTerm) bool, d dialect.Dialect) (string, []any) {
+	s, args := e.sql(mayBeNull, d)
+	if e.alias != "" {
+		s += " AS " + quoteCol(d, e.alias)
+	}
+	return s, args
+}
+
+// render is item where any column may be NULL.
+func (e Expr) render(d dialect.Dialect) (string, []any) {
+	return e.item(func(OrderTerm) bool { return true }, d)
 }
 
 // Expr erases a typed column's value type for a clause position; it is quoted by the dialect
@@ -179,8 +210,28 @@ func Name(col string) Expr {
 // RawExpr is the raw escape hatch for a selectable/groupable expression; it is
 // emitted as written, but for a ? operator, which may be spelled ??, and is not
 // column-validated.
-func RawExpr(raw string) Expr {
-	return plainExpr(nil, func(dialect.Dialect) string { return raw })
+//
+// With args it has a "?" marker for each, as a condition of Where has. A column among them
+// is written into the text as its name: validated against the model, quoted, and qualified
+// with the query's own table when there is a join. Anything else is bound:
+//
+//	query.RawExpr("coalesce(?, ?)", query.Col[string]("nickname"), "anonymous").As("name")
+//
+// GroupBy and DistinctOn take the columns, and refuse a bound value. A database may need to
+// be told the type of a value that nothing around it gives one, as in "CAST(? AS BIGINT)".
+func RawExpr(raw string, args ...any) Expr {
+	if len(args) == 0 {
+		return plainExpr(nil, func(dialect.Dialect) string { return raw })
+	}
+	c := &rawText{from: "RawExpr", what: "expression", sql: raw, args: slices.Clone(args)}
+	return Expr{
+		cols: columnsIn(c.args),
+		sql: func(_ func(OrderTerm) bool, d dialect.Dialect) (string, []any) {
+			s, a, _ := c.fragment(d) // an error fails the query first, via parts
+			return s, a
+		},
+		parts: []fragmenter{c},
+	}
 }
 
 // aggFunc is an SQL aggregate function name.
@@ -197,9 +248,10 @@ const (
 // aggregate is an aggregate function over a column whose Go type is of class
 // class.
 type aggregate struct {
-	fn    aggFunc
-	col   colRef
-	class goclass.Class
+	fn       aggFunc
+	col      colRef
+	class    goclass.Class
+	distinct bool // of a COUNT: count each value once
 }
 
 func aggOf[V any](fn aggFunc, c Column[V]) aggregate {
@@ -215,6 +267,9 @@ func aggOf[V any](fn aggFunc, c Column[V]) aggregate {
 // decimal arithmetic. COUNT is the dialect's 64-bit count.
 func (a aggregate) sql(d dialect.Dialect) string {
 	arg, goType, feats := a.col.sql(d), "", d.Features()
+	if a.distinct {
+		arg = "DISTINCT " + arg
+	}
 	switch {
 	case a.fn == aggCount && feats.Has(dialect.FeatCountBig):
 		return "COUNT_BIG(" + arg + ")"
@@ -237,9 +292,7 @@ func (a aggregate) sql(d dialect.Dialect) string {
 
 // expr is the projection item a AS alias.
 func (a aggregate) expr(alias string) Expr {
-	return plainExpr(a.col.validated(), func(d dialect.Dialect) string {
-		return a.sql(d) + " AS " + quoteCol(d, alias)
-	})
+	return plainExpr(a.col.validated(), a.sql).As(alias)
 }
 
 func aggExpr[V any](fn aggFunc, c Column[V], alias string) Expr {
@@ -264,6 +317,14 @@ func MaxAs[V any](c Column[V], alias string) Expr { return aggExpr(aggMax, c, al
 // CountAs is the projection item COUNT(c) AS alias, counting the non-NULL
 // values of c in 64 bits, as COUNT_BIG on SQL Server (see SumAs).
 func CountAs[V any](c Column[V], alias string) Expr { return aggExpr(aggCount, c, alias) }
+
+// CountDistinctAs is the projection item COUNT(DISTINCT c) AS alias: the number of
+// different values of c, NULL not among them (see CountAs).
+func CountDistinctAs[V any](c Column[V], alias string) Expr {
+	a := aggOf(aggCount, c)
+	a.distinct = true
+	return a.expr(alias)
+}
 
 // GroupBy adds GROUP BY terms in call order: a typed column through
 // Column.Expr or Name (validated against the model and quoted by the dialect)
@@ -299,16 +360,13 @@ func unknownColumn(col, table string) error {
 // construction error and rejects a parameterized expression (e.g. a scalar
 // subquery) rather than silently emitting a placeholder with no argument.
 func clauseExpr(t reflect.Type, f Expr, what string, fields scan.Fields, d dialect.Dialect) (string, error) {
-	if f.err != nil {
-		return "", f.err
-	}
-	if err := unknownCol(t, fields, f.cols...); err != nil {
+	if err := f.check(t, fields); err != nil {
 		return "", err
 	}
 	if err := buildParts(f.parts, d); err != nil {
 		return "", err
 	}
-	s, args := f.render(d)
+	s, args := f.sql(func(OrderTerm) bool { return true }, d)
 	if len(args) > 0 {
 		return "", fmt.Errorf("query: a parameterized expression is not supported in %s", what)
 	}
@@ -425,28 +483,39 @@ func (b *selectCore) projected(ctx context.Context, proj []Expr) (liteorm.Rows, 
 	if len(proj) == 0 {
 		return nil, fmt.Errorf("query: Into requires at least one projection expression")
 	}
-	fields, d := scan.FieldsOfType(b.model), b.scoped(proj...)
-	for _, f := range proj {
-		if f.err != nil {
-			return nil, f.err
-		}
-		if err := unknownCol(b.model, fields, f.cols...); err != nil {
-			return nil, err
-		}
-		if err := buildParts(f.parts, d); err != nil {
-			return nil, err
-		}
-	}
-	exprs := make([]sqlgen.Expr, len(proj))
-	for i, f := range proj {
-		if f.renderIn != nil {
-			exprs[i].SQL = f.renderIn(b.mayBeNull, d)
-			continue
-		}
-		s, a := f.render(d)
-		exprs[i] = sqlgen.Expr{SQL: s, Args: a}
+	exprs, err := b.items(proj, b.scoped(proj...))
+	if err != nil {
+		return nil, err
 	}
 	return b.queryProjected(ctx, exprs)
+}
+
+// items validates exprs against T's columns and renders them for d as a select list of b.
+func (b *selectCore) items(exprs []Expr, d dialect.Dialect) ([]sqlgen.Expr, error) {
+	if len(b.sel.Joins) > 0 {
+		d = beside(d, b.source())
+	}
+	fields := scan.FieldsOfType(b.model)
+	out := make([]sqlgen.Expr, len(exprs))
+	for i, e := range exprs {
+		if err := e.check(b.model, fields); err != nil {
+			return nil, err
+		}
+		if err := buildParts(e.parts, d); err != nil {
+			return nil, err
+		}
+		out[i].SQL, out[i].Args = e.item(b.mayBeNull, d)
+	}
+	return out, nil
+}
+
+// check returns the error e was made with, or that of a column that fields, those of the
+// model t, doesn't have.
+func (e Expr) check(t reflect.Type, fields scan.Fields) error {
+	if e.err != nil {
+		return e.err
+	}
+	return unknownCol(t, fields, e.cols...)
 }
 
 // Pluck projects a single typed column and returns its values as []V —
@@ -470,10 +539,7 @@ func Pluck[T any, V any](ctx context.Context, b *SelectBuilder[T], col Column[V]
 func (b *selectCore) pluck(ctx context.Context, col colRef, v reflect.Type) (scan.Rows, error) {
 	col = col.followed(b.scoped())
 	f := col.expr()
-	if f.err != nil {
-		return nil, f.err
-	}
-	if err := unknownCol(b.model, scan.FieldsOfType(b.model), f.cols...); err != nil {
+	if err := f.check(b.model, scan.FieldsOfType(b.model)); err != nil {
 		return nil, err
 	}
 	s, a := f.render(b.sess.Dialect())
@@ -591,8 +657,7 @@ func (b *selectCore) aggregate(ctx context.Context, agg aggregate, v reflect.Typ
 	if len(sel.GroupBy) > 0 || len(sel.DistinctOn) > 0 || len(b.sel.Union) > 0 {
 		return nil, fmt.Errorf("query: %s is a whole-set aggregate and cannot combine with GroupBy/DistinctOn/set operations — use Into for grouped aggregates", agg.fn)
 	}
-	sel.Columns = nil
-	sel.Projection = []string{agg.sql(b.sess.Dialect())}
+	selectOnly(&sel, agg.sql(b.sess.Dialect()))
 	rows, err := b.run(ctx, sel)
 	if err != nil {
 		return nil, err

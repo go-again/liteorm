@@ -32,12 +32,14 @@ func (w Window) OrderBy(terms ...OrderTerm) Window {
 }
 
 // render renders w. mayBeNull reports whether a column can be NULL in the window's rows.
-func (w Window) render(d dialect.Dialect, mayBeNull func(OrderTerm) bool) string {
+func (w Window) render(d dialect.Dialect, mayBeNull func(OrderTerm) bool) (string, []any) {
 	var parts []string
+	var args []any
 	if len(w.partition) > 0 {
 		ps := make([]string, len(w.partition))
 		for i, f := range w.partition {
-			ps[i], _ = f.render(d) // partition items are columns; no binds
+			s, a := f.sql(mayBeNull, d)
+			ps[i], args = s, append(args, a...)
 		}
 		parts = append(parts, "PARTITION BY "+strings.Join(ps, ", "))
 	}
@@ -48,7 +50,7 @@ func (w Window) render(d dialect.Dialect, mayBeNull func(OrderTerm) bool) string
 		}
 		parts = append(parts, "ORDER BY "+strings.Join(os, ", "))
 	}
-	return strings.Join(parts, " ")
+	return strings.Join(parts, " "), args
 }
 
 func (w Window) cols() []string {
@@ -66,7 +68,7 @@ func (w Window) cols() []string {
 
 // WindowFunc is a window function (ROW_NUMBER, RANK, LAG, a running SUM, …)
 // awaiting its OVER clause. Attach the window and a result alias with Over to get
-// a projection Expr for Into.
+// a projection Expr for Into or ProjectExprs.
 type WindowFunc struct {
 	cols []string
 	call func(d dialect.Dialect) string
@@ -76,12 +78,10 @@ type WindowFunc struct {
 // <func> OVER (<window>) AS <alias>.
 func (wf WindowFunc) Over(w Window, alias string) Expr {
 	cols := slices.Concat(wf.cols, w.cols())
-	f := Expr{cols: cols, renderIn: func(mayBeNull func(OrderTerm) bool, d dialect.Dialect) string {
-		return wf.call(d) + " OVER (" + w.render(d, mayBeNull) + ") AS " + quoteCol(d, alias)
-	}}
-	f.render = func(d dialect.Dialect) (string, []any) {
-		return f.renderIn(func(OrderTerm) bool { return true }, d), nil
-	}
+	f := Expr{cols: cols, sql: func(mayBeNull func(OrderTerm) bool, d dialect.Dialect) (string, []any) {
+		over, args := w.render(d, mayBeNull)
+		return wf.call(d) + " OVER (" + over + ")", args
+	}}.As(alias)
 	for _, pf := range w.partition { // surface a bad partition expression rather than swallow it
 		if pf.err != nil && f.err == nil {
 			f.err = pf.err
@@ -149,17 +149,17 @@ func aggWindow[V any](fn aggFunc, c Column[V]) WindowFunc {
 // SubqueryAs renders a subquery as a single SELECT-list value: (sub) AS alias.
 // The subquery must select exactly one column and yield at most one row per outer
 // row; correlate it to the outer query with a raw Where referencing the outer
-// table's columns. Use it as a projection Expr in Into — the typed answer to a
+// table's columns. Use it as a projection Expr in Into or ProjectExprs — the typed answer to a
 // per-row computed value beyond IN/EXISTS. Raw Project remains the escape hatch
 // for anything more exotic.
 func SubqueryAs(sub Subquery, alias string) Expr {
 	in := sub.base()
 	return Expr{
 		err: in.validateColumns(),
-		render: func(d dialect.Dialect) (string, []any) {
+		sql: func(_ func(OrderTerm) bool, d dialect.Dialect) (string, []any) {
 			frag, args, _ := in.values(d) // a build error fails the query first, via parts
-			return "(" + frag + ") AS " + quoteCol(d, alias), args
+			return "(" + frag + ")", args
 		},
 		parts: []fragmenter{in},
-	}
+	}.As(alias)
 }

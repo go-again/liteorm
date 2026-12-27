@@ -65,6 +65,7 @@ type selectCore struct {
 	model        reflect.Type
 	sess         liteorm.Session
 	sel          sqlgen.Select
+	proj         []Expr // the select list of ProjectExprs, in call order
 	preds        []Predicate
 	orderTerms   []OrderTerm     // typed + raw ORDER BY terms, in call order
 	groupExprs   []Expr          // typed + raw GROUP BY terms, in call order
@@ -320,8 +321,62 @@ func (b *selectCore) joinNamed(kind JoinKind, source, on string, args []any) {
 // Project the model's readable columns are selected (a field that is not
 // readable, orm writeonly or gorm ->:false, is left out).
 func (b *SelectBuilder[T]) Project(exprs ...string) *SelectBuilder[T] {
-	appendAll(&b.core.sel.Projection, exprs)
+	b.core.project(exprs)
 	return b
+}
+
+// ProjectExprs overrides the SELECT list with typed expressions, as Into takes them: columns,
+// aggregates, window functions, scalar subqueries, and raw ones with arguments. The columns
+// are validated against the model and quoted by the dialect. It is for a query that is read by
+// another one: a subquery, a derived table, a common table expression or an arm of a set
+// operation. To read the rows into a struct of their own, use Into, which has a select list
+// itself and leaves this one out.
+//
+//	ranked := query.Select[Score](db).ProjectExprs(
+//		user.Expr(),
+//		query.RowNumber().Over(query.NewWindow().PartitionBy(game.Expr()).OrderBy(query.Desc(points)), "place"),
+//	)
+//	best, err := query.FromSubquery[Placed](db, "ranked", ranked).Filter(place.Le(3)).All(ctx)
+//
+// The name an expression has in the result is that of its column, or the one that As gives it.
+// Calls of ProjectExprs and Project add up.
+func (b *SelectBuilder[T]) ProjectExprs(exprs ...Expr) *SelectBuilder[T] {
+	b.core.projectExprs(exprs)
+	return b
+}
+
+func (b *selectCore) project(items []string) {
+	if len(b.proj) == 0 {
+		appendAll(&b.sel.Projection, items)
+		return
+	}
+	exprs := make([]Expr, len(items))
+	for i, item := range items {
+		exprs[i] = RawExpr(item)
+	}
+	appendAll(&b.proj, exprs)
+}
+
+func (b *selectCore) projectExprs(exprs []Expr) {
+	if len(exprs) == 0 {
+		return
+	}
+	raw := b.sel.Projection
+	b.sel.Projection = nil
+	for _, item := range raw {
+		appendAll(&b.proj, []Expr{RawExpr(item)})
+	}
+	appendAll(&b.proj, exprs)
+}
+
+// projects reports whether b has a select list of its own.
+func (b *selectCore) projects() bool {
+	return len(b.proj) > 0 || len(b.sel.Projection) > 0 || len(b.sel.ProjectionExprs) > 0
+}
+
+// selectOnly makes item the select list of sel.
+func selectOnly(sel *sqlgen.Select, item string) {
+	sel.Columns, sel.ProjectionExprs, sel.Projection = nil, nil, []string{item}
 }
 
 // Union appends `other` as a UNION arm (duplicate rows removed). other must
@@ -375,6 +430,13 @@ func (b *selectCore) resolved() (sqlgen.Select, error) { return b.resolvedOn(b.s
 // becomes a part of another one before that is complete takes its session's: a column with a
 // table may then be one of the other query.
 func (b *selectCore) resolvedOn(d dialect.Dialect) (sqlgen.Select, error) {
+	if len(b.proj) > 0 && b.buildErr == nil {
+		items, err := b.items(b.proj, d)
+		if err != nil {
+			return b.sel, err
+		}
+		return b.projecting(items).resolvedOn(d)
+	}
 	if len(b.sel.Union) > 0 && (b.sel.Distinct || len(b.distinctOn) > 0) {
 		whole, err := b.distinctWhole(d)
 		if err != nil {
@@ -497,6 +559,11 @@ func (b *selectCore) validateColumns() error {
 		return b.buildErr
 	}
 	fields := scan.FieldsOfType(b.model)
+	for _, e := range b.proj {
+		if err := e.check(b.model, fields); err != nil {
+			return err
+		}
+	}
 	for _, p := range b.preds {
 		if err := checkPred(b.model, p, fields, nil); err != nil {
 			return err
@@ -587,7 +654,7 @@ func (b *selectCore) all(ctx context.Context, out any) error {
 // select list is T's readable columns, so both sets have to match; a list given to
 // Project may leave fields out on purpose.
 func (b *selectCore) readMode() scan.Mode {
-	if len(b.sel.Projection) > 0 {
+	if b.projects() {
 		return scan.ModeFor(b.sess, scan.CheckColumns)
 	}
 	return scan.ModeFor(b.sess, scan.CheckExact)
@@ -646,9 +713,11 @@ func (b *selectCore) query(ctx context.Context) (liteorm.Rows, error) {
 // would put that beside other columns of the rest, and Distinct and DistinctOn then choose
 // among the values of exprs. Arms with a list of their own are made to go with exprs.
 func (b *selectCore) queryProjected(ctx context.Context, exprs []sqlgen.Expr) (liteorm.Rows, error) {
-	if len(b.sel.Union) > 0 && !slices.ContainsFunc(b.sel.Union, func(a sqlgen.CompoundTerm) bool { return len(a.Select.Projection) > 0 }) {
+	if len(b.sel.Union) > 0 && !slices.ContainsFunc(b.sel.Union, func(a sqlgen.CompoundTerm) bool {
+		return len(a.Select.Projection)+len(a.Select.ProjectionExprs) > 0
+	}) {
 		whole := *b
-		whole.sel.Projection, whole.sel.Columns = nil, columnsOf(b.model, b.source())
+		whole.proj, whole.sel.Projection, whole.sel.Columns = nil, nil, columnsOf(b.model, b.source())
 		src, err := whole.rowSource(b.sess)
 		if err != nil {
 			return nil, err
@@ -656,9 +725,14 @@ func (b *selectCore) queryProjected(ctx context.Context, exprs []sqlgen.Expr) (l
 		src.sel.Columns, src.sel.ProjectionExprs = nil, exprs
 		return b.run(ctx, src.sel)
 	}
+	return b.projecting(exprs).query(ctx)
+}
+
+// projecting returns b with items as its select list.
+func (b *selectCore) projecting(items []sqlgen.Expr) *selectCore {
 	p := *b
-	p.sel.Columns, p.sel.ProjectionExprs = nil, exprs
-	return p.query(ctx)
+	p.proj, p.sel.Columns, p.sel.ProjectionExprs = nil, nil, items
+	return &p
 }
 
 // build renders sel, a resolved copy of the builder's select, as a statement for the
@@ -735,6 +809,16 @@ func overCompound(sel sqlgen.Select, item string, d dialect.Dialect) sqlgen.Sele
 	with := sel.With
 	sel.With = nil
 	sel.Projection = aliasColumnRefs(sel.Projection, d)
+	if len(sel.ProjectionExprs) > 0 {
+		texts := make([]string, len(sel.ProjectionExprs))
+		for i, e := range sel.ProjectionExprs {
+			texts[i] = e.SQL
+		}
+		sel.ProjectionExprs = slices.Clone(sel.ProjectionExprs)
+		for i, text := range aliasColumnRefs(texts, d) {
+			sel.ProjectionExprs[i].SQL = text
+		}
+	}
 	return sqlgen.Select{With: with, FromSubquery: &sel, FromAlias: "_cnt", Projection: []string{item}}
 }
 
@@ -800,12 +884,11 @@ func (b *selectCore) count(ctx context.Context) (int64, error) {
 		// query that has none of its own: the model's columns, which few servers select
 		// from a group.
 		if len(sel.Union) == 0 && !sel.Distinct && len(sel.DistinctOn) == 0 && len(sel.Projection)+len(sel.ProjectionExprs) == 0 {
-			sel.Columns, sel.Projection = nil, []string{"1 AS n"}
+			selectOnly(&sel, "1 AS n")
 		}
 		sel = overCompound(sel, sqlgen.CountRows(d), d)
 	} else {
-		sel.Projection = []string{sqlgen.CountRows(d)}
-		sel.Columns = nil
+		selectOnly(&sel, sqlgen.CountRows(d))
 	}
 	rows, err := b.run(ctx, sel)
 	if err != nil {
@@ -833,14 +916,14 @@ func (b *selectCore) exists(ctx context.Context) (bool, error) {
 	switch {
 	case len(sel.Union) > 0 && sel.Lock == nil:
 		sel = overCompound(sel, "1", b.sess.Dialect())
-	case len(sel.Union) > 0, len(sel.GroupBy) > 0 && len(sel.Projection) > 0:
+	case len(sel.Union) > 0, len(sel.GroupBy) > 0 && b.projects():
 		// The arms need their select lists, and a HAVING may name an item of its own.
 	default:
 		// DISTINCT doesn't change whether there is a row, and some databases refuse
 		// it with a lock. SQLite takes a HAVING without GROUP BY only with an
 		// aggregate in the select list.
 		sel.Distinct, sel.DistinctOn = false, nil
-		sel.Columns, sel.ProjectionExprs, sel.Projection = nil, nil, []string{"1"}
+		selectOnly(&sel, "1")
 		if len(sel.Having) > 0 && len(sel.GroupBy) == 0 {
 			sel.Projection = []string{sqlgen.CountRows(b.sess.Dialect())}
 		}

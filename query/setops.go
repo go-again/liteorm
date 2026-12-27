@@ -86,7 +86,7 @@ func (b *selectCore) distinctWhole(d dialect.Dialect) (*selectCore, error) {
 		return &q, nil
 	}
 	q, err := b.overArms(d)
-	if err == nil && len(b.sel.Projection)+len(b.sel.ProjectionExprs) == 0 {
+	if err == nil && !b.projects() {
 		q.sel.Columns = columnsOf(b.model, b.source())
 	}
 	return q, err

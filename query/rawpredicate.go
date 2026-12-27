@@ -35,7 +35,7 @@ import (
 // A blank sql, or one with more or fewer "?" than args, is an error of the statement
 // that uses the predicate.
 func RawPredicate(sql string, args ...any) Predicate {
-	c := &rawCondition{sql: sql, args: slices.Clone(args)}
+	c := &rawText{from: "RawPredicate", what: "condition", sql: sql, args: slices.Clone(args)}
 	p := Predicate{
 		render: func(d dialect.Dialect) (string, []any) {
 			s, a, _ := c.fragment(d) // an error fails the query first, via parts
@@ -53,19 +53,20 @@ func RawPredicate(sql string, args ...any) Predicate {
 	return p
 }
 
-// rawCondition is the text and the arguments of a RawPredicate.
-type rawCondition struct {
-	sql  string
-	args []any
+// rawText is the text and the arguments of a RawPredicate or a RawExpr.
+type rawText struct {
+	from, what string // the function it was given to and what an error calls it
+	sql        string
+	args       []any
 }
 
-// fragment renders the condition with "?" markers, its lists written out.
-func (c *rawCondition) fragment(d dialect.Dialect) (string, []any, error) {
+// fragment renders the text with "?" markers, its lists written out.
+func (c *rawText) fragment(d dialect.Dialect) (string, []any, error) {
 	// The markers are counted before the columns take theirs.
 	if _, _, err := sqlgen.RenderMarkers(sqlgen.MarkerDialect{Dialect: d}, c.sql, c.args); err != nil {
-		return "", nil, fmt.Errorf("query: RawPredicate(%q): %w", c.sql, err)
+		return "", nil, fmt.Errorf("query: %s(%q): %w", c.from, c.sql, err)
 	}
-	e, err := nameArgs(d, sqlgen.Expr{SQL: c.sql, Args: c.args})
+	e, err := nameArgsOf(d, sqlgen.Expr{SQL: c.sql, Args: c.args}, c.what)
 	if err != nil {
 		return "", nil, err
 	}
@@ -75,7 +76,7 @@ func (c *rawCondition) fragment(d dialect.Dialect) (string, []any, error) {
 
 // truth tells the conditions that are the same for every row: a column IN, or NOT IN,
 // an empty list. Any other text is taken to depend on the row, 1 = 1 included.
-func (c *rawCondition) truth(d dialect.Dialect) truth {
+func (c *rawText) truth(d dialect.Dialect) truth {
 	e, err := nameArgs(d, sqlgen.Expr{SQL: c.sql, Args: c.args, Raw: true})
 	if err != nil {
 		return truthDepends // an error of the statement, via fragment

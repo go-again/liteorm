@@ -27,7 +27,7 @@ users, err := query.Select[User](sess).
 | Distinct | `.Distinct()` |
 | Join (raw / typed) | `.Join(clause, args...)`, `.InnerJoin(table, on, args...)`, `.LeftJoin`, `.RightJoin`, `.FullJoin` (not MySQL), `.CrossJoin(table)`; under an alias, also for a self-join: `.JoinAs(query.LeftJoin, "m", "employees", "m.id = employees.manager_id")`, columns with `.Of("m")` (`LeftJoin("employees m", …)` is an error) |
 | Group / having | `.GroupBy(exprs...)`, `.Having("frag", args...)` |
-| Override SELECT list | `.Project(cols...)` (raw) |
+| Override SELECT list | `.Project(cols...)` (raw), or `.ProjectExprs(exprs...)` with the typed items of `Into`, for a subquery, CTE, derived table or union arm |
 | Order / paginate | `.OrderBy(query.Asc(col), query.Desc(col))`, `.Limit(n)`, `.Offset(n)` (each works alone; `Limit(0)` = no rows; negative = build error) |
 | Compound | `.Union(other)`, `.UnionAll(other)` |
 
@@ -35,7 +35,7 @@ users, err := query.Select[User](sess).
 
 Terminals: `.All(ctx) ([]T, error)`, `.First(ctx) (T, error)` (`ErrNoRows` if empty), `.Count(ctx) (int64, error)` (row count), `.Exists(ctx) (bool, error)`, `.Iter(ctx) iter.Seq2[T, error]`.
 
-Typed aggregates (free functions over a builder): `query.Sum/Min/Max(ctx, b, col)` return the column's type, `query.Avg(ctx, b, col)` returns `float64`, `query.CountCol(ctx, b, col)` returns `int64` — whole-set, NULL → zero. An integer average keeps its fraction and an integer sum is computed in 64 bits on every backend; use `query.Col[int64]` when the sum may exceed the column's type. Pluck one column to a slice: `query.Pluck(ctx, b, col)` → `[]V`. On a field with a codec `Pluck`/`Min`/`Max` decode when `V` can hold the field's value (its type, a pointer, a `sql.Null`) and read the stored form into any other `V` or with `.Unvalidated()`; `Min`/`Max` go by the order of the stored form. For a **grouped** aggregate, project into a result struct with `query.Into[T, R](ctx, b, fields...)` using `col.Expr()` and `query.SumAs/AvgAs/MinAs/MaxAs/CountAs(col, alias)` (plus `query.Name`/`query.RawExpr` for plain/raw items).
+Typed aggregates (free functions over a builder): `query.Sum/Min/Max(ctx, b, col)` return the column's type, `query.Avg(ctx, b, col)` returns `float64`, `query.CountCol(ctx, b, col)` returns `int64` — whole-set, NULL → zero. An integer average keeps its fraction and an integer sum is computed in 64 bits on every backend; use `query.Col[int64]` when the sum may exceed the column's type. Pluck one column to a slice: `query.Pluck(ctx, b, col)` → `[]V`. On a field with a codec `Pluck`/`Min`/`Max` decode when `V` can hold the field's value (its type, a pointer, a `sql.Null`) and read the stored form into any other `V` or with `.Unvalidated()`; `Min`/`Max` go by the order of the stored form. For a **grouped** aggregate, project into a result struct with `query.Into[T, R](ctx, b, fields...)` using `col.Expr()` and `query.SumAs/AvgAs/MinAs/MaxAs/CountAs/CountDistinctAs(col, alias)` (plus `query.Name` for a plain item and `query.RawExpr("lower(?)", col).As("name")` for a raw one, whose `?` take columns and values).
 
 ```go
 total, _ := query.Sum(ctx, query.Select[Order](sess).Filter(paid), query.Col[int64]("total"))
@@ -94,7 +94,7 @@ The table identifier is dialect-quoted; the ON condition is raw SQL (it spans ta
 
 ## Subqueries: IN and EXISTS
 
-`InSubquery` takes a subquery that must `Project` exactly one column:
+`InSubquery` takes a subquery that must `Project` (or `ProjectExprs`) exactly one column:
 
 ```go
 fiveStar := query.Select[Review](sess).Project("product_id").
@@ -167,7 +167,7 @@ joined, _ := query.Select[Customer](sess).JoinSubquery(query.InnerJoin, "o", rec
 
 ## Window functions & scalar subqueries (projection items → Into)
 
-Window functions and per-row scalar subqueries are projection expressions; select them into a result struct with `query.Into`.
+Window functions and per-row scalar subqueries are projection expressions; select them into a result struct with `query.Into`, or put them in a subquery with `.ProjectExprs`, to filter on a rank: `query.FromSubquery[R](sess, "r", query.Select[Sale](sess).ProjectExprs(region.Expr(), rank)).Filter(query.Col[int64]("rank").Le(3))`. `.As(alias)` names any item; `GroupBy` takes the same item and leaves the alias out.
 
 ```go
 // window: rank rows within a partition

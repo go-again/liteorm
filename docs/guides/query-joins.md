@@ -36,7 +36,7 @@ The table names in `InnerJoin` and the others are plain names, so `"employees m"
 
 ## Projecting columns
 
-By default the full model column set is selected. `Project(cols...)` overrides the SELECT list with raw column expressions — most often to select a single column for an `IN`-subquery, or to pull specific columns or aggregates. For a custom result shape, `Into[T, R]` projects typed `Expr`s into a result struct `R` — see [streaming & aggregates](query-streaming.md).
+By default the full model column set is selected. `Project(cols...)` overrides the SELECT list with raw column expressions — most often to select a single column for an `IN`-subquery, or to pull specific columns or aggregates. `ProjectExprs(exprs...)` does the same with typed expressions, [for a query that another one reads](query-advanced.md#a-typed-select-list-for-a-subquery). For a custom result shape, `Into[T, R]` projects typed `Expr`s into a result struct `R` — see [streaming & aggregates](query-streaming.md).
 
 In `OrderBy`, `GroupBy` and `DistinctOn` of a joined query a typed column without `Of` is the one of your own table, as if you had written `.Of("products")`, also when a joined table has a column of that name and you select it. The exception is a name that the select list gives with `AS`: after `query.SumAs(amount.Of("orders"), "total")`, `OrderBy(query.Desc(total))` orders by the sum.
 
@@ -58,7 +58,7 @@ rows, err := query.Into[Product, rated](ctx, query.Select[Product](db).InnerJoin
 
 Build a subquery like any other `Select`, then drop it into a predicate. Its columns are validated when it's placed in the predicate, so an error surfaces from the outer query's terminal before any SQL runs, and its bind placeholders renumber into the outer statement automatically.
 
-For an `IN`-subquery, the inner query must `Project` exactly one column:
+For an `IN`-subquery, the inner query must select exactly one column, with `Project` or `ProjectExprs`:
 
 ```go
 fiveStar := query.Select[Review](db).

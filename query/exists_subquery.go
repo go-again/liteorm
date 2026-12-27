@@ -26,10 +26,10 @@ func ExistsAs[T any](sub *SelectBuilder[T], alias string) Expr {
 func existsExpr(alias string, sub *selectCore) Expr {
 	return Expr{
 		err: sub.validateColumns(),
-		render: func(d dialect.Dialect) (string, []any) {
+		sql: func(_ func(OrderTerm) bool, d dialect.Dialect) (string, []any) {
 			frag, args, _ := sub.fragment(d) // a build error fails the query first, via parts
-			return "CASE WHEN EXISTS (" + frag + ") THEN 1 ELSE 0 END AS " + quoteCol(d, alias), args
+			return "CASE WHEN EXISTS (" + frag + ") THEN 1 ELSE 0 END", args
 		},
 		parts: []fragmenter{sub},
-	}
+	}.As(alias)
 }

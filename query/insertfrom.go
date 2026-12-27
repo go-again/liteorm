@@ -290,7 +290,9 @@ func (b *selectCore) rowSource(sess liteorm.Session) (*rowSource, error) {
 	if b.sel.FromSubquery == nil && own != name || hasParts(b.preds) {
 		d = scopeDialect{Dialect: d, scopes: []scope{q.scope()}}
 	}
-	if len(b.sel.Union) > 0 {
+	if len(b.sel.Union) == 0 {
+		q.proj = nil // the statement has its own
+	} else {
 		whole, err := q.overArms(d)
 		if err != nil {
 			return nil, err

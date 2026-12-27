@@ -82,6 +82,33 @@ rows, err := query.Into[User, WithCount](ctx,
 	query.SubqueryAs(openByUser, "open_orders"))
 ```
 
+## A typed select list for a subquery
+
+`Into` runs a query, so it can't give a select list to one that another query reads. `ProjectExprs` can: it takes the same expressions, checked against the model and quoted by the dialect, and works in a derived table, a CTE, an `IN` subquery and an arm of a set operation. The best three scores of each game, whoever has them:
+
+```go
+type Placed struct {
+	User  string `db:"user_name"`
+	Game  string
+	Place int64
+}
+user, game, points := query.Col[string]("user_name"), query.Col[string]("game"), query.Col[int64]("points")
+
+ranked := query.Select[Score](db).ProjectExprs(
+	query.RawExpr("lower(?)", user).As("user_name"),
+	game.Expr(),
+	query.RowNumber().Over(query.NewWindow().PartitionBy(game.Expr()).OrderBy(query.Desc(points)), "place"))
+
+best, err := query.FromSubquery[Placed](db, "ranked", ranked).
+	Filter(query.Col[int64]("place").Le(3)).
+	All(ctx)
+```
+
+- `Expr.As(alias)` names an expression, for the query around it to read. A column without one keeps its own name.
+- `RawExpr(sql, args...)` takes a `?` for each argument, on every backend. A column among them is written as its name, checked and quoted, and qualified when the query has a join; anything else is bound. The database may need to be told the type of a bound value: `query.RawExpr("CAST(? AS BIGINT)", n)`.
+- The same expression can go into `GroupBy`, which leaves its alias out: `day := query.RawExpr("date(?)", at).As("day")`, then `ProjectExprs(day, …).GroupBy(day)`. A bound value isn't allowed there.
+- Calls of `ProjectExprs` and `Project` add up, in the order of the calls. `Into` and `Pluck` have a select list of their own and leave this one out.
+
 ## Set operations
 
 Combine two compatible selects (same column shape). `Union` removes duplicate rows; `UnionAll` keeps them. The receiver's `ORDER BY`, `LIMIT`, `OFFSET`, `DISTINCT` and `WITH` apply to the whole compound:

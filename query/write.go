@@ -405,7 +405,7 @@ func (b *selectCore) writeWhere(verb string, keyed bool) ([]sqlgen.Expr, error) 
 		{"a join", len(b.sel.Joins) > 0},
 		{"a grouping", len(b.groupExprs) > 0 || len(b.sel.Having) > 0},
 		{"a DISTINCT", b.sel.Distinct || len(b.distinctOn) > 0},
-		{"a projection", len(b.sel.Projection) > 0 || len(b.sel.ProjectionExprs) > 0},
+		{"a projection", b.projects()},
 		{"a compound query", len(b.sel.Union) > 0},
 		{"a common table expression", len(b.sel.With) > 0},
 		{"another source", b.sel.FromSubquery != nil || b.sel.Table != scan.TableNameOf(b.model)},

@@ -121,8 +121,8 @@ Reviewable changes: `orm.Diff[T]` → `Changes{Added, Removed, Changed, AddedInd
 | Set ops | `Union` / `UnionAll` · `Intersect`(`All`) · `Except`(`All`) |
 | Locking | `ForUpdate` · `ForNoKeyUpdate` · `ForShare` · `ForKeyShare` · `SkipLocked` · `NoWait` (the last of the two wins); an error on SQLite without `liteorm.WithOptionalRowLocks(true)` |
 | CTE / subquery source | `WithCTE` · `WithRecursiveCTE` · `From` · `query.FromSubquery` |
-| Project / scalar | `Project` · `query.Pluck(ctx, b, col)` → `[]V` · `query.Into[T,R](ctx, b, fields...)` |
-| Aggregates | `query.Sum/Avg/Min/Max/CountCol(ctx, b, col)` · `SumAs`/`AvgAs`/... in `Into` |
+| Project / scalar | `Project` · `ProjectExprs(fields...)` for a subquery · `query.Pluck(ctx, b, col)` → `[]V` · `query.Into[T,R](ctx, b, fields...)` |
+| Aggregates | `query.Sum/Avg/Min/Max/CountCol(ctx, b, col)` · `SumAs`/`AvgAs`/`CountDistinctAs`/... in `Into` |
 | Window / scalar subq | `RowNumber`/`Rank`/`DenseRank`/`Lag`/`Lead`/`WindowSum`...`.Over(query.NewWindow()..., alias)` · `SubqueryAs` |
 | Query plan | `ExplainPlan(ctx)` → `*liteorm.Plan` (SQLite, local or remote; else `ErrUnsupported`) · `liteorm.ExplainPlan(ctx, sess, sql, args...)` · `sqlite.ExplainPlanNative` — see [query plans](../guides/performance.md#inspecting-a-query-plan) |
 

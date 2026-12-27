@@ -100,8 +100,8 @@ if errors.Is(err, liteorm.ErrNoRows) {
 You rarely need a fully raw statement. A raw fragment sits inside a builder query and takes `?` markers on every backend. Most one-off SQL fits *inside* a typed builder as a fragment, so you keep the typed predicates, ordering, and scanning around it:
 
 - `Where("frag", args...)` adds a raw, `AND`-joined predicate — for a condition that spans joined tables or uses SQL the typed predicates don't cover.
-- `RawOrderTerm("...")` and `RawExpr("...")` are raw terms for `OrderBy` and `GroupBy` (a collation, a function).
-- `Project("...")` overrides the SELECT list; `RawExpr("...")` is the raw item inside an [`Into`](query-streaming.md) projection.
+- `RawOrderTerm("...")` and `RawExpr("...", args...)` are raw terms for `OrderBy` and `GroupBy` (a collation, a function). `GroupBy` takes a column among the `args`, as in `RawExpr("lower(?)", name)`, but no bound value.
+- `Project("...")` overrides the SELECT list; `RawExpr("...", args...)` is the raw item inside an [`Into`](query-streaming.md) or [`ProjectExprs`](query-advanced.md#a-typed-select-list-for-a-subquery) list.
 - `Having("frag", args...)` and a raw `Join("clause", args...)` cover the remaining clauses.
 
 ```go

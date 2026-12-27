@@ -105,7 +105,7 @@ stats, err := query.Into[Product, byCategory](ctx,
 	query.SumAs(query.Col[float64]("price"), "revenue"))
 ```
 
-The aggregate projection helpers are `SumAs`/`AvgAs`/`MinAs`/`MaxAs`/`CountAs(col, alias)`; `Name("col")` projects a plain column and `RawExpr("…")` is the raw escape hatch within a projection. The result struct's columns must match the projection's names and aliases; with [strict scanning](query-raw.md#strict-scanning) a mismatch is an error. `Into` is also how you select window functions, scalar subqueries, and `ExistsAs` — see [advanced SQL](query-advanced.md) and [joins & subqueries](query-joins.md). For a fully custom shape, [`Raw`](query-raw.md) stays available.
+The aggregate projection helpers are `SumAs`/`AvgAs`/`MinAs`/`MaxAs`/`CountAs`/`CountDistinctAs(col, alias)`; `Name("col")` projects a plain column and `RawExpr("…", args...)` is the raw escape hatch within a projection, whose `?` markers take values and typed columns. `.As(alias)` names any of them. The result struct's columns must match the projection's names and aliases; with [strict scanning](query-raw.md#strict-scanning) a mismatch is an error. `Into` is also how you select window functions, scalar subqueries, and `ExistsAs` — see [advanced SQL](query-advanced.md) and [joins & subqueries](query-joins.md). A query that another one reads gets the same list with [`ProjectExprs`](query-advanced.md#a-typed-select-list-for-a-subquery). For a fully custom shape, [`Raw`](query-raw.md) stays available.
 
 ## See also
 

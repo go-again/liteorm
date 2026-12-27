@@ -128,7 +128,8 @@ func (b *selectCore) scope() scope {
 // subquery.
 func (b *selectCore) scoped(exprs ...Expr) dialect.Dialect {
 	d, c := b.sess.Dialect(), b.scope()
-	if (c.own == "" || c.own == c.source) && !hasParts(b.preds) && !slices.ContainsFunc(exprs, func(e Expr) bool { return len(e.parts) > 0 }) {
+	withParts := func(e Expr) bool { return len(e.parts) > 0 }
+	if (c.own == "" || c.own == c.source) && !hasParts(b.preds) && !slices.ContainsFunc(exprs, withParts) && !slices.ContainsFunc(b.proj, withParts) {
 		return d
 	}
 	return scopeDialect{Dialect: d, scopes: []scope{c}}
