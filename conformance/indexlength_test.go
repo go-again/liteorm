@@ -10,6 +10,7 @@ import (
 
 	liteorm "liteorm.org"
 	"liteorm.org/dialect"
+	"liteorm.org/internal/sqlgen"
 	"liteorm.org/orm"
 	"liteorm.org/query"
 )
@@ -90,7 +91,7 @@ func TestIndexPrefixLength(t *testing.T) {
 	ctx := context.Background()
 	var log statementLog
 	for _, b := range liveBackendsWith(t, filepath.Join(t.TempDir(), "ilx.db"), log.options()...) {
-		db, prefixes := b.db, b.db.Dialect().Features().Has(dialect.FeatIndexPrefixLength)
+		db, prefixes := b.db, sqlgen.SchemaRules(b.db.Dialect()).IndexPrefixLength
 		if db.Dialect().Features().Has(dialect.FeatOutput) {
 			continue // TEXT can't be an index key column there, whatever the option says
 		}
@@ -191,7 +192,7 @@ func TestIndexPrefixLengthForeignKey(t *testing.T) {
 	ctx := context.Background()
 	for _, b := range liveBackends(t) {
 		db := b.db
-		if !db.Dialect().Features().Has(dialect.FeatIndexPrefixLength) {
+		if !sqlgen.SchemaRules(db.Dialect()).IndexPrefixLength {
 			continue
 		}
 		t.Run(string(b.id), func(t *testing.T) {

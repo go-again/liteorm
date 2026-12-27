@@ -182,7 +182,7 @@ type Clip struct {
 }
 ```
 
-The other backends have no prefix indexes (`dialect.FeatIndexPrefixLength` is off), so the option does nothing there and the index holds the whole column. That matters for a unique index: on MySQL two values that share their first `n` characters collide, elsewhere they don't. Choose a length the values never exceed, or don't rely on either.
+The other backends have no prefix indexes (`dialect.SchemaRules.IndexPrefixLength` is off), so the option does nothing there and the index holds the whole column. That matters for a unique index: on MySQL two values that share their first `n` characters collide, elsewhere they don't. Choose a length the values never exceed, or don't rely on either.
 
 The prefix length is part of the index's definition: a live index with the same one satisfies the model's, and one with another length is a [changed index](migrations.md#changed-indexes). A length that covers the whole column (`length=255` on a `VARCHAR(255)`) is the same as none, as it is for the server. An index with a prefix length doesn't serve a foreign key.
 

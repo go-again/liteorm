@@ -11,6 +11,7 @@ import (
 
 	"liteorm.org/dialect"
 	"liteorm.org/internal/scan"
+	"liteorm.org/internal/sqlgen"
 	"liteorm.org/internal/unsupported"
 )
 
@@ -34,7 +35,7 @@ type Index struct {
 	// PrefixLengths says, in step with Columns, how many of the first characters of
 	// each column the index holds, or bytes for a binary column: the length: option,
 	// 0 for the whole column; nil when it is 0 for every one. Only a dialect with
-	// dialect.FeatIndexPrefixLength builds the index that way. Elsewhere it holds
+	// dialect.SchemaRules.IndexPrefixLength builds the index that way. Elsewhere it holds
 	// each column whole, so there a unique index accepts two values that differ only
 	// past the prefix.
 	PrefixLengths []int
@@ -650,7 +651,7 @@ func liveRowsScoped(d dialect.Dialect) bool {
 // counts NULLs as equal (dialect.FeatUniqueNullsNotDistinct), the index of a key
 // with nullable columns covers only the rows where each of them IS NOT NULL. A
 // prefix length is dropped on a dialect whose indexes have none (see
-// dialect.FeatIndexPrefixLength).
+// dialect.SchemaRules.IndexPrefixLength).
 func modelIndexSpecs(s *Schema, d dialect.Dialect) ([]indexSpec, error) {
 	out := make([]indexSpec, 0, len(s.Indexes))
 	for _, ix := range s.Indexes {
@@ -679,7 +680,7 @@ func modelIndexSpecs(s *Schema, d dialect.Dialect) ([]indexSpec, error) {
 			where = ix.Where // nothing was added
 		}
 		spec := indexSpec{Name: ix.nameOn(d), Table: s.Table, Columns: ix.Columns, Nulls: nullOrders(s, ix.Columns, d), Desc: ix.Desc, Unique: ix.Unique, Where: where}
-		if d.Features().Has(dialect.FeatIndexPrefixLength) {
+		if sqlgen.SchemaRules(d).IndexPrefixLength {
 			spec.Prefix = ix.PrefixLengths
 		}
 		out = append(out, spec)
@@ -883,21 +884,21 @@ func indexKeySQL(d dialect.Dialect, spec indexSpec) (string, error) {
 
 // droppable reports whether d can drop the live index in place: any but one
 // backing a UNIQUE table constraint where a table's constraints can't be changed
-// (SQLite, see dialect.FeatAlterUniqueConstraint).
+// (SQLite, see dialect.SchemaRules.AlterUniqueConstraint).
 func droppable(d dialect.Dialect, live indexSpec) bool {
-	return !live.Constraint || d.Features().Has(dialect.FeatAlterUniqueConstraint)
+	return !live.Constraint || sqlgen.SchemaRules(d).AlterUniqueConstraint
 }
 
 // replaceIndexSQL renders the statements that replace the live index with the
 // model's. ok is false when d can't drop the live index in place (a UNIQUE
 // table constraint on SQLite). On a dialect with transactional DDL the
 // statements are all-or-nothing only inside a transaction; with
-// dialect.FeatAlterTableIndexes they are one atomic statement.
+// dialect.SchemaRules.AlterTableIndexes they are one atomic statement.
 func replaceIndexSQL(d dialect.Dialect, live, model indexSpec) (stmts []string, ok bool, err error) {
 	if !droppable(d, live) {
 		return nil, false, nil
 	}
-	if d.Features().Has(dialect.FeatAlterTableIndexes) {
+	if sqlgen.SchemaRules(d).AlterTableIndexes {
 		key, err := indexKeySQL(d, model)
 		if err != nil {
 			return nil, false, err
@@ -914,7 +915,7 @@ func replaceIndexSQL(d dialect.Dialect, live, model indexSpec) (stmts []string, 
 
 // dropIndexSQL renders the statement removing a live index. An index backing a
 // UNIQUE table constraint is dropped through its constraint
-// (dialect.FeatAlterUniqueConstraint); a dialect that cannot drop such a
+// (dialect.SchemaRules.AlterUniqueConstraint); a dialect that cannot drop such a
 // constraint in place (SQLite) gets a commented rebuild note instead.
 func dropIndexSQL(d dialect.Dialect, spec indexSpec) string {
 	q := func(s string) string { return string(d.QuoteIdent(nil, s)) }
@@ -924,7 +925,7 @@ func dropIndexSQL(d dialect.Dialect, spec indexSpec) string {
 		}
 		return "ALTER TABLE " + q(spec.Table) + " DROP CONSTRAINT " + q(spec.Name) + ";"
 	}
-	if d.Features().Has(dialect.FeatDropIndexOnTable) {
+	if sqlgen.SchemaRules(d).DropIndexOnTable {
 		return "DROP INDEX " + q(spec.Name) + " ON " + q(spec.Table) + ";"
 	}
 	return "DROP INDEX " + q(spec.Name) + ";"

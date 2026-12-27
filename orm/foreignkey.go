@@ -13,6 +13,7 @@ import (
 	liteorm "liteorm.org"
 	"liteorm.org/dialect"
 	"liteorm.org/internal/scan"
+	"liteorm.org/internal/sqlgen"
 )
 
 // ForeignKeyAction is what a foreign key constraint makes the database do to the rows that
@@ -354,9 +355,9 @@ func checkForeignKeys(d dialect.Dialect, table string, fks []foreignKey, notNull
 		for _, a := range []ForeignKeyAction{fk.OnDelete, fk.OnUpdate} {
 			instead := ""
 			switch {
-			case a == ForeignKeyRestrict && !d.Features().Has(dialect.FeatForeignKeyRestrict):
+			case a == ForeignKeyRestrict && !sqlgen.SchemaRules(d).ForeignKeyRestrict:
 				instead = "; NO ACTION refuses the statement too"
-			case a == ForeignKeySetDefault && !d.Features().Has(dialect.FeatForeignKeySetDefault):
+			case a == ForeignKeySetDefault && !sqlgen.SchemaRules(d).ForeignKeySetDefault:
 			case a == ForeignKeySetNull && notNull(fk.Column):
 				return fmt.Errorf("orm: %s: the foreign key %s.%s can't have the action %s, because the column is NOT NULL", fk.source, table, fk.Column, a)
 			default:

@@ -172,12 +172,23 @@ func (sqliteDialect) Features() dialect.Feature {
 	return dialect.FeatReturning | dialect.FeatInsertOnConflict | dialect.FeatCTE |
 		dialect.FeatJSON | dialect.FeatLastInsertID | dialect.FeatIntersectExcept |
 		dialect.FeatUpdateFrom | dialect.FeatMatch | dialect.FeatTransactionalDDL |
-		dialect.FeatCreateTableIfNotExists | dialect.FeatFunctionalIndex | dialect.FeatPartialIndex |
-		dialect.FeatRecursiveKeyword | dialect.FeatJSONPath | dialect.FeatAddColumnKeyword |
-		dialect.FeatAutoIncrementAfterPrimaryKey | dialect.FeatCaseInsensitiveTableNames | dialect.FeatFullJoin |
+		dialect.FeatFunctionalIndex | dialect.FeatPartialIndex | dialect.FeatRecursiveKeyword |
+		dialect.FeatJSONPath | dialect.FeatFullJoin |
 		dialect.FeatInsertDefaultValues | dialect.FeatOffsetRequiresLimit | dialect.FeatBracketQuote |
-		dialect.FeatRegexp | dialect.FeatJSONKeyIsPath | dialect.FeatNullsOrder |
-		dialect.FeatForeignKeyRestrict | dialect.FeatForeignKeySetDefault | dialect.FeatNullablePrimaryKey
+		dialect.FeatRegexp | dialect.FeatJSONKeyIsPath | dialect.FeatNullsOrder
+}
+
+// SchemaRules says how the dialect writes schema statements.
+func (sqliteDialect) SchemaRules() dialect.SchemaRules {
+	return dialect.SchemaRules{
+		CreateTableIfNotExists:       true,
+		AddColumnKeyword:             true,
+		AutoIncrementAfterPrimaryKey: true,
+		NullablePrimaryKey:           true,
+		CaseInsensitiveTableNames:    true,
+		ForeignKeyRestrict:           true,
+		ForeignKeySetDefault:         true,
+	}
 }
 func (sqliteDialect) AppendPlaceholder(b []byte, _ int) []byte { return append(b, '?') }
 func (sqliteDialect) QuoteIdent(b []byte, ident string) []byte { return quoteWith(b, '"', '"', ident) }
@@ -523,16 +534,27 @@ func (d postgresDialect) Features() dialect.Feature {
 		dialect.FeatJSON | dialect.FeatJSONB | dialect.FeatArray | dialect.FeatIdentity |
 		dialect.FeatRowLocking | dialect.FeatDistinctOn | dialect.FeatIntersectExcept | dialect.FeatIntersectBindsTighter |
 		dialect.FeatLateral | dialect.FeatUpdateFrom | dialect.FeatTransactionalDDL |
-		dialect.FeatCreateTableIfNotExists | dialect.FeatFunctionalIndex | dialect.FeatPartialIndex |
-		dialect.FeatRecursiveKeyword | dialect.FeatJSONPath | dialect.FeatAlterUniqueConstraint |
-		dialect.FeatAddColumnKeyword | dialect.FeatFullJoin | dialect.FeatInsertDefaultValues |
+		dialect.FeatFunctionalIndex | dialect.FeatPartialIndex | dialect.FeatRecursiveKeyword |
+		dialect.FeatJSONPath | dialect.FeatFullJoin | dialect.FeatInsertDefaultValues |
 		dialect.FeatNestedComment | dialect.FeatNullsOrder | dialect.FeatNullsSortHigh |
-		dialect.FeatFoldsUnquotedIdentifiers | dialect.FeatEscapeString | dialect.FeatNoKeyUpdate |
-		dialect.FeatForeignKeyRestrict | dialect.FeatForeignKeySetDefault
+		dialect.FeatNoKeyUpdate
 	if d.ReturningOld {
 		f |= dialect.FeatReturningOld
 	}
 	return f
+}
+
+// SchemaRules says how the dialect writes schema statements.
+func (postgresDialect) SchemaRules() dialect.SchemaRules {
+	return dialect.SchemaRules{
+		CreateTableIfNotExists:   true,
+		AddColumnKeyword:         true,
+		AlterUniqueConstraint:    true,
+		ForeignKeyRestrict:       true,
+		ForeignKeySetDefault:     true,
+		FoldsUnquotedIdentifiers: true,
+		EscapeString:             true,
+	}
 }
 func (postgresDialect) AppendPlaceholder(b []byte, n int) []byte {
 	b = append(b, '$')
@@ -714,11 +736,9 @@ func (mysqlDialect) Name() string { return "mysql" }
 func (d mysqlDialect) Features() dialect.Feature {
 	f := dialect.FeatOnDuplicateKey | dialect.FeatCTE | dialect.FeatJSON |
 		dialect.FeatIdentity | dialect.FeatLastInsertID | dialect.FeatRowLocking |
-		dialect.FeatCreateTableIfNotExists | dialect.FeatRecursiveKeyword | dialect.FeatDropIndexOnTable |
-		dialect.FeatAddColumnKeyword | dialect.FeatOffsetRequiresLimit |
-		dialect.FeatHashComment | dialect.FeatExecutableComment | dialect.FeatAlterTableIndexes |
-		dialect.FeatCompoundRowLock | dialect.FeatIntegerAvgIsDecimal | dialect.FeatIndexPrefixLength |
-		dialect.FeatSequentialSet | dialect.FeatForeignKeyRestrict
+		dialect.FeatRecursiveKeyword | dialect.FeatOffsetRequiresLimit | dialect.FeatHashComment |
+		dialect.FeatExecutableComment | dialect.FeatCompoundRowLock | dialect.FeatIntegerAvgIsDecimal |
+		dialect.FeatSequentialSet
 	if !d.NoFunctionalIndexes {
 		f |= dialect.FeatFunctionalIndex
 	}
@@ -734,6 +754,18 @@ func (d mysqlDialect) Features() dialect.Feature {
 		f |= dialect.FeatBackslashEscapes
 	}
 	return f
+}
+
+// SchemaRules says how the dialect writes schema statements.
+func (mysqlDialect) SchemaRules() dialect.SchemaRules {
+	return dialect.SchemaRules{
+		CreateTableIfNotExists: true,
+		AddColumnKeyword:       true,
+		DropIndexOnTable:       true,
+		AlterTableIndexes:      true,
+		IndexPrefixLength:      true,
+		ForeignKeyRestrict:     true,
+	}
 }
 func (mysqlDialect) AppendPlaceholder(b []byte, _ int) []byte { return append(b, '?') }
 func (mysqlDialect) QuoteIdent(b []byte, ident string) []byte { return quoteWith(b, '`', '`', ident) }
@@ -953,12 +985,21 @@ func (mssqlDialect) Features() dialect.Feature {
 	return dialect.FeatOutput | dialect.FeatReturningOld | dialect.FeatMerge | dialect.FeatOffsetFetch |
 		dialect.FeatIdentity | dialect.FeatIntersectExcept | dialect.FeatIntersectBindsTighter | dialect.FeatCTE |
 		dialect.FeatUpdateFrom | dialect.FeatTransactionalDDL | dialect.FeatPartialIndex |
-		dialect.FeatDropIndexOnTable | dialect.FeatAlterUniqueConstraint | dialect.FeatCaseInsensitiveTableNames |
 		dialect.FeatSnapshotIsolation | dialect.FeatFullJoin | dialect.FeatInsertDefaultValues |
 		dialect.FeatNestedComment | dialect.FeatBracketQuote | dialect.FeatBatchSeparator |
 		dialect.FeatAggregateInColumnType | dialect.FeatUniqueNullsNotDistinct | dialect.FeatCountBig |
 		dialect.FeatRowLocking | dialect.FeatRowLockHint | dialect.FeatCompoundRowLock |
-		dialect.FeatIdentityInsert | dialect.FeatForeignKeySetDefault
+		dialect.FeatIdentityInsert
+}
+
+// SchemaRules says how the dialect writes schema statements.
+func (mssqlDialect) SchemaRules() dialect.SchemaRules {
+	return dialect.SchemaRules{
+		CaseInsensitiveTableNames: true,
+		DropIndexOnTable:          true,
+		AlterUniqueConstraint:     true,
+		ForeignKeySetDefault:      true,
+	}
 }
 func (mssqlDialect) AppendPlaceholder(b []byte, n int) []byte {
 	b = append(b, "@p"...)

@@ -11,6 +11,7 @@ import (
 
 	liteorm "liteorm.org"
 	"liteorm.org/dialect"
+	"liteorm.org/internal/sqlgen"
 	"liteorm.org/orm"
 )
 
@@ -193,7 +194,7 @@ func TestDeclaredDescendingIndex(t *testing.T) {
 
 				d := db.Dialect() // an ascending index in the place of a descending one
 				drop := "DROP INDEX idd_pair"
-				if d.Features().Has(dialect.FeatDropIndexOnTable) {
+				if sqlgen.SchemaRules(d).DropIndexOnTable {
 					drop += " ON idd_item"
 				}
 				execAll(t, db, drop, "CREATE INDEX idd_pair ON idd_item (grp, due)")
@@ -230,6 +231,7 @@ func TestReplaceUnrestorableIndex(t *testing.T) {
 	ctx := context.Background()
 	for _, b := range liveBackends(t) {
 		db, has := b.db, b.db.Dialect().Features().Has
+		rules := sqlgen.SchemaRules(b.db.Dialect())
 		t.Cleanup(func() { dropTables(t, db, "irp_item") })
 		postgres, sqlServer := has(dialect.FeatNullsSortHigh), has(dialect.FeatUniqueNullsNotDistinct)
 		for _, c := range []struct {
@@ -242,7 +244,7 @@ func TestReplaceUnrestorableIndex(t *testing.T) {
 			{"ExclusionConstraint", postgres, "ALTER TABLE irp_item ADD CONSTRAINT irp_pair EXCLUDE USING btree (name WITH =)", "exclusion constraint"},
 			{"ReplicaIdentity", postgres, "CREATE UNIQUE INDEX irp_pair ON irp_item (score); ALTER TABLE irp_item REPLICA IDENTITY USING INDEX irp_pair", "REPLICA IDENTITY setting"},
 			{"Clustering", postgres, "CREATE INDEX irp_pair ON irp_item (score); ALTER TABLE irp_item CLUSTER ON irp_pair", "CLUSTER setting"},
-			{"FullText", has(dialect.FeatAlterTableIndexes), "CREATE FULLTEXT INDEX irp_pair ON irp_item (name)", "FULLTEXT index type"},
+			{"FullText", rules.AlterTableIndexes, "CREATE FULLTEXT INDEX irp_pair ON irp_item (name)", "FULLTEXT index type"},
 			{"IgnoreDuplicates", sqlServer, "CREATE UNIQUE INDEX irp_pair ON irp_item (score) WITH (IGNORE_DUP_KEY = ON)", "IGNORE_DUP_KEY option"},
 			{"Storage", sqlServer, "CREATE INDEX irp_pair ON irp_item (score) WITH (FILLFACTOR = 70, DATA_COMPRESSION = PAGE)", "fill factor, data compression"},
 			{"CommentInPredicate", has(dialect.FeatRegexp), "CREATE INDEX irp_pair ON irp_item (score) WHERE score > 0 /* live */", "predicate"},

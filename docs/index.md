@@ -43,7 +43,7 @@ New here? Start with **[Getting started](getting-started.md)**, and if you're un
 ## Backends & dialects
 
 - [Postgres](guides/postgres.md) — LISTEN/NOTIFY and typed JSONB / array operators.
-- [Backends](reference/backends.md) — opening each backend and the capability matrix; [Dialects](reference/dialects.md) — placeholders, quoting, feature flags, quirks.
+- [Backends](reference/backends.md) — opening each backend and the capability matrix; [Dialects](reference/dialects.md) — placeholders, quoting, feature flags, schema rules, quirks.
 
 ## Tooling
 

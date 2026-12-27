@@ -941,7 +941,7 @@ func (m *Migrator) createLedger(ctx context.Context, sess liteorm.Session, creat
 		versionType := d.ColumnType(&dialect.Field{GoType: "int64"})
 		boolType := d.ColumnType(&dialect.Field{GoType: "bool"})
 		ddl := "CREATE TABLE "
-		if d.Features().Has(dialect.FeatCreateTableIfNotExists) {
+		if sqlgen.SchemaRules(d).CreateTableIfNotExists {
 			ddl += "IF NOT EXISTS "
 		}
 		ddl += m.qi(m.table) + " (" + ledgerVersion + " " + versionType + " NOT NULL, " + ledgerDirty + " " + boolType + " NOT NULL)"

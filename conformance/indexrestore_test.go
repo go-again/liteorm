@@ -10,6 +10,7 @@ import (
 
 	liteorm "liteorm.org"
 	"liteorm.org/dialect"
+	"liteorm.org/internal/sqlgen"
 	"liteorm.org/orm"
 )
 
@@ -46,8 +47,9 @@ func TestReplacedIndexIsRestored(t *testing.T) {
 	for _, b := range liveBackends(t) {
 		db, d := b.db, b.db.Dialect()
 		has := d.Features().Has
+		rules := sqlgen.SchemaRules(d)
 		placesNulls := has(dialect.FeatNullsSortHigh | dialect.FeatNullsOrder)
-		includes := has(dialect.FeatPartialIndex) && has(dialect.FeatAlterUniqueConstraint)
+		includes := has(dialect.FeatPartialIndex) && rules.AlterUniqueConstraint
 		clusters := has(dialect.FeatUniqueNullsNotDistinct)
 		t.Cleanup(func() { dropTables(t, db, "ire_item") })
 		for _, c := range []struct {
@@ -64,15 +66,15 @@ func TestReplacedIndexIsRestored(t *testing.T) {
 				has(dialect.FeatFunctionalIndex) && !has(dialect.FeatPartialIndex), []bool{false, true}, ""},
 			{"NullOrder", "CREATE INDEX ire_pair ON ire_item (grp DESC NULLS LAST, score NULLS FIRST)", placesNulls, []bool{true, false}, ""},
 			{"DefaultNullOrder", "CREATE INDEX ire_pair ON ire_item (grp DESC, score)", placesNulls, []bool{true, false}, ""},
-			{"Constraint", "ALTER TABLE ire_item ADD CONSTRAINT ire_pair UNIQUE (grp, score)", has(dialect.FeatAlterUniqueConstraint), []bool{false, false}, ""},
+			{"Constraint", "ALTER TABLE ire_item ADD CONSTRAINT ire_pair UNIQUE (grp, score)", rules.AlterUniqueConstraint, []bool{false, false}, ""},
 			// A server that can place NULLs in an index takes no direction in a constraint,
 			// whose index keeps the default order.
 			{"ConstraintDescending", "ALTER TABLE ire_item ADD CONSTRAINT ire_pair UNIQUE (grp, score DESC)",
-				has(dialect.FeatAlterUniqueConstraint) && !has(dialect.FeatNullsOrder), []bool{false, true}, ""},
+				rules.AlterUniqueConstraint && !has(dialect.FeatNullsOrder), []bool{false, true}, ""},
 			{"Collation", "CREATE INDEX ire_pair ON ire_item (name COLLATE NOCASE DESC, grp)", has(dialect.FeatRegexp), []bool{true, false}, `COLLATE "NOCASE" DESC`},
 			{"OperatorClass", `CREATE INDEX ire_pair ON ire_item (name COLLATE "C" varchar_pattern_ops DESC, grp)`, placesNulls, []bool{true, false}, `COLLATE "C" varchar_pattern_ops DESC`},
-			{"PrefixLength", "CREATE UNIQUE INDEX ire_pair ON ire_item (name(10), grp)", has(dialect.FeatAlterTableIndexes), []bool{false, false}, "`name` (10), "},
-			{"PrefixLengthDescending", "CREATE UNIQUE INDEX ire_pair ON ire_item (name(10) DESC, grp)", has(dialect.FeatAlterTableIndexes), []bool{true, false}, "`name` (10) DESC"},
+			{"PrefixLength", "CREATE UNIQUE INDEX ire_pair ON ire_item (name(10), grp)", rules.AlterTableIndexes, []bool{false, false}, "`name` (10), "},
+			{"PrefixLengthDescending", "CREATE UNIQUE INDEX ire_pair ON ire_item (name(10) DESC, grp)", rules.AlterTableIndexes, []bool{true, false}, "`name` (10) DESC"},
 			{"Include", "CREATE UNIQUE INDEX ire_pair ON ire_item (grp) INCLUDE (score, name) WHERE score > 0", includes, []bool{false}, "INCLUDE ("},
 			{"NullsNotDistinct", "CREATE UNIQUE INDEX ire_pair ON ire_item (grp, score DESC) INCLUDE (name) NULLS NOT DISTINCT WITH (fillfactor = 70) WHERE score > 0", placesNulls, []bool{false, true},
 				"INCLUDE (name) NULLS NOT DISTINCT WITH (fillfactor=70)"},

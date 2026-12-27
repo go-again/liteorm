@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"liteorm.org/dialect"
+	"liteorm.org/internal/sqlgen"
 	"liteorm.org/orm"
 )
 
@@ -37,8 +38,9 @@ func TestUniqueIndexRules(t *testing.T) {
 	var log statementLog
 	for _, b := range liveBackendsWith(t, filepath.Join(t.TempDir(), "url.db"), log.options()...) {
 		db, has := b.db, b.db.Dialect().Features().Has
+		rules := sqlgen.SchemaRules(b.db.Dialect())
 		// These two flags come with the servers that have each property.
-		prefixes, notDistinct := has(dialect.FeatAlterTableIndexes), has(dialect.FeatNullsSortHigh)
+		prefixes, notDistinct := rules.AlterTableIndexes, has(dialect.FeatNullsSortHigh)
 		t.Cleanup(func() { dropTables(t, db, "url_item") })
 		for _, c := range []struct {
 			name     string

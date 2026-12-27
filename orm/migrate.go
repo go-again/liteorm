@@ -1344,7 +1344,7 @@ func createTableSQL(s *Schema, d dialect.Dialect, fks []foreignKey) string {
 }
 
 // columnDef renders one column definition, ordering the autoincrement keyword
-// per dialect: after PRIMARY KEY with dialect.FeatAutoIncrementAfterPrimaryKey
+// per dialect: after PRIMARY KEY with dialect.SchemaRules.AutoIncrementAfterPrimaryKey
 // ("INTEGER PRIMARY KEY AUTOINCREMENT"), else before it ("BIGINT IDENTITY(1,1)
 // PRIMARY KEY"). Postgres encodes it in the type (BIGSERIAL) so AutoIncrement is
 // empty.
@@ -1359,7 +1359,7 @@ func columnDef(f *Field, d dialect.Dialect, inlinePK bool) string {
 		auto = d.AutoIncrement(&f.dialField)
 	}
 	pk := f.PrimaryKey && inlinePK // composite-PK columns render their key as a table-level constraint
-	if d.Features().Has(dialect.FeatAutoIncrementAfterPrimaryKey) {
+	if sqlgen.SchemaRules(d).AutoIncrementAfterPrimaryKey {
 		if pk {
 			b.WriteString(" PRIMARY KEY")
 		}
@@ -1377,7 +1377,7 @@ func columnDef(f *Field, d dialect.Dialect, inlinePK bool) string {
 		}
 	}
 	// The row id takes a NULL for the next number, which NOT NULL wouldn't change.
-	nullableKey := d.Features().Has(dialect.FeatNullablePrimaryKey) && !strings.EqualFold(typ, "INTEGER")
+	nullableKey := sqlgen.SchemaRules(d).NullablePrimaryKey && !strings.EqualFold(typ, "INTEGER")
 	if f.NotNull && (!pk || nullableKey) {
 		b.WriteString(" NOT NULL")
 	}

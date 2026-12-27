@@ -105,25 +105,12 @@ Each dialect advertises optional capabilities as feature flags the query builder
 | `MATCH` (FTS5 and other virtual tables) | `FeatMatch` | yes | — | — | — |
 | `GLOB` and RE2 `REGEXP` (`sqlite.Regexp`) | `FeatRegexp` | yes | — | — | — |
 | Transactional DDL (schema changes roll back with the transaction) | `FeatTransactionalDDL` | yes | yes | — (implicit commit) | yes |
-| `CREATE TABLE IF NOT EXISTS` | `FeatCreateTableIfNotExists` | yes | yes | yes | — |
 | Partial index (`WHERE`) | `FeatPartialIndex` | yes | yes | — | yes |
 | Functional index key parts | `FeatFunctionalIndex` | yes | yes | 8.0.13+ (not MariaDB) | — |
-| [Prefix lengths](../guides/indexes-constraints.md#prefix-lengths) in an index (`length=n`, ignored elsewhere) | `FeatIndexPrefixLength` | — | — | yes | — |
-| `DROP INDEX … ON <table>` | `FeatDropIndexOnTable` | — | — | yes | yes |
-| `ALTER TABLE … DROP`/`ADD CONSTRAINT` for UNIQUE constraints | `FeatAlterUniqueConstraint` | — (rebuild) | yes | — (unique index) | yes |
-| Several index changes in one `ALTER TABLE` | `FeatAlterTableIndexes` | — | — | yes | — |
 | A unique index admits one NULL only | `FeatUniqueNullsNotDistinct` | — | — | — | yes |
-| Unquoted identifiers fold case, quoted ones don't | `FeatFoldsUnquotedIdentifiers` | — | yes | — | — |
-| `E'…'` strings in an index predicate | `FeatEscapeString` | — | yes | — | — |
 | Backslash escapes in `'…'` and `"…"` strings (`?` markers, migration scripts) | `FeatBackslashEscapes` | — | — | yes, unless `sql_mode` has `NO_BACKSLASH_ESCAPES` | — |
-| `ADD COLUMN` keyword | `FeatAddColumnKeyword` | yes | yes | yes | — (`ADD`) |
-| Autoincrement after `PRIMARY KEY` | `FeatAutoIncrementAfterPrimaryKey` | yes | — | — | — |
-| A primary key can hold NULL (`AutoMigrate` says `NOT NULL` for a key that isn't `INTEGER`) | `FeatNullablePrimaryKey` | yes | — | — | — |
 | A selected column is taken for the one in `ORDER BY` beside [a subquery of the same table](../guides/query-joins.md#a-table-joined-with-a-subquery-of-itself) (the builder gives it an alias) | `FeatSelectItemShadowsColumn` | — | — | yes (not MariaDB) | — |
-| [Foreign key action](../guides/indexes-constraints.md#what-happens-to-the-referring-rows) `restrict` | `FeatForeignKeyRestrict` | yes | yes | yes | — |
-| Foreign key action `set default` | `FeatForeignKeySetDefault` | yes | yes | — | yes |
 | `SET IDENTITY_INSERT` around an insert that [sets the auto-increment key](../guides/conventions.md#setting-the-key-of-a-new-row) (elsewhere a plain value) | `FeatIdentityInsert` | — | — | — | yes |
-| Case-insensitive table names | `FeatCaseInsensitiveTableNames` | yes | — | — | yes |
 | `SNAPSHOT` isolation (`liteorm.IsoSnapshot`) | `FeatSnapshotIsolation` | — | — | — | yes |
 | `INSERT … DEFAULT VALUES` (a model with only an auto-increment key) | `FeatInsertDefaultValues` | yes | yes | — (`() VALUES ()`) | yes |
 | Migration scripts: `#` line comments | `FeatHashComment` | — | — (an operator) | yes | — |
@@ -133,6 +120,24 @@ Each dialect advertises optional capabilities as feature flags the query builder
 | Migration scripts: `[name]` identifiers | `FeatBracketQuote` | yes | — (array subscripts) | — | yes |
 | Migration scripts: `GO` batch separators | `FeatBatchSeparator` | — | — | — | yes |
 | `LISTEN`/`NOTIFY` | — | — | yes | — | — |
+
+How each backend writes schema statements is in the `dialect.SchemaRules` of its dialect. Auto-migrate, generated migrations and the migration runner go by them:
+
+| Schema rule | Field | SQLite | Postgres | MySQL | SQL Server |
+| --- | --- | --- | --- | --- | --- |
+| `CREATE TABLE IF NOT EXISTS` | `CreateTableIfNotExists` | yes | yes | yes | — |
+| [Prefix lengths](../guides/indexes-constraints.md#prefix-lengths) in an index (`length=n`, ignored elsewhere) | `IndexPrefixLength` | — | — | yes | — |
+| `DROP INDEX … ON <table>` | `DropIndexOnTable` | — | — | yes | yes |
+| `ALTER TABLE … DROP`/`ADD CONSTRAINT` for UNIQUE constraints | `AlterUniqueConstraint` | — (rebuild) | yes | — (unique index) | yes |
+| Several index changes in one `ALTER TABLE` | `AlterTableIndexes` | — | — | yes | — |
+| Unquoted identifiers fold case, quoted ones don't | `FoldsUnquotedIdentifiers` | — | yes | — | — |
+| `E'…'` strings in an index predicate | `EscapeString` | — | yes | — | — |
+| `ADD COLUMN` keyword | `AddColumnKeyword` | yes | yes | yes | — (`ADD`) |
+| Autoincrement after `PRIMARY KEY` | `AutoIncrementAfterPrimaryKey` | yes | — | — | — |
+| A primary key can hold NULL (`AutoMigrate` says `NOT NULL` for a key that isn't `INTEGER`) | `NullablePrimaryKey` | yes | — | — | — |
+| [Foreign key action](../guides/indexes-constraints.md#what-happens-to-the-referring-rows) `restrict` | `ForeignKeyRestrict` | yes | yes | yes | — |
+| Foreign key action `set default` | `ForeignKeySetDefault` | yes | yes | — | yes |
+| Case-insensitive table names | `CaseInsensitiveTableNames` | yes | — | — | yes |
 
 A few notes on reading this table:
 

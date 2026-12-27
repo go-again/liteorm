@@ -30,7 +30,8 @@ import (
 )
 
 // Feature is a bitset of optional SQL capabilities a [Dialect] advertises:
-// a dialect opts into what it supports instead of growing the interface.
+// a dialect opts into what it supports instead of growing the interface. How it writes
+// schema statements is in its [SchemaRules].
 type Feature uint64
 
 const (
@@ -91,9 +92,6 @@ const (
 	// MySQL commits implicitly on DDL, so it is left off. The migration runner
 	// wraps each step in a transaction only when this bit is set.
 	FeatTransactionalDDL
-	// FeatCreateTableIfNotExists: CREATE TABLE IF NOT EXISTS (SQLite, Postgres,
-	// MySQL). SQL Server has no such form, so it is left off.
-	FeatCreateTableIfNotExists
 	// FeatFunctionalIndex: an index key part may be an expression (SQLite,
 	// Postgres, MySQL 8.0.13+). MariaDB and older MySQL lack it; SQL Server
 	// indexes computed columns instead. On a dialect without FeatPartialIndex,
@@ -115,36 +113,6 @@ const (
 	// rather than a key, and SQL Server has no such operator, so both leave it
 	// off and a JSON key comparison is rejected there at build time.
 	FeatJSONPath
-	// FeatDropIndexOnTable: DROP INDEX names the table the index belongs to,
-	// DROP INDEX ix ON t (MySQL, SQL Server), because an index name is only
-	// unique within its table. Without it an index name is unique within the
-	// schema and DROP INDEX ix is the whole statement (SQLite, Postgres).
-	FeatDropIndexOnTable
-	// FeatAlterUniqueConstraint: a UNIQUE table constraint that introspection
-	// reports apart from plain indexes is removed with ALTER TABLE … DROP
-	// CONSTRAINT and restored with ALTER TABLE … ADD CONSTRAINT … UNIQUE
-	// (Postgres, SQL Server). SQLite cannot change a table's constraints in
-	// place, so it leaves this off and a generated migration carries a rebuild
-	// note instead; MySQL reports a UNIQUE constraint as an ordinary unique
-	// index, so the flag never applies there.
-	FeatAlterUniqueConstraint
-	// FeatAddColumnKeyword: ALTER TABLE … ADD COLUMN, with the COLUMN keyword
-	// (SQLite, Postgres, MySQL). T-SQL's ALTER TABLE … ADD takes no COLUMN
-	// keyword, so SQL Server leaves this off and the keyword is omitted there.
-	FeatAddColumnKeyword
-	// FeatAutoIncrementAfterPrimaryKey: in a column definition the
-	// [Dialect.AutoIncrement] fragment follows PRIMARY KEY, as in SQLite's
-	// INTEGER PRIMARY KEY AUTOINCREMENT. Without it the fragment precedes
-	// PRIMARY KEY, as in BIGINT IDENTITY(1,1) PRIMARY KEY (SQL Server) and
-	// BIGINT AUTO_INCREMENT PRIMARY KEY (MySQL).
-	FeatAutoIncrementAfterPrimaryKey
-	// FeatCaseInsensitiveTableNames: a table name refers to an existing table
-	// whatever its letter case, so "Users" and "users" cannot both exist (SQLite
-	// always; SQL Server under its default case-insensitive collation). Postgres
-	// quoted names, and MySQL on a case-sensitive file system, are exact, so they
-	// leave it off. Auto-migrate compares table names case-insensitively when
-	// this is set.
-	FeatCaseInsensitiveTableNames
 	// FeatSnapshotIsolation: the database has a SNAPSHOT isolation level apart
 	// from the four standard ones, so a transaction can begin at
 	// liteorm.IsoSnapshot (SQL Server, once ALLOW_SNAPSHOT_ISOLATION is on for
@@ -210,16 +178,6 @@ const (
 	// that it admits any number of NULLs, as a unique index does on the other
 	// dialects.
 	FeatUniqueNullsNotDistinct
-	// FeatAlterTableIndexes: ALTER TABLE t DROP INDEX a, ADD INDEX b (…) changes
-	// several indexes of a table in one statement that applies in full or not at
-	// all (MySQL). On a dialect without FeatTransactionalDDL it is how one index
-	// replaces another without a failure losing both.
-	FeatAlterTableIndexes
-	// FeatFoldsUnquotedIdentifiers: an unquoted identifier is folded to one case
-	// while a quoted one keeps its own, so "Name" and name are two different
-	// columns (Postgres). Elsewhere a column name matches in any letter case,
-	// quoted or not.
-	FeatFoldsUnquotedIdentifiers
 	// FeatCompoundRowLock: each arm of a UNION, INTERSECT or EXCEPT may take a
 	// row lock of its own, in parentheses, (SELECT … FOR UPDATE) UNION (SELECT …
 	// FOR UPDATE) (MySQL). A lock on a compound query is then rendered on every
@@ -246,10 +204,6 @@ const (
 	// /*! … */ comment does under [FeatExecutableComment] (MariaDB). Without it
 	// /*M! … */ is a plain comment, as on MySQL.
 	FeatMariaDBExecutableComment
-	// FeatEscapeString: E'…' is a string literal in which a backslash escapes the
-	// next character, whatever a plain '…' does with it (Postgres). The catalog
-	// reports the string as a plain literal.
-	FeatEscapeString
 	// FeatRowLockHint: a row lock is a hint on the table, FROM t WITH (UPDLOCK,
 	// ROWLOCK), instead of a clause at the end of the SELECT (SQL Server). It
 	// covers that table alone, so a lock on a select with a join, or from a
@@ -267,14 +221,8 @@ const (
 	// scans for ? markers and for the statements of a migration is read that
 	// way. Without it a backslash is an ordinary character of a plain literal,
 	// in which only a doubled quote stands for a quote; an E'…' string is
-	// [FeatEscapeString].
+	// [SchemaRules.EscapeString].
 	FeatBackslashEscapes
-	// FeatIndexPrefixLength: an index can hold only the first N characters of a
-	// text column, or bytes of a binary one, KEY (col(N)), and must do so for a
-	// column whose type has no length limit (MySQL and MariaDB). The length: option
-	// of a model's index takes effect only on a dialect with this flag; elsewhere the
-	// index holds the whole column.
-	FeatIndexPrefixLength
 	// FeatIdentityInsert: a statement that gives an auto-increment column a value of
 	// its own runs between SET IDENTITY_INSERT table ON and OFF (SQL Server).
 	// Elsewhere such a column takes a value like any other. Nor can an update change it.
@@ -285,24 +233,11 @@ const (
 	// statement. With this flag an assignment that is given a column to read is
 	// written before the assignment of that column.
 	FeatSequentialSet
-	// FeatForeignKeyRestrict: a foreign key constraint has the action RESTRICT (all but
-	// SQL Server). Without it a model that declares the action is an error when its table
-	// is created.
-	FeatForeignKeyRestrict
-	// FeatForeignKeySetDefault: a foreign key constraint has the action SET DEFAULT
-	// (SQLite, Postgres, SQL Server). InnoDB accepts the words and refuses the statement
-	// instead, so without this flag a model that declares the action is an error when its
-	// table is created.
-	FeatForeignKeySetDefault
 	// FeatSelectItemShadowsColumn: next to a derived table or view that reads the table it is
 	// joined with, an ORDER BY, GROUP BY or OVER with a column of that table goes by an item
 	// of the select list with the same name instead, a bug of MySQL that MariaDB doesn't
 	// have. The query builder then gives the item an alias.
 	FeatSelectItemShadowsColumn
-	// FeatNullablePrimaryKey: the column of a primary key holds NULL, in any number of rows,
-	// unless it is declared NOT NULL or is the row id, INTEGER PRIMARY KEY (SQLite).
-	// Elsewhere a primary key is never NULL.
-	FeatNullablePrimaryKey
 	// FeatNoKeyUpdate: a row lock for update can let other transactions refer to the row by a
 	// foreign key, FOR NO KEY UPDATE (Postgres). Without it such a lock is a FOR UPDATE.
 	FeatNoKeyUpdate
@@ -488,7 +423,7 @@ type QueryPlanExplainer interface {
 //	descending INTEGER -- 1 if the key part is kept in descending order, else 0
 //	opts  TEXT     -- the SQL between the column of the key part and its order: a
 //	                  collation, an operator class or, on a dialect with
-//	                  [FeatIndexPrefixLength], a prefix length as "(N)"; or NULL
+//	                  [SchemaRules.IndexPrefixLength], a prefix length as "(N)"; or NULL
 //	kind  TEXT     -- the SQL after CREATE [UNIQUE], or after UNIQUE in a table
 //	                  constraint, such as CLUSTERED; or NULL
 //	tail  TEXT     -- the SQL between the key and the predicate, such as an
@@ -776,6 +711,80 @@ type Dialect interface {
 	AutoIncrement(f *Field) string
 	// DefaultSchema is the implicit schema name ("public"/"main"/"dbo"/"").
 	DefaultSchema() string
+}
+
+// SchemaRules says how a dialect writes and reads schema statements, for auto-migrate,
+// generated migrations and the migration runner. Every rule is off in the zero value.
+type SchemaRules struct {
+	// CreateTableIfNotExists: CREATE TABLE IF NOT EXISTS (SQLite, Postgres, MySQL). SQL
+	// Server has no such form.
+	CreateTableIfNotExists bool
+	// AddColumnKeyword: ALTER TABLE … ADD COLUMN, with the COLUMN keyword (SQLite,
+	// Postgres, MySQL). T-SQL's ALTER TABLE … ADD takes none, so it is omitted without
+	// this rule.
+	AddColumnKeyword bool
+	// AutoIncrementAfterPrimaryKey: in a column definition the [Dialect.AutoIncrement]
+	// fragment follows PRIMARY KEY, as in SQLite's INTEGER PRIMARY KEY AUTOINCREMENT.
+	// Without it the fragment precedes PRIMARY KEY, as in BIGINT IDENTITY(1,1) PRIMARY KEY
+	// (SQL Server) and BIGINT AUTO_INCREMENT PRIMARY KEY (MySQL).
+	AutoIncrementAfterPrimaryKey bool
+	// NullablePrimaryKey: the column of a primary key holds NULL, in any number of rows,
+	// unless it is declared NOT NULL or is the row id, INTEGER PRIMARY KEY (SQLite).
+	// Elsewhere a primary key is never NULL.
+	NullablePrimaryKey bool
+	// CaseInsensitiveTableNames: a table name refers to an existing table whatever its
+	// letter case, so "Users" and "users" cannot both exist (SQLite always; SQL Server
+	// under its default case-insensitive collation). Postgres quoted names, and MySQL on a
+	// case-sensitive file system, are exact, so they leave it off. Auto-migrate compares
+	// table names case-insensitively when this is set.
+	CaseInsensitiveTableNames bool
+	// DropIndexOnTable: DROP INDEX names the table the index belongs to, DROP INDEX ix ON
+	// t (MySQL, SQL Server), because an index name is only unique within its table.
+	// Without it an index name is unique within the schema and DROP INDEX ix is the whole
+	// statement (SQLite, Postgres).
+	DropIndexOnTable bool
+	// AlterTableIndexes: ALTER TABLE t DROP INDEX a, ADD INDEX b (…) changes several
+	// indexes of a table in one statement that applies in full or not at all (MySQL). On a
+	// dialect without [FeatTransactionalDDL] it is how one index replaces another without
+	// a failure losing both.
+	AlterTableIndexes bool
+	// AlterUniqueConstraint: a UNIQUE table constraint that introspection reports apart
+	// from plain indexes is removed with ALTER TABLE … DROP CONSTRAINT and restored with
+	// ALTER TABLE … ADD CONSTRAINT … UNIQUE (Postgres, SQL Server). SQLite cannot change a
+	// table's constraints in place, so it leaves this off and a generated migration
+	// carries a rebuild note instead; MySQL reports a UNIQUE constraint as an ordinary
+	// unique index, so the rule never applies there.
+	AlterUniqueConstraint bool
+	// IndexPrefixLength: an index can hold only the first N characters of a text column,
+	// or bytes of a binary one, KEY (col(N)), and must do so for a column whose type has
+	// no length limit (MySQL and MariaDB). The length: option of a model's index takes
+	// effect only with this rule; elsewhere the index holds the whole column.
+	IndexPrefixLength bool
+	// ForeignKeyRestrict: a foreign key constraint has the action RESTRICT (all but SQL
+	// Server). Without it a model that declares the action is an error when its table is
+	// created.
+	ForeignKeyRestrict bool
+	// ForeignKeySetDefault: a foreign key constraint has the action SET DEFAULT (SQLite,
+	// Postgres, SQL Server). InnoDB accepts the words and refuses the statement instead,
+	// so without this rule a model that declares the action is an error when its table is
+	// created.
+	ForeignKeySetDefault bool
+	// FoldsUnquotedIdentifiers: an unquoted identifier is folded to one case while a
+	// quoted one keeps its own, so "Name" and name are two different columns (Postgres).
+	// Elsewhere a column name matches in any letter case, quoted or not. It counts where
+	// the predicates of two indexes are compared.
+	FoldsUnquotedIdentifiers bool
+	// EscapeString: E'…' is a string literal in which a backslash escapes the next
+	// character, whatever a plain '…' does with it (Postgres). The catalog reports the
+	// string as a plain literal.
+	EscapeString bool
+}
+
+// SchemaRuler is an optional capability stating the [SchemaRules] of a dialect. One without
+// it has the zero value.
+type SchemaRuler interface {
+	// SchemaRules returns the rules of the dialect.
+	SchemaRules() SchemaRules
 }
 
 // InsertLimiter is an optional capability stating how much one multi-row INSERT

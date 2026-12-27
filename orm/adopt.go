@@ -611,9 +611,9 @@ func (t tableSet) has(n string) bool {
 }
 
 // foldsTableNames reports whether the dialect resolves table names ignoring case
-// ([dialect.FeatCaseInsensitiveTableNames]).
+// ([dialect.SchemaRules.CaseInsensitiveTableNames]).
 func foldsTableNames(d dialect.Dialect) bool {
-	return d.Features().Has(dialect.FeatCaseInsensitiveTableNames)
+	return sqlgen.SchemaRules(d).CaseInsensitiveTableNames
 }
 
 // hasRows reports whether table has at least one row matching where (all rows

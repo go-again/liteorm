@@ -8,6 +8,7 @@ import (
 
 	liteorm "liteorm.org"
 	"liteorm.org/dialect"
+	"liteorm.org/internal/sqlgen"
 	"liteorm.org/orm"
 )
 
@@ -58,8 +59,9 @@ func TestIndexOfAnotherKind(t *testing.T) {
 	const textTable = "CREATE TABLE ikd_item (id BIGINT NOT NULL PRIMARY KEY, body VARCHAR(100))"
 	for _, b := range liveBackends(t) {
 		db, has := b.db, b.db.Dialect().Features().Has
+		rules := sqlgen.SchemaRules(b.db.Dialect())
 		postgres := has(dialect.FeatNullsSortHigh | dialect.FeatNullsOrder)
-		mysql := has(dialect.FeatAlterTableIndexes)
+		mysql := rules.AlterTableIndexes
 		for _, c := range []struct {
 			name  string
 			runs  bool

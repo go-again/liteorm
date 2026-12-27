@@ -14,6 +14,7 @@ import (
 
 	liteorm "liteorm.org"
 	"liteorm.org/dialect"
+	"liteorm.org/internal/sqlgen"
 	"liteorm.org/internal/unsupported"
 )
 
@@ -368,7 +369,7 @@ func IntrospectIndexes(ctx context.Context, sess liteorm.Session, table string) 
 	if err != nil {
 		return nil, err
 	}
-	prefixes := sess.Dialect().Features().Has(dialect.FeatIndexPrefixLength)
+	prefixes := sqlgen.SchemaRules(sess.Dialect()).IndexPrefixLength
 	defer func() { _ = rows.Close() }()
 	var out []IndexInfo
 	pos := map[string]int{}
@@ -632,7 +633,7 @@ func diffSchema(ctx context.Context, sess liteorm.Session, s *Schema) (Changes, 
 // change a commented ALTER that keeps the rest of the live column's definition. Added
 // indexes become CREATE/DROP INDEX; a superseded live index becomes DROP of the
 // live index plus CREATE of the model's (one ALTER TABLE on a dialect with
-// dialect.FeatAlterTableIndexes), and the down SQL restores it, unless a foreign key
+// dialect.SchemaRules.AlterTableIndexes), and the down SQL restores it, unless a foreign key
 // needs the live index or it has a property that can't be restored (see
 // WithReplaceChangedIndexes): then both are commented out behind a note saying why;
 // a live index the model doesn't declare becomes a commented destructive DROP. A foreign key
@@ -870,11 +871,11 @@ func indexSteps(d dialect.Dialect, table string, plan indexPlan, removed []Index
 }
 
 // replacementSteps renders the replacement of c's live index with the model's: one
-// statement each way on a dialect with dialect.FeatAlterTableIndexes, where an
+// statement each way on a dialect with dialect.SchemaRules.AlterTableIndexes, where an
 // index a foreign key needs can't be dropped before its successor exists, else a
 // DROP and a CREATE.
 func replacementSteps(d dialect.Dialect, c plannedIndex) ([]migrationStep, error) {
-	if !d.Features().Has(dialect.FeatAlterTableIndexes) || !droppable(d, c.live) {
+	if !sqlgen.SchemaRules(d).AlterTableIndexes || !droppable(d, c.live) {
 		create, err := createIndexSQL(d, c.spec)
 		if err != nil {
 			return nil, err
@@ -973,7 +974,7 @@ func addColumnSQL(table string, f *Field, d dialect.Dialect) string {
 	var b strings.Builder
 	b.WriteString("ALTER TABLE ")
 	b.Write(d.QuoteIdent(nil, table))
-	if d.Features().Has(dialect.FeatAddColumnKeyword) {
+	if sqlgen.SchemaRules(d).AddColumnKeyword {
 		b.WriteString(" ADD COLUMN ")
 	} else {
 		b.WriteString(" ADD ") // T-SQL: ALTER TABLE t ADD col type
@@ -981,7 +982,7 @@ func addColumnSQL(table string, f *Field, d dialect.Dialect) string {
 	b.Write(d.QuoteIdent(nil, f.Column))
 	b.WriteByte(' ')
 	b.WriteString(columnType(f, d))
-	if f.AutoIncrement && !d.Features().Has(dialect.FeatAutoIncrementAfterPrimaryKey) {
+	if f.AutoIncrement && !sqlgen.SchemaRules(d).AutoIncrementAfterPrimaryKey {
 		if auto := d.AutoIncrement(&f.dialField); auto != "" {
 			b.WriteByte(' ')
 			b.WriteString(auto)

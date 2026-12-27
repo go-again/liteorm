@@ -4,21 +4,20 @@ import (
 	"testing"
 
 	"liteorm.org/dialect"
+	"liteorm.org/internal/sqlgen"
 )
 
 // Every dialect the server probes pick (MySQL, older MySQL, MariaDB) advertises the
-// same DDL flags and capabilities, whatever they answer.
+// same schema rules and capabilities, whatever they answer.
 func TestProbedDialectDDLFeatures(t *testing.T) {
-	want := dialect.FeatDropIndexOnTable | dialect.FeatAddColumnKeyword
-	absent := dialect.FeatAlterUniqueConstraint | dialect.FeatAutoIncrementAfterPrimaryKey | dialect.FeatCaseInsensitiveTableNames
+	want := sqlgen.SchemaRules(sqlgen.MySQL)
 	for name, p := range servers {
 		d, err := probeDialect(p)
 		if err != nil {
 			t.Errorf("%s: %v", name, err)
 		}
-		f := d.Features()
-		if !f.Has(want) || f&absent != 0 {
-			t.Errorf("%s: DDL flags %b, want %b without %b", name, f&(want|absent), want, absent)
+		if got := sqlgen.SchemaRules(d); got != want {
+			t.Errorf("%s: schema rules %+v, want %+v", name, got, want)
 		}
 		if _, ok := d.(dialect.Savepointer); ok {
 			t.Errorf("%s: implements Savepointer; MySQL uses the standard savepoint statements", name)

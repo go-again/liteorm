@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"liteorm.org/dialect"
+	"liteorm.org/internal/sqlgen"
 )
 
 // sqlSyntax is a set of the ways dialects differ in reading an expression.
@@ -17,7 +18,7 @@ const (
 	// foldAll matches an identifier in any letter case, quoted or not.
 	foldAll sqlSyntax = 1 << iota
 	// escapeStrings reads E'…' as a string in which a backslash escapes the next
-	// character (dialect.FeatEscapeString).
+	// character (dialect.SchemaRules.EscapeString).
 	escapeStrings
 	// backslashEscapes reads a backslash in a '…' string as an escape of the
 	// next character, so the literal is compared by its value
@@ -25,17 +26,17 @@ const (
 	backslashEscapes
 	// foldUnquoted, a syntax without foldAll, folds an unquoted identifier to lower
 	// case and keeps a quoted one as it is: "Name" and name are different columns
-	// (dialect.FeatFoldsUnquotedIdentifiers).
+	// (dialect.SchemaRules.FoldsUnquotedIdentifiers).
 	foldUnquoted sqlSyntax = 0
 )
 
 // foldingOf returns how d reads an expression.
 func syntaxOf(d dialect.Dialect) sqlSyntax {
 	syn := foldAll
-	if d.Features().Has(dialect.FeatFoldsUnquotedIdentifiers) {
+	if sqlgen.SchemaRules(d).FoldsUnquotedIdentifiers {
 		syn = foldUnquoted
 	}
-	if d.Features().Has(dialect.FeatEscapeString) {
+	if sqlgen.SchemaRules(d).EscapeString {
 		syn |= escapeStrings
 	}
 	if d.Features().Has(dialect.FeatBackslashEscapes) {

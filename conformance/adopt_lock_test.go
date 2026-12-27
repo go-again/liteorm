@@ -171,6 +171,9 @@ func TestSQLiteLockDatabaseSQLBlocksWriters(t *testing.T) {
 // re-exposed, minus any lock: tests embed it to swap the locking model.
 type sqliteForwarder struct{ dialect.Dialect }
 
+func (d sqliteForwarder) SchemaRules() dialect.SchemaRules {
+	return d.Dialect.(dialect.SchemaRuler).SchemaRules()
+}
 func (d sqliteForwarder) TablesQuery() string { return d.Dialect.(dialect.TableLister).TablesQuery() }
 func (d sqliteForwarder) ColumnsQuery(t string) string {
 	return d.Dialect.(dialect.Introspector).ColumnsQuery(t)

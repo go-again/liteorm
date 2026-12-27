@@ -441,7 +441,7 @@ func (m *GoMigrator) create(ctx context.Context, sess liteorm.Session) error {
 	}
 	d := sess.Dialect()
 	ddl := "CREATE TABLE "
-	if d.Features().Has(dialect.FeatCreateTableIfNotExists) {
+	if sqlgen.SchemaRules(d).CreateTableIfNotExists {
 		ddl += "IF NOT EXISTS "
 	}
 	typ := d.ColumnType(&dialect.Field{GoType: "string", Size: maxHistoryName, PrimaryKey: true})

@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	liteorm "liteorm.org"
-	"liteorm.org/dialect"
+	"liteorm.org/internal/sqlgen"
 	"liteorm.org/orm"
 )
 
@@ -110,7 +110,7 @@ func TestReplaceIndexOfOwnForeignKey(t *testing.T) {
 	const own = "needed by its table's own foreign key fki_child_fk"
 	for _, b := range liveBackends(t) {
 		db := b.db
-		needsIndex := db.Dialect().Features().Has(dialect.FeatAlterTableIndexes)
+		needsIndex := sqlgen.SchemaRules(db.Dialect()).AlterTableIndexes
 		t.Cleanup(func() { dropTables(t, db, "fki_child", "fki_parent") })
 		for _, c := range []struct {
 			fkiCase
@@ -142,7 +142,7 @@ func TestReplaceReferencedPlainIndex(t *testing.T) {
 	ctx := context.Background()
 	for _, b := range liveBackends(t) {
 		db := b.db
-		if !db.Dialect().Features().Has(dialect.FeatAlterTableIndexes) {
+		if !sqlgen.SchemaRules(db.Dialect()).AlterTableIndexes {
 			continue // the server takes no such foreign key
 		}
 		t.Cleanup(func() { dropTables(t, db, "fki_child", "fki_parent") })
@@ -176,8 +176,9 @@ func TestReplaceReferencedPlainIndex(t *testing.T) {
 // the foreign key is bound to no index in particular.
 func TestReplaceReferencedDescendingIndex(t *testing.T) {
 	for _, b := range liveBackends(t) {
-		db, has := b.db, b.db.Dialect().Features().Has
-		bound := has(dialect.FeatAlterUniqueConstraint)
+		db := b.db
+		rules := sqlgen.SchemaRules(b.db.Dialect())
+		bound := rules.AlterUniqueConstraint
 		t.Run(string(b.id), func(t *testing.T) {
 			dropTables(t, db, "fki_child", "fki_parent")
 			t.Cleanup(func() { dropTables(t, db, "fki_child", "fki_parent") })

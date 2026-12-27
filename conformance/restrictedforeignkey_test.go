@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	liteorm "liteorm.org"
-	"liteorm.org/dialect"
+	"liteorm.org/internal/sqlgen"
 	"liteorm.org/orm"
 )
 
@@ -80,7 +80,7 @@ func TestChangeTableOfRestrictedForeignKey(t *testing.T) {
 	var log statementLog
 	for _, b := range liveBackendsWith(t, filepath.Join(t.TempDir(), "rfk.db"), log.options()...) {
 		db := b.db
-		if !db.Dialect().Features().Has(dialect.FeatAlterTableIndexes) {
+		if !sqlgen.SchemaRules(db.Dialect()).AlterTableIndexes {
 			continue // the server takes no such foreign key
 		}
 		drop := func() { dropTables(t, db, "rfk_child", "rfk_parent", "rfk_renamed") }

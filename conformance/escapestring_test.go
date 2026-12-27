@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"liteorm.org/dialect"
+	"liteorm.org/internal/sqlgen"
 	"liteorm.org/orm"
 )
 
@@ -25,7 +25,7 @@ func TestEscapeStringPredicate(t *testing.T) {
 	var log statementLog
 	for _, b := range liveBackendsWith(t, filepath.Join(t.TempDir(), "esc.db"), log.options()...) {
 		db := b.db
-		if !db.Dialect().Features().Has(dialect.FeatEscapeString) {
+		if !sqlgen.SchemaRules(db.Dialect()).EscapeString {
 			continue
 		}
 		t.Run(string(b.id), func(t *testing.T) {

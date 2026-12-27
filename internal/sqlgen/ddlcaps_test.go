@@ -22,16 +22,6 @@ func TestDDLFeatureFlags(t *testing.T) {
 		f    dialect.Feature
 		want map[string]bool
 	}{
-		{"FeatDropIndexOnTable", dialect.FeatDropIndexOnTable,
-			map[string]bool{"mysql": true, "mysql-without-functional-indexes": true, "mssql": true}},
-		{"FeatAlterUniqueConstraint", dialect.FeatAlterUniqueConstraint,
-			map[string]bool{"postgres": true, "mssql": true}},
-		{"FeatAddColumnKeyword", dialect.FeatAddColumnKeyword,
-			map[string]bool{"sqlite": true, "postgres": true, "mysql": true, "mysql-without-functional-indexes": true}},
-		{"FeatAutoIncrementAfterPrimaryKey", dialect.FeatAutoIncrementAfterPrimaryKey,
-			map[string]bool{"sqlite": true}},
-		{"FeatCaseInsensitiveTableNames", dialect.FeatCaseInsensitiveTableNames,
-			map[string]bool{"sqlite": true, "mssql": true}},
 		{"FeatSnapshotIsolation", dialect.FeatSnapshotIsolation,
 			map[string]bool{"mssql": true}},
 		{"FeatFullJoin", dialect.FeatFullJoin,

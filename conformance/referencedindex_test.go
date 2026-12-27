@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	liteorm "liteorm.org"
-	"liteorm.org/dialect"
+	"liteorm.org/internal/sqlgen"
 	"liteorm.org/orm"
 )
 
@@ -36,7 +36,8 @@ func TestReplaceReferencedIndex(t *testing.T) {
 		byID     = "CONSTRAINT rix_child_fk FOREIGN KEY (parent_id) REFERENCES rix_parent (id)"
 	)
 	for _, b := range liveBackends(t) {
-		db, f := b.db, b.db.Dialect().Features()
+		db := b.db
+		rules := sqlgen.SchemaRules(b.db.Dialect())
 		drop := func(t *testing.T) { dropTables(t, db, "rix_child", "rix_parent") }
 		t.Cleanup(func() { drop(t) })
 		for _, c := range []struct {
@@ -55,7 +56,7 @@ func TestReplaceReferencedIndex(t *testing.T) {
 			{"PrimaryKey", "", []string{"CREATE UNIQUE INDEX rix_code ON rix_parent (code)"}, byID, "", false},
 		} {
 			t.Run(string(b.id)+"/"+c.name, func(t *testing.T) {
-				if c.constraint != "" && !f.Has(dialect.FeatAlterUniqueConstraint) && !f.Has(dialect.FeatAlterTableIndexes) {
+				if c.constraint != "" && !rules.AlterUniqueConstraint && !rules.AlterTableIndexes {
 					t.Skip("the server can't drop a UNIQUE constraint in place")
 				}
 				drop(t)
