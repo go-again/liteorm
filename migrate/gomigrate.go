@@ -604,6 +604,10 @@ func (m *GoMigrator) locked(ctx context.Context, fn func(db *liteorm.DB, held bo
 // errOneConnection refuses a migration whose lock has no connection to be held on.
 var errOneConnection = errors.New("behind a connection pooler, a migration without a transaction needs a second connection for the lock: give the GoMigrator a pool of two or more")
 
+// noTimeouts keeps Postgres, the one server with such poolers, from ending the transaction
+// it runs in for its age or for having nothing to do. Not every version has both settings.
+const noTimeouts = "SELECT set_config(name, '0', true) FROM pg_catalog.pg_settings WHERE name IN ('idle_in_transaction_session_timeout', 'transaction_timeout')"
+
 // lockedBeside is locked behind a pooler of connections. The server's connection that would
 // hold the lock may be another one by the next statement, and one that this program can't
 // get back to can't be unlocked: every runner would wait for it. So a transaction of a
@@ -619,6 +623,9 @@ func (m *GoMigrator) lockedBeside(ctx context.Context, fn func(db *liteorm.DB, h
 			return err
 		}
 		err = m.tryLock(ctx, tx, true)
+		if err == nil {
+			_, err = tx.ExecContext(ctx, noTimeouts)
+		}
 		if err == nil {
 			// The server keeps the snapshot of a query until the transaction runs something
 			// else, and CREATE INDEX CONCURRENTLY waits for that. A savepoint has none.

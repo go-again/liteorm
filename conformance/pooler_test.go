@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -80,8 +81,8 @@ func behindPooler(t *testing.T, db *liteorm.DB) (is bool) {
 }
 
 // poolerDB opens the Postgres test database as if it were behind a pooler that names mode as
-// its pool_mode, or none.
-func poolerDB(t *testing.T, conns int32, mode string) *liteorm.DB {
+// its pool_mode, or none. settings are names and values of settings for its sessions.
+func poolerDB(t *testing.T, conns int32, mode string, settings ...string) *liteorm.DB {
 	t.Helper()
 	dsn := os.Getenv("LITEORM_PG_DSN")
 	if dsn == "" {
@@ -103,6 +104,9 @@ func poolerDB(t *testing.T, conns int32, mode string) *liteorm.DB {
 		t.Skip("LITEORM_PG_DSN goes through a pooler of its own")
 	}
 	cfg.MaxConns = conns
+	for s := range slices.Chunk(settings, 2) {
+		cfg.ConnConfig.RuntimeParams[s[0]] = s[1]
+	}
 	dial := cfg.ConnConfig.DialFunc
 	cfg.ConnConfig.DialFunc = func(ctx context.Context, network, addr string) (net.Conn, error) {
 		c, err := dial(ctx, network, addr)
@@ -215,5 +219,41 @@ func TestListenBehindPooler(t *testing.T) {
 		if stats, _ := db.Stats(); stats.InUse != 0 {
 			t.Errorf("pool_mode %q: a connection is still in use", mode)
 		}
+	}
+}
+
+// TestPoolerMigrationLockOutlastsIdleTimeout: the transaction that holds the lock of a
+// migration behind a pooler has nothing else to do, and the server doesn't end it for that.
+func TestPoolerMigrationLockOutlastsIdleTimeout(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	db := poolerDB(t, 4, "transaction")
+	gmClean(t, db)
+	short := poolerDB(t, 4, "transaction", "idle_in_transaction_session_timeout", "300ms")
+	started := make(chan struct{})
+	var calls atomic.Int64
+	migs := []migrate.GoMigration{{Name: "slow", NoTx: true, Up: func(context.Context, liteorm.Transactor) error {
+		if calls.Add(1) == 1 {
+			close(started)
+			time.Sleep(1200 * time.Millisecond)
+		}
+		return nil
+	}}}
+	first := make(chan error, 1)
+	go func() { _, err := migrate.NewGoMigrator(short).Up(ctx, migs); first <- err }()
+	select {
+	case <-started:
+	case err := <-first:
+		t.Fatalf("the migration didn't start: %v", err)
+	}
+	time.Sleep(600 * time.Millisecond)
+	if ran, err := migrate.NewGoMigrator(short).Up(ctx, migs); err != nil || len(ran) != 0 {
+		t.Errorf("a second runner: ran %v, %v; want it to wait for the first", ran, err)
+	}
+	if err := <-first; err != nil {
+		t.Error(err)
+	}
+	if n := calls.Load(); n != 1 {
+		t.Errorf("the migration ran %d times", n)
 	}
 }
