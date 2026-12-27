@@ -23,6 +23,7 @@ type Stack struct {
 	last   int
 	open   []int
 	failed error // the error of the last statement that failed since a savepoint last ended
+	doubt  error // the error of a statement after which the transaction may be gone
 	lost   error // why no statement may run any more, once the database has ended the transaction
 }
 
@@ -76,6 +77,23 @@ func (s *Stack) Failed(err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.failed = err
+}
+
+// Doubt records err as the error of a statement after which nobody knows whether the
+// transaction is still there.
+func (s *Stack) Doubt(err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.doubt = err
+}
+
+// Settle returns the error of Doubt, once, for the caller to find out.
+func (s *Stack) Settle() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	err := s.doubt
+	s.doubt = nil
+	return err
 }
 
 // Lose records that the database has ended the transaction, which its handles don't know:

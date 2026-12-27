@@ -14,7 +14,7 @@ import (
 )
 
 // openSingleConn opens the test database with a pool of one connection, so a
-// Listener that does not give its connection back blocks the next statement.
+// Listener that keeps a place in the pool blocks the next statement.
 func openSingleConn(t *testing.T) *liteorm.DB {
 	t.Helper()
 	dsn := os.Getenv("LITEORM_PG_DSN")
@@ -29,8 +29,7 @@ func openSingleConn(t *testing.T) *liteorm.DB {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// In the background: Close would block on a connection a failed test holds.
-	t.Cleanup(func() { go func() { _ = db.Close() }() })
+	t.Cleanup(func() { within(t, "Close of the database", 10*time.Second, func() { _ = db.Close() }) })
 	return db
 }
 
@@ -40,7 +39,7 @@ func wantConnFree(t *testing.T, db *liteorm.DB) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if _, err := db.ExecContext(ctx, "SELECT 1"); err != nil {
-		t.Fatalf("the Listener's connection was not given back: %v", err)
+		t.Fatalf("the Listener holds the pool's connection: %v", err)
 	}
 }
 
@@ -69,7 +68,7 @@ func TestListenerAfterClose(t *testing.T) {
 }
 
 // TestListenerCloseDuringReceive: Close from other goroutines ends a blocked
-// Receive and gives the connection back.
+// Receive.
 func TestListenerCloseDuringReceive(t *testing.T) {
 	ctx := context.Background()
 	db := openSingleConn(t)

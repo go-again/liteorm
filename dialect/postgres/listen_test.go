@@ -4,80 +4,134 @@ import (
 	"context"
 	"errors"
 	"os"
-	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	liteorm "liteorm.org"
 	"liteorm.org/dialect/postgres"
 )
 
-// TestListenerCloseUnlistens pins the pool to one connection, so the Listener's
-// connection is the one every later statement and Listener gets back: after
-// Close it must carry no LISTEN registration, and neither a notification that
-// was pending when the Listener closed nor a later one on its channel may reach
-// a new Listener.
-func TestListenerCloseUnlistens(t *testing.T) {
+// TestListenerOwnConnection: listeners take nothing from the pool, not even from one of a
+// single connection, DB.Close doesn't wait for them, and they go on after it. Their
+// connections have had the hooks of the pool's configuration, and are gone after Close.
+func TestListenerOwnConnection(t *testing.T) {
+	const name = "listener_own"
 	dsn := os.Getenv("LITEORM_PG_DSN")
 	if dsn == "" {
 		t.Skip("set LITEORM_PG_DSN to run the Postgres listener tests")
 	}
-	sep := "?"
-	if strings.Contains(dsn, "?") {
-		sep = "&"
-	}
 	ctx := context.Background()
-	db, err := postgres.Open(ctx, dsn+sep+"pool_max_conns=1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { db.Close() })
 	notifier, err := postgres.Open(ctx, dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { notifier.Close() })
-
-	l, err := postgres.Listen(ctx, db, "listen_closed")
+	defer notifier.Close()
+	cfg, err := pgxpool.ParseConfig(dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Sent while l is subscribed and never received: it is in flight to l's
-	// connection when Close runs.
-	if err := postgres.Notify(ctx, notifier, "listen_closed", "pending"); err != nil {
-		t.Fatal(err)
+	cfg.MaxConns = 1
+	var made, closed atomic.Int32
+	cfg.BeforeConnect = func(_ context.Context, cc *pgx.ConnConfig) error {
+		cc.RuntimeParams["application_name"] = name
+		return nil
 	}
-	time.Sleep(100 * time.Millisecond)
-	if err := l.Close(ctx); err != nil {
-		t.Fatalf("close: %v", err)
+	cfg.AfterConnect = func(ctx context.Context, c *pgx.Conn) error {
+		made.Add(1)
+		_, err := c.Exec(ctx, "SET my.hook = 'ran'")
+		return err
 	}
-
-	rows, err := db.QueryContext(ctx, "SELECT count(*) FROM pg_listening_channels()")
+	cfg.BeforeClose = func(*pgx.Conn) { closed.Add(1) }
+	db, err := postgres.OpenConfig(ctx, cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var listening int
-	if !rows.Next() {
-		t.Fatal("no row")
+	var listeners []*postgres.Listener
+	for range 3 {
+		l, err := postgres.Listen(ctx, db, "listener_own")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer l.Close(ctx)
+		listeners = append(listeners, l)
 	}
-	if err := rows.Scan(&listening); err != nil {
-		t.Fatal(err)
-	}
-	_ = rows.Close()
-	if listening != 0 {
-		t.Fatalf("pooled connection still listens on %d channel(s) after Close", listening)
-	}
-
-	if err := postgres.Notify(ctx, notifier, "listen_closed", "after"); err != nil {
-		t.Fatal(err)
-	}
-	l2, err := postgres.Listen(ctx, db, "listen_other")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer l2.Close(ctx)
-	rctx, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
+	short, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	if n, err := l2.Receive(rctx); !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("new Listener received %+v (err %v) from a channel it never subscribed to", n, err)
+	if err := liteorm.Transaction(short, db, func(tx *liteorm.BoundTx) error {
+		_, err := tx.ExecContext(short, "SELECT 1")
+		return err
+	}); err != nil {
+		t.Errorf("a transaction beside the listeners: %v", err)
 	}
+	if stats, _ := db.Stats(); stats.InUse != 0 || stats.OpenConnections != 1 || stats.MaxOpenConnections != 1 {
+		t.Errorf("the pool: %+v", stats)
+	}
+	servers := func() int64 {
+		return queryInt(t, notifier, "SELECT count(*) FROM pg_stat_activity WHERE application_name = $1", name)
+	}
+	if n := servers(); n != 4 {
+		t.Errorf("%d connections on the server, want the pool's and one for each listener", n)
+	}
+
+	within(t, "Close of the database", 5*time.Second, func() { _ = db.Close() })
+	receive := func(l *postgres.Listener, payload string) {
+		t.Helper()
+		if err := postgres.Notify(ctx, notifier, "listener_own", payload); err != nil {
+			t.Fatal(err)
+		}
+		if n, err := l.Receive(short); err != nil || n.Payload != payload {
+			t.Errorf("received %+v, %v, want %q", n, err, payload)
+		}
+	}
+	receive(listeners[0], "after Close")
+	if err := listeners[0].Add(ctx, "listener_more"); err != nil {
+		t.Errorf("Add after the database was closed: %v", err)
+	}
+	if _, err := postgres.Listen(short, db, "listener_own"); err == nil {
+		t.Error("Listen works on a closed database")
+	}
+	for _, l := range listeners {
+		if err := l.Close(ctx); err != nil {
+			t.Error(err)
+		}
+	}
+	for deadline := time.Now().Add(5 * time.Second); servers() != 0; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("%d connections left on the server", servers())
+		}
+	}
+	if made.Load() != 4 || closed.Load() != 4 {
+		t.Errorf("AfterConnect ran %d times and BeforeClose %d, want 4 of each", made.Load(), closed.Load())
+	}
+}
+
+// TestListenWaitsForThePool: Listen needs a connection of the pool for a moment, and gives
+// up with its context.
+func TestListenWaitsForThePool(t *testing.T) {
+	db := openSingleConn(t)
+	if err := db.RunPinned(t.Context(), func(*liteorm.DB) error {
+		ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+		defer cancel()
+		if _, err := postgres.Listen(ctx, db, "listener_waits"); !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("Listen on a pool without a free connection: %v", err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	wantConnFree(t, db)
+}
+
+// TestListenFails: a channel that can't be listened to leaves no connection open.
+func TestListenFails(t *testing.T) {
+	db := openSingleConn(t)
+	if l, err := postgres.Listen(t.Context(), db, ""); err == nil {
+		_ = l.Close(t.Context())
+		t.Error("the empty channel was taken")
+	}
+	wantConnFree(t, db)
 }

@@ -103,6 +103,40 @@ type Conn struct {
 	inner   driver.Conn
 	srv     *Server
 	capture bool
+	inTx    bool
+	stale   bool // the transaction can't go on: a request in it got no answer
+}
+
+// errStale is the driver's error for a request in a transaction after one that got no
+// answer. It has no result code, as nothing that isn't SQLite's answer has.
+var errStale = errors.New("liteorm: 400 Bad Request: invalid or expired baton")
+
+// answered returns err, the error of a statement under ctx. Like the driver, which learns how
+// to go on with a transaction from each answer, it can't when the end of ctx cut one off.
+func (c *Conn) answered(ctx context.Context, err error) error {
+	if err != nil && ctx.Err() != nil && c.inTx {
+		c.stale = true
+	}
+	return err
+}
+
+// tx is a transaction of a Conn. The server rolls a stale one back itself.
+type tx struct {
+	driver.Tx
+	c *Conn
+}
+
+func (t tx) Commit() error   { return t.end(t.Tx.Commit) }
+func (t tx) Rollback() error { return t.end(t.Tx.Rollback) }
+
+func (t tx) end(finish func() error) error {
+	stale := t.c.stale
+	t.c.inTx, t.c.stale = false, false
+	if stale {
+		_ = t.Tx.Rollback()
+		return errStale
+	}
+	return finish()
 }
 
 func (c *Conn) Prepare(query string) (driver.Stmt, error) { return c.inner.Prepare(query) }
@@ -117,7 +151,12 @@ func (c *Conn) Begin() (driver.Tx, error) {
 }
 
 func (c *Conn) BeginTx(ctx context.Context, opts driver.TxOptions) (driver.Tx, error) {
-	return c.inner.(driver.ConnBeginTx).BeginTx(ctx, opts)
+	inner, err := c.inner.(driver.ConnBeginTx).BeginTx(ctx, opts)
+	if err != nil {
+		return nil, err
+	}
+	c.inTx = true
+	return tx{Tx: inner, c: c}, nil
 }
 
 func (c *Conn) PrepareContext(ctx context.Context, query string) (driver.Stmt, error) {
@@ -125,11 +164,31 @@ func (c *Conn) PrepareContext(ctx context.Context, query string) (driver.Stmt, e
 }
 
 func (c *Conn) ExecContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Result, error) {
-	return c.inner.(driver.ExecerContext).ExecContext(ctx, query, args)
+	if c.stale {
+		return nil, errStale
+	}
+	res, err := c.inner.(driver.ExecerContext).ExecContext(ctx, query, wireArgs(args))
+	return res, c.answered(ctx, err)
 }
 
 func (c *Conn) QueryContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
-	return c.inner.(driver.QueryerContext).QueryContext(ctx, query, args)
+	if c.stale {
+		return nil, errStale
+	}
+	rows, err := c.inner.(driver.QueryerContext).QueryContext(ctx, query, wireArgs(args))
+	return rows, c.answered(ctx, err)
+}
+
+// wireArgs returns args as they arrive over the wire, which knows no nil byte slice: one is
+// an empty blob on the server.
+func wireArgs(args []driver.NamedValue) []driver.NamedValue {
+	args = slices.Clone(args)
+	for i, a := range args {
+		if b, ok := a.Value.([]byte); ok && b == nil {
+			args[i].Value = []byte{}
+		}
+	}
+	return args
 }
 
 func (c *Conn) CheckNamedValue(nv *driver.NamedValue) error {

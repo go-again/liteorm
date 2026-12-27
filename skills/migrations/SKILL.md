@@ -101,7 +101,7 @@ n, err := m.Up(ctx, migs)             // apply all pending, in version order
 
 | Method | Does |
 | --- | --- |
-| `m.Up(ctx, migs)` | Apply every pending migration (returns count). |
+| `m.Up(ctx, migs)` | Apply every pending migration (returns count). An error when the ledger is above every version in `migs` (see the pitfall on rolling updates). |
 | `m.UpTo(ctx, migs, target)` | Apply up to and including `target`. |
 | `m.Rollback(ctx, migs)` | Roll back the most recent step, one only (returns 1, or 0 if none; errors if its down is empty). |
 | `m.DownTo(ctx, migs, target)` | Roll back everything above `target` (returns count). |
@@ -186,6 +186,7 @@ Version is zero-padded to six digits; the name is slugified. It never overwrites
 - A migration whose down has no statements (missing, empty, or only comments) is irreversible; `Rollback` and `DownTo` error instead of skipping it.
 - Two files defining one version (`001_a.up.sql` + `001_b.up.sql`, `001_a.sql` + `1_b.sql`, a single file next to a split pair, or an up/down pair with different names) are a `Load` error naming both files. A `.down.sql` with no `.up.sql` of its version is a `Load` error naming it.
 - The ledger holds one version. A migration numbered below the applied version (branch B's `005` merged after branch A's `006` deployed) is never run, `Status` reports it `Applied`, and `Rollback` past it records its version without its up having run. Number migrations above anything deployed (timestamp versions keep branches apart); renumber a late merge before it ships.
+- A ledger above every version in the list (a newer program migrated the database, or files are missing; an empty list counts) is an error for `Up` and `UpTo`. For rolling updates, where an old instance may restart after the new version migrated, pass `migrate.WithNewerVersionAllowed()`: `Up` returns 0. The *old* program needs it, so ship it before the update, and keep migrations backward-compatible. It covers neither a dirty ledger nor `Rollback`/`DownTo`, whose `Down` the old list lacks.
 
 ## Deeper
 

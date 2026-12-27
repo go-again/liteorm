@@ -116,7 +116,7 @@ All four forms take a `liteorm.TxOptions` as a last argument (`liteorm.TxOptions
 Or drive it by hand:
 
 ```go
-tx, err := db.Begin(ctx)          // *BoundTx, also a Session
+tx, err := db.Begin(ctx)          // *BoundTx, also a Session; rolled back when ctx ends
 defer tx.Rollback(ctx)           // no-op after Commit
 
 _ = orm.NewRepo[User](tx).Create(ctx, &u)             // write via orm

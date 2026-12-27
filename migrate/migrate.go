@@ -102,6 +102,15 @@
 // branches apart), and renumber a merged migration that falls below the
 // deployed version before it ships.
 //
+// # Versions above the list
+//
+// A ledger at a version above every migration in the list was migrated by a newer version
+// of the program. [Migrator.Up] and [Migrator.UpTo] return an error then, since they can't
+// tell whether this program still works with that schema. [WithNewerVersionAllowed] lets
+// them go on, for a rolling update, in which old and new programs start on one database.
+// The runner compares versions only, so early migrations can be taken off the list once
+// every database has run them.
+//
 // # Caller-owned transaction
 //
 // A [Migrator] built on a *liteorm.BoundTx runs every step inline in that
@@ -198,9 +207,10 @@ func (e *DirtyError) Error() string {
 
 // Migrator applies migrations against a session.
 type Migrator struct {
-	sess  liteorm.Session
-	table string
-	retry liteorm.RetryPolicy
+	sess       liteorm.Session
+	table      string
+	retry      liteorm.RetryPolicy
+	allowNewer bool
 }
 
 // Option configures a Migrator.
@@ -224,6 +234,13 @@ func WithTable(name string) Option { return func(m *Migrator) { m.table = name }
 // attempts with a backoff growing to 250ms; raise Max for steps that hold the
 // lock for minutes.
 func WithRetryPolicy(p liteorm.RetryPolicy) Option { return func(m *Migrator) { m.retry = p } }
+
+// WithNewerVersionAllowed makes [Migrator.Up] and [Migrator.UpTo] go on when the ledger is
+// at a version above every migration in the list, which a newer version of the program has
+// brought it to. They run nothing then, and return 0. Without it that is an error. Set it
+// in a program whose older version may start on the database of a newer one, as in a
+// rolling update; the changes must be ones the older version can work with.
+func WithNewerVersionAllowed() Option { return func(m *Migrator) { m.allowNewer = true } }
 
 // defaultRetry is the step-transaction retry policy unless WithRetryPolicy is set.
 var defaultRetry = liteorm.RetryPolicy{
@@ -291,6 +308,11 @@ func (m *Migrator) readLedger(ctx context.Context, sess liteorm.Session) (versio
 // Up applies every pending migration in version order: each one numbered
 // above the ledger version. A migration numbered below it is never run (see
 // "Versions below the ledger" in the package documentation).
+//
+// A ledger at a version above every migration in migs is an error, also when migs is
+// empty: a newer version of the program has migrated the database, or migrations are
+// missing from the list. [WithNewerVersionAllowed] allows it. A ledger that is dirty as
+// well gives its [DirtyError].
 func (m *Migrator) Up(ctx context.Context, migs []Migration) (int, error) {
 	return m.UpTo(ctx, migs, ^uint64(0))
 }
@@ -299,7 +321,8 @@ func (m *Migrator) Up(ctx context.Context, migs []Migration) (int, error) {
 // many steps this call applied; a step another runner applied concurrently is
 // skipped and not counted. The error of a step that failed names the step, by
 // its file or its version and name, and wraps the database's error, so
-// [errors.Is] and [errors.As] reach it.
+// [errors.Is] and [errors.As] reach it. As with [Migrator.Up], a ledger above every
+// migration in migs is an error; one that is only above target is not.
 func (m *Migrator) UpTo(ctx context.Context, migs []Migration, target uint64) (int, error) {
 	sortMigs(migs)
 	cur, dirty, err := m.Version(ctx)
@@ -308,6 +331,9 @@ func (m *Migrator) UpTo(ctx context.Context, migs []Migration, target uint64) (i
 	}
 	if dirty {
 		return 0, &DirtyError{Version: cur}
+	}
+	if err := m.refuseNewer(cur, migs); err != nil {
+		return 0, err
 	}
 	// Refuse a step that can't run as asked before any step runs.
 	for _, mig := range migs {
@@ -332,6 +358,9 @@ func (m *Migrator) UpTo(ctx context.Context, migs []Migration, target uint64) (i
 			applied++
 		case seen >= mig.Version: // another runner already applied it
 			cur = seen
+			if err := m.refuseNewer(cur, migs); err != nil {
+				return applied, err
+			}
 		default:
 			return applied, fmt.Errorf("migrate: ledger moved from version %d to %d during the run", cur, seen)
 		}
@@ -339,11 +368,30 @@ func (m *Migrator) UpTo(ctx context.Context, migs []Migration, target uint64) (i
 	return applied, nil
 }
 
+// refuseNewer returns an error for a ledger at a version above every migration in migs,
+// which are sorted, unless that is allowed.
+func (m *Migrator) refuseNewer(version uint64, migs []Migration) error {
+	if m.allowNewer || version == 0 {
+		return nil
+	}
+	list := "the list of migrations is empty"
+	if len(migs) > 0 {
+		newest := migs[len(migs)-1].Version
+		if version <= newest {
+			return nil
+		}
+		list = fmt.Sprintf("the list of migrations ends at %d", newest)
+	}
+	return fmt.Errorf("migrate: the ledger in table %q is at version %d, but %s; add the newer migrations to the list, or allow this with WithNewerVersionAllowed", m.table, version, list)
+}
+
 // Rollback rolls back the most recently applied migration, one step, by running
 // its Down script, and returns how many steps it rolled back: 1, or 0 when no
 // migration is applied or another runner rolled the step back concurrently.
 // An irreversible step (a Down with no statements) is an error, and the ledger
-// stays at it. To roll back several steps, use DownTo.
+// stays at it. So is a ledger version that migs lacks, whatever the options: only the
+// program that has the migration knows how to undo it. To roll back several steps, use
+// DownTo.
 func (m *Migrator) Rollback(ctx context.Context, migs []Migration) (int, error) {
 	sortMigs(migs)
 	cur, dirty, err := m.Version(ctx)
@@ -405,7 +453,8 @@ func (m *Migrator) DownTo(ctx context.Context, migs []Migration, target uint64) 
 }
 
 // Status reports each migration and whether the ledger has reached its version
-// (see [Status]).
+// (see [Status]). It lists only migs: compare the newest with [Migrator.Version] to see
+// whether the database is ahead of them.
 func (m *Migrator) Status(ctx context.Context, migs []Migration) ([]Status, error) {
 	sortMigs(migs)
 	cur, _, err := m.Version(ctx)

@@ -5,6 +5,7 @@ package random_test
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"math"
@@ -171,6 +172,7 @@ type runner struct {
 	skips           int
 	idles           bool // look for connections in use after each operation
 	cancels, losses int
+	begun           context.Context // what the open transaction began with, if that isn't what its calls have
 	verb            verb
 }
 
@@ -218,7 +220,7 @@ func (r *runner) step(ctx context.Context, sess liteorm.Session, o *op, indent s
 	r.done++
 	r.code = append(r.code, indent+got.code)
 	if err := want.check(&got); err != nil {
-		if ctx.Err() != nil && isCancelled(got.err) {
+		if r.ended(ctx) && (isCancelled(got.err) || errors.Is(got.err, sql.ErrTxDone)) {
 			return errCancelled, nil
 		}
 		return got.class, err
@@ -248,14 +250,14 @@ func isReadError(err error) bool {
 
 // compare reads every table in full. It can't once the context has ended.
 func (r *runner) compare(ctx context.Context, sess liteorm.Session) error {
-	if ctx.Err() != nil {
+	if r.ended(ctx) {
 		return nil
 	}
 	ctx = uncounted(ctx)
 	for _, m := range modelList {
 		s := m.describe()
 		got, err := m.dump(ctx, sess)
-		if err != nil && ctx.Err() != nil {
+		if err != nil && r.ended(ctx) {
 			return nil // it ended just now
 		}
 		if err != nil {
@@ -276,24 +278,30 @@ func (r *runner) transaction(ctx context.Context, sess liteorm.Session, o *op, i
 		r.code = append(r.code, indent+"func() {", indent+"\tctx := "+o.cancelCode())
 		indent += "\t"
 	}
-	r.code = append(r.code, indent+"liteorm.Transaction(ctx, db, func(db *liteorm.BoundTx) error {")
+	on, onCode, calls, begun := sess.(liteorm.Transactor), "db", ctx, r.begun
+	if o.cancelBegin && sess == liteorm.Session(r.db) {
+		// The calls and the Commit have a context that goes on, and still count.
+		on, onCode, calls, r.begun = begunWith{r.db, ctx}, "begun", context.WithoutCancel(ctx), ctx
+		r.code = append(r.code, indent+"begun := begunWith{db, ctx}", indent+"ctx = context.WithoutCancel(ctx)")
+	}
+	r.code = append(r.code, indent+"liteorm.Transaction(ctx, "+onCode+", func(db *liteorm.BoundTx) error {")
 	var lost error
 	gone := false // no statement of the transaction works any more
 	cut := false  // a statement in it was cancelled
-	got := liteorm.Transaction(ctx, sess.(liteorm.Transactor), func(tx *liteorm.BoundTx) error {
+	got := liteorm.Transaction(calls, on, func(tx *liteorm.BoundTx) error {
 		for _, sub := range o.body {
-			class, err := r.step(ctx, tx, sub, indent+"\t")
+			class, err := r.step(calls, tx, sub, indent+"\t")
 			if err != nil {
 				lost = err
 				return err
 			}
 			cut = cut || class == errCancelled
-			if class == errCancelled && ctx.Err() == nil {
+			if class == errCancelled && !r.ended(ctx) {
 				if sub.verb != transaction {
 					return errAbort
 				}
 				// The transaction goes on after the nested one, unless it is lost.
-				switch err := r.compare(ctx, tx); {
+				switch err := r.compare(calls, tx); {
 				case isReadError(err):
 					if !errors.Is(err, liteorm.ErrTransactionLost) {
 						lost = fmt.Errorf("the transaction is lost, but its error doesn't say so: %w", err)
@@ -308,7 +316,7 @@ func (r *runner) transaction(ctx context.Context, sess liteorm.Session, o *op, i
 					continue
 				}
 			}
-			if gone || ctx.Err() != nil {
+			if gone || r.ended(ctx) {
 				if o.fail {
 					r.code = append(r.code, indent+"\treturn errors.New(\"give up\")")
 					return errAbort
@@ -332,6 +340,7 @@ func (r *runner) transaction(ctx context.Context, sess liteorm.Session, o *op, i
 		r.code = append(r.code, indent+"\treturn nil")
 		return nil
 	})
+	r.begun = begun
 	r.code = append(r.code, indent+"})")
 	if o.cancel > 0 {
 		r.code = append(r.code, outer+"}()")
@@ -343,8 +352,9 @@ func (r *runner) transaction(ctx context.Context, sess liteorm.Session, o *op, i
 	if gone && got == nil {
 		return noError, errors.New("a transaction that is lost was committed")
 	}
-	if ended := gone || cut || ctx.Err() != nil; ended && got != nil {
-		if !gone && !isCancelled(got) && !errors.Is(got, errAbort) {
+	if ended := gone || cut || r.ended(ctx); ended && got != nil {
+		// A savepoint may find the transaction gone before it finds out why.
+		if !gone && !isCancelled(got) && !errors.Is(got, errAbort) && (begun == nil || !errors.Is(got, sql.ErrTxDone)) {
 			return noError, fmt.Errorf("the transaction was cancelled, but failed with: %w", got)
 		}
 		r.cancels++
@@ -559,7 +569,7 @@ func (f *failure) program(backend string, ops []*op) string {
 		switch {
 		case strings.HasPrefix(c, "})"):
 			c = "}))"
-		case strings.HasPrefix(c, "func()"), strings.HasPrefix(c, "ctx :="), strings.HasPrefix(c, "}()"), strings.HasPrefix(c, "return"), strings.HasPrefix(c, "if"), strings.HasPrefix(c, "for"):
+		case strings.HasPrefix(c, "func()"), strings.HasPrefix(c, "ctx "), strings.HasPrefix(c, "begun "), strings.HasPrefix(c, "}()"), strings.HasPrefix(c, "return"), strings.HasPrefix(c, "if"), strings.HasPrefix(c, "for"):
 		case strings.HasPrefix(c, "liteorm.Transaction"):
 			c = "show(" + c
 		default:

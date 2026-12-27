@@ -39,7 +39,7 @@ Schema and code are deployed by different mechanisms, so their order matters. Th
 - **Additive, online change:** migrate *before* the code that uses it deploys. The new column exists and sits unused until the new binary rolls out — harmless.
 - **Destructive, offline change:** deploy the code that stops using the old shape *first*, let it fully roll out, then migrate to remove it. Migrating first would break the still-running old code.
 
-So an additive change migrates ahead of the deploy; a destructive change migrates behind it. Fold the runner into your deploy pipeline accordingly — a pre-deploy step for the additive case, a post-deploy step (after the rollout is confirmed) for the contract half of an expand/contract. The runner is safe to invoke every deploy: `Up` skips already-applied versions and only runs what's pending, so a no-op deploy costs one ledger read.
+So an additive change migrates ahead of the deploy; a destructive change migrates behind it. Fold the runner into your deploy pipeline accordingly — a pre-deploy step for the additive case, a post-deploy step (after the rollout is confirmed) for the contract half of an expand/contract. The runner is safe to invoke every deploy: `Up` skips already-applied versions and only runs what's pending, so a no-op deploy costs one ledger read. An older program on a database that a newer one has migrated is an error, unless you [allow it for rolling updates](#rolling-updates-old-and-new-program-on-one-database).
 
 ```go
 m := migrate.New(sess) // ledger table: schema_migrations
@@ -57,6 +57,29 @@ log.Printf("applied %d migration(s)", n)
 ### Several instances booting at once
 
 An application that migrates at startup often has several replicas starting together. On SQLite, Postgres and SQL Server that is safe: each step's transaction serialises the runners, so every version is applied exactly once. On MySQL, and for no-transaction steps, it is not: run migrations from a single deploy step there. See [transactional steps](migrations.md#transactional-steps) for the locking and retry rules. [Migrations in Go](migrations.md#several-instances-of-the-app) take turns on every backend.
+
+### Rolling updates: old and new program on one database
+
+During a rolling update the new version of the app migrates the database while instances of the old version still run, and any of those may restart: a crash, a node that moves, a scale-up. The old program then finds a database at a version that none of its migrations has. By default its `Up` returns an error, which names both versions, and runs nothing:
+
+```
+migrate: the ledger in table "schema_migrations" is at version 7, but the list of migrations ends at 5; add the newer migrations to the list, or allow this with WithNewerVersionAllowed
+```
+
+That is the safe answer when nobody planned for it, since the runner can't know whether the old program works with the new schema: an old build started by mistake, or a migration file that was left out of the build. If your migrations are ones the running version can work with (see [online vs offline changes](#online-vs-offline-changes)), allow it:
+
+```go
+m := migrate.New(db, migrate.WithNewerVersionAllowed())
+n, err := m.Up(ctx, migs) // 0, nil on a database that is ahead of migs
+```
+
+The option has to be in the version that is running *before* the update, because it is the old program that needs it. So set it in the app from the start, or ship it one release ahead of the first migration that relies on it. The same goes for a deploy you take back: the previous version starts on the migrated database only with the option, or after you ran `DownTo` with the new version's migrations. `Rollback` and `DownTo` of the old program return an error on such a database whatever the option says, since it doesn't have the `Down` scripts.
+
+One rolling update then goes like this: the new version adds a column (version 6) and starts, instance by instance. The first of them applies 6, the others find it applied, and an old instance that restarts finds 6 above its 5 and goes on, without using the column. Once no old instance is left, the next release may drop what only the old version used.
+
+Old and new instances may start at the same moment wherever [several instances may](#several-instances-booting-at-once). The option doesn't cover a dirty ledger: while a step runs outside a transaction (every step on MySQL and MariaDB), the ledger is marked dirty, and an instance that starts just then gets a `*migrate.DirtyError`. Run the migrations from the deploy step there and leave them out of the app's start, or let the instance start again.
+
+[Migrations in Go](migrations.md#status) have the same check by name, and `migrate.WithUnknownNamesAllowed()` allows it.
 
 ### Applying a run atomically
 

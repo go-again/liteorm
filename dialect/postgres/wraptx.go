@@ -43,6 +43,13 @@ func WrapTx(db *liteorm.DB, tx pgx.Tx) (*liteorm.BoundTx, error) {
 //
 // The transaction stays LiteORM's: code that is lent it must not commit it or roll it
 // back. When it does, liteorm.Transaction returns an error that matches sql.ErrTxDone.
+//
+// When the context the transaction began with ends, the transaction is rolled back, for
+// that code too: a statement of its own that runs is stopped, and the methods of the pgx.Tx
+// return an error that matches pgx.ErrTxClosed and the context's. LiteORM can't see what is
+// done with the *pgx.Conn that Conn returns, or through LargeObjects. Once one of them was
+// called, it closes the network connection instead, and the connection's place in the pool
+// is free when the transaction is committed or rolled back.
 func Tx(sess liteorm.Session) (pgx.Tx, bool) {
 	b, ok := sess.(*liteorm.BoundTx)
 	if !ok {
@@ -51,6 +58,9 @@ func Tx(sess liteorm.Session) (pgx.Tx, bool) {
 	t, ok := pinned.Unwrap(b.Querier()).(*txAdapter)
 	if !ok {
 		return nil, false
+	}
+	if t.bound != nil {
+		t.bound.share()
 	}
 	return t.tx, true
 }

@@ -35,6 +35,14 @@ func cancelAt(ctx context.Context, n int, after bool, wait time.Duration) contex
 	return context.WithValue(ctx, cancelKey{}, c)
 }
 
+// begunWith begins its transactions with a context of its own.
+type begunWith struct {
+	*liteorm.DB
+	ctx context.Context
+}
+
+func (b begunWith) Begin(context.Context) (*liteorm.BoundTx, error) { return b.DB.Begin(b.ctx) }
+
 type cancelObserver struct{}
 
 func (cancelObserver) BeforeQuery(ctx context.Context, _ *liteorm.QueryEvent) context.Context {
@@ -79,6 +87,14 @@ func cancelAt(ctx context.Context, n int, after bool, wait time.Duration) contex
 	return context.WithValue(ctx, cancelKey{}, c)
 }
 
+// begunWith begins its transactions with a context of its own.
+type begunWith struct {
+	*liteorm.DB
+	ctx context.Context
+}
+
+func (b begunWith) Begin(context.Context) (*liteorm.BoundTx, error) { return b.DB.Begin(b.ctx) }
+
 type cancelObserver struct{}
 
 func (cancelObserver) BeforeQuery(ctx context.Context, _ *liteorm.QueryEvent) context.Context {
@@ -113,6 +129,11 @@ func isCancelled(err error) bool {
 	return errors.Is(err, context.Canceled) || errors.Is(err, liteorm.ErrTransactionLost)
 }
 
+// ended reports whether ctx has, or the context of the transaction it is used in.
+func (r *runner) ended(ctx context.Context) bool {
+	return ctx.Err() != nil || r.begun != nil && r.begun.Err() != nil
+}
+
 func (o *op) cancelCode() string {
 	return fmt.Sprintf("cancelAt(ctx, %d, %t, %d)", o.cancel, o.cancelAfter, o.cancelWait)
 }
@@ -126,12 +147,12 @@ func (r *runner) cancelStep(ctx context.Context, sess liteorm.Session, o *op, ne
 	wrong := want.check(&got)
 	if wrong == nil && got.class == noError {
 		r.st = next
-		if ctx.Err() == nil && own.Err() == nil {
+		if !r.ended(ctx) && own.Err() == nil {
 			return got.class, r.compare(ctx, sess)
 		}
 	}
 	inTx := sess != liteorm.Session(r.db)
-	if inTx && ctx.Err() != nil && errors.Is(got.err, sql.ErrTxDone) {
+	if inTx && r.ended(ctx) && (errors.Is(got.err, sql.ErrTxDone) || isCancelled(got.err)) {
 		// The transaction's context ended, and that of the call may not know it yet.
 		r.cancels++
 		return errCancelled, nil
@@ -198,7 +219,7 @@ func annotate(g *generator, ops []*op, during bool) {
 		if g.chance(percent) {
 			o.cancel, o.cancelAfter = 1+g.IntN(3), g.chance(50)
 			if o.verb == transaction {
-				o.cancel = 1 + g.IntN(6)
+				o.cancel, o.cancelBegin = 1+g.IntN(6), g.chance(40)
 			}
 			if during {
 				o.cancelAfter, o.cancelWait = false, time.Duration(1+g.IntN(400))*time.Microsecond
@@ -233,8 +254,8 @@ func (r *runner) idle() error {
 }
 
 // TestRandomCancel runs the sequences of TestRandom with contexts that end before or after
-// one of the statements they are for: of a single call, of a transaction, and of one nested
-// in another that goes on. A call has to leave all of its rows or none, a transaction that
+// one of the statements they are for: of a single call, of a transaction, of its Begin alone,
+// and of a transaction nested in another that goes on. A call has to leave all of its rows or none, a transaction that
 // didn't commit none, and what follows a nested one has to be stored with the rest or refused.
 // With LITEORM_RANDOM_DURING they end while the statement runs, at a moment that is never the
 // same twice.

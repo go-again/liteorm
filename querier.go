@@ -117,7 +117,9 @@ type TxOptions struct {
 	Deferrable bool
 }
 
-// Beginner is implemented by backends that support transactions.
+// Beginner is implemented by backends that support transactions. A transaction ends with
+// the context it began with: when that is done, it is rolled back and its connection given
+// back, and Commit returns an error matching the context's.
 type Beginner interface {
 	// Begin starts a transaction with the default options.
 	Begin(ctx context.Context) (Tx, error)

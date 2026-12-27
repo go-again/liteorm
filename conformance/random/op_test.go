@@ -137,6 +137,7 @@ type op struct {
 	cancel      int           // the context ends at this statement, 0 for never
 	cancelAfter bool          // after the statement, not before it
 	cancelWait  time.Duration // so long after it began
+	cancelBegin bool          // only the context the transaction begins with
 	conds       []*cond       // of FirstOrCreate and FirstOrInit
 }
 

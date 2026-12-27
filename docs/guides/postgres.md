@@ -16,7 +16,7 @@ Postgres has `RETURNING`, so an insert reads its generated key back in the same 
 
 ## LISTEN / NOTIFY
 
-`postgres.Listen` subscribes to one or more channels on a single dedicated connection (LISTEN is connection-scoped, so it cannot ride the pool's round-robin). It takes the connection from the pool, so pass the `*liteorm.DB` returned by `postgres.Open`; a transaction or a pinned handle is an error. `Receive` blocks until a notification arrives or the context is cancelled.
+`postgres.Listen` subscribes to one or more channels on one connection of its own (LISTEN is connection-scoped, so it cannot ride the pool's round-robin). Pass the `*liteorm.DB` returned by `postgres.Open`; a transaction or a pinned handle is an error. `Receive` blocks until a notification arrives or the context is cancelled.
 
 ```go
 l, err := postgres.Listen(ctx, db, "jobs")
@@ -34,7 +34,9 @@ for {
 }
 ```
 
-Run one `Receive` loop per listener: `Add`, `Remove` and `Receive` are for one goroutine at a time, and a call made while another is running returns an error. `Close` may be called from any goroutine, so a shutdown handler can end a loop blocked in `Receive`, which then returns `postgres.ErrListenerClosed`; every call on a closed listener returns it. Subscribe to more channels with `l.Add(ctx, "other")`, drop one with `l.Remove(ctx, "jobs")`, and always `Close` it: `Close` unsubscribes the connection from every channel and discards any notification it has already received before returning it to the pool (or drops the connection when that fails), so a later user of the connection never sees this listener's notifications.
+Run one `Receive` loop per listener: `Add`, `Remove` and `Receive` are for one goroutine at a time, and a call made while another is running returns an error. `Close` may be called from any goroutine, so a shutdown handler can end a loop blocked in `Receive`, which then returns `postgres.ErrListenerClosed`; every call on a closed listener returns it. Subscribe to more channels with `l.Add(ctx, "other")`, drop one with `l.Remove(ctx, "jobs")`, and always `Close` it: `Close` closes the connection, and nothing else does.
+
+The connection comes from the pool, with the `BeforeConnect`, `AfterConnect` and `BeforeClose` hooks of its configuration, but it leaves the pool for good. So a listener takes no place in the pool, even in one of a single connection, and each listener is one server connection above the pool's limit: count them in when you set the pool's size against the server's `max_connections`. `Listen` itself waits for a connection of the pool like any statement, until its context ends. `db.Close()` neither waits for a listener nor ends it: a listener goes on receiving until its own `Close`.
 
 Send a notification with `postgres.Notify`, on the `*liteorm.DB` or on any session over it (inside a transaction, Postgres delivers it at commit):
 
@@ -46,7 +48,16 @@ The channel name is passed as a bound parameter to `pg_notify`, so there is no i
 
 ## Closing the pool
 
-`db.Close()` waits until every connection taken from the pool has been given back, with no timeout: that is how pgxpool closes. A transaction that is still open, rows that were not closed, a `RunPinned` callback that is still running and an open `Listener` each hold a connection, so end them first, or cancel the contexts they run on. New statements fail as soon as `Close` is called.
+`db.Close()` waits until every connection taken from the pool has been given back, with no timeout: that is how pgxpool closes. New statements fail as soon as `Close` is called; what already has a connection must end first:
+
+- A statement that is still running. Cancelling its context stops it. A `CopyFrom` ends only when its rows do, so a source that blocks has to watch the context itself.
+- An open transaction. It ends with the context it began with, unless that context can't end (`context.Background()`) or the transaction lent out its `*pgx.Conn`; then only `Commit` or `Rollback` ends it.
+- Rows outside a transaction, until they are read to the end or closed. Cancelling their context isn't enough: it stops the query, but the connection goes back with `Close`.
+- A `RunPinned` callback, until it returns.
+- A connection you acquired from the pool of `postgres.Pool` yourself, until you release it.
+- A hook of the pool's configuration (`BeforeClose`, `AfterRelease`) that blocks.
+
+A listener isn't among them: it has [a connection of its own](#listen--notify). When the server doesn't answer any more, pgx gives up on each connection after a while, so `Close` can then take some seconds.
 
 ## JSONB and array operators
 

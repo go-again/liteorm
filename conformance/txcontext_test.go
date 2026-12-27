@@ -165,23 +165,19 @@ func TestErrorsAfterTransactionContext(t *testing.T) {
 						}
 						<-late.Done()
 						time.Sleep(20 * time.Millisecond)
-						// pgx ends nothing by itself, so there the rows may go on.
-						ok := func(err error) bool {
-							return errors.Is(err, want) || err == nil && b.db.Dialect().Name() == "postgres"
-						}
 						var id int64
-						if err := rows.Scan(&id); !ok(err) {
+						if err := rows.Scan(&id); !errors.Is(err, want) {
 							t.Errorf("Scan: %v", err)
 						}
 						rows.Next()
-						if err := rows.Err(); !ok(err) {
+						if err := rows.Err(); !errors.Is(err, want) {
 							t.Errorf("Err: %v", err)
 						}
 						_ = rows.Close()
-						if _, err := tx.ExecContext(ctx, "SELECT 1"); !ok(err) && !errors.Is(err, sql.ErrTxDone) {
+						if _, err := tx.ExecContext(ctx, "SELECT 1"); !errors.Is(err, want) && !errors.Is(err, sql.ErrTxDone) {
 							t.Errorf("a statement: %v", err)
 						}
-						if _, err := tx.Begin(ctx); !ok(err) && !errors.Is(err, sql.ErrTxDone) {
+						if _, err := tx.Begin(ctx); !errors.Is(err, want) && !errors.Is(err, sql.ErrTxDone) {
 							t.Errorf("a nested transaction: %v", err)
 						}
 						if err := tx.Commit(late); !errors.Is(err, want) {
@@ -191,6 +187,77 @@ func TestErrorsAfterTransactionContext(t *testing.T) {
 				}
 			}
 			usable(t, b.db, "ctx_rows")
+		})
+	}
+}
+
+// TestTransactionOfShortContext: a transaction ends with the context it began with, though
+// its statements and its Commit have another, and though nobody ends it.
+func TestTransactionOfShortContext(t *testing.T) {
+	for _, b := range liveBackends(t) {
+		t.Run(string(b.id), func(t *testing.T) {
+			ctx := t.Context()
+			dropTables(t, b.db, "ctx_rows")
+			t.Cleanup(func() { dropTables(t, b.db, "ctx_rows") })
+			if err := orm.AutoMigrate[ctxRow](ctx, b.db); err != nil {
+				t.Fatal(err)
+			}
+			for _, end := range []string{"Commit", "Commit at once", "Rollback", "nothing"} {
+				for _, pinned := range []bool{false, true} {
+					run := func(db *liteorm.DB) error {
+						short, cancel := context.WithCancel(ctx)
+						defer cancel()
+						tx, err := db.Begin(short)
+						if err != nil {
+							return err
+						}
+						if err := orm.NewRepo[ctxRow](tx).Create(ctx, &ctxRow{Name: "x"}); err != nil {
+							return err
+						}
+						cancel()
+						if end != "Commit at once" {
+							time.Sleep(20 * time.Millisecond)
+						}
+						switch end {
+						case "Rollback":
+							if err := tx.Rollback(ctx); err != nil && !errors.Is(err, sql.ErrTxDone) {
+								t.Errorf("Rollback: %v", err)
+							}
+						case "Commit", "Commit at once":
+							if err := tx.Commit(ctx); !errors.Is(err, context.Canceled) {
+								t.Errorf("%s: %v", end, err)
+							}
+						}
+						return nil
+					}
+					var err error
+					if pinned {
+						err = b.db.RunPinned(ctx, func(db *liteorm.DB) error {
+							if err := run(db); err != nil {
+								return err
+							}
+							_, err := orm.NewRepo[ctxRow](db).Count(ctx) // the connection goes on
+							return err
+						})
+					} else {
+						err = run(b.db)
+					}
+					if err != nil {
+						t.Fatal(err)
+					}
+					stats, _ := b.db.Stats()
+					for i := 0; stats.InUse != 0 && i < 200; i++ {
+						time.Sleep(5 * time.Millisecond)
+						stats, _ = b.db.Stats()
+					}
+					if stats.InUse != 0 {
+						t.Fatalf("%s, pinned %t: %d connections in use", end, pinned, stats.InUse)
+					}
+					if n, err := orm.NewRepo[ctxRow](b.db).Count(ctx); err != nil || n != 0 {
+						t.Errorf("%s, pinned %t: %d rows are stored, %v", end, pinned, n, err)
+					}
+				}
+			}
 		})
 	}
 }
