@@ -20,6 +20,13 @@ func newGenerator(seed uint64) *generator {
 
 func (g *generator) chance(percent int) bool { return g.IntN(100) < percent }
 
+// farKey is a key that no other operation gives, and that the numbers which the database
+// assigns don't reach, not even after thousands of programs.
+func (g *generator) farKey() int64 {
+	g.serial++
+	return int64(1_000_000 * g.serial)
+}
+
 func pickOne[T any](g *generator, list ...T) T { return list[g.IntN(len(list))] }
 
 // weighted picks an index by its weight.
@@ -114,8 +121,7 @@ func (g *generator) cell(s *schema, i int) val {
 		if g.chance(80) {
 			return int64(0)
 		}
-		g.serial++
-		return int64(1000 * g.serial)
+		return g.farKey()
 	case c.auto:
 		if g.chance(90) {
 			return int64(0)
@@ -463,6 +469,7 @@ func (g *generator) op(depth int) *op {
 		{4, queryUpsert}, {3, queryUpsertMany}, {7, queryUpdate}, {4, queryUpdateReturning}, {3, queryDelete}, {2, queryDeleteReturning},
 		{8, queryAll}, {3, queryFirst}, {3, queryCount}, {3, queryExists}, {4, queryIter}, {3, queryPluck}, {2, querySum}, {2, queryAvg}, {2, queryMin},
 		{2, queryMax}, {2, queryCountCol}, {4, queryGroup}, {5, querySet}, {2, queryCTE}, {2, queryDerived}, {4, queryRaw},
+		{12, queryInsertFrom}, {6, queryInsertFromReturning},
 	}
 	weights := make([]int, len(verbs))
 	for i, v := range verbs {
@@ -632,6 +639,8 @@ func (g *generator) op(depth int) *op {
 			o.clauses = append(o.clauses, clause{kind: byWhere, cond: g.cond(s, 2, true)})
 		}
 		o.stop = g.IntN(len(boolForms) + 1)
+	case queryInsertFrom, queryInsertFromReturning:
+		g.insertFrom(o)
 	case queryCTE:
 		view(1)
 		if slices.ContainsFunc(o.clauses, func(c clause) bool { return c.cond.has(condExists) }) {

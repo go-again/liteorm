@@ -77,6 +77,17 @@ func (o *op) simpler() []*op {
 		}
 		return out
 	}
+	if o.from != nil {
+		for _, f := range o.from.simpler(o.schema) {
+			add(func(c *op) { c.from = f })
+		}
+		if o.from.on == onAnyUnique || o.nothing {
+			add(func(c *op) {
+				f := *o.from
+				f.on, c.from, c.nothing, c.target = noConflict, &f, false, nil
+			})
+		}
+	}
 	for i := range o.clauses {
 		add(func(c *op) { c.clauses = without(o.clauses, i) })
 		for _, s := range o.clauses[i].cond.simpler() {

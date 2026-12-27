@@ -12,6 +12,10 @@ type expectation struct {
 	outcome
 	alts  []errClass // other errors that are as right; the tables then stay as they are
 	oneOf bool       // the one row returned is any of rows
+
+	loose  bool // the rows come in any order, and some values are open
+	stored bool // the rows are in table afterward
+	table  string
 }
 
 func fail(class errClass, alts ...errClass) expectation {
@@ -684,6 +688,12 @@ func (e *expectation) check(got *outcome) error {
 		return nil
 	}
 	want, have := e.rows, got.rows
+	if e.loose {
+		if d := diffRows(want, have); d != "" {
+			return fmt.Errorf("the rows differ (%d, want %d)\n%s", len(have), len(want), d)
+		}
+		return nil
+	}
 	if !e.ordered {
 		want, have = sortRows(want), sortRows(have)
 	}

@@ -4,6 +4,7 @@
 package random_test
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -19,6 +20,7 @@ import (
 	"time"
 
 	liteorm "liteorm.org"
+	"liteorm.org/dialect"
 	"liteorm.org/dialect/mssql"
 	"liteorm.org/dialect/mysql"
 	"liteorm.org/dialect/postgres"
@@ -39,8 +41,7 @@ func numberType(c *column) reflect.Type {
 // resolveOp gives o with the values that its references stand for now.
 func (st *state) resolveOp(o *op) *op {
 	out := *o
-	s := o.schema
-	cell := func(v val, i int) val {
+	cellOf := func(v val, s *schema, i int) val {
 		ref, ok := v.(valueRef)
 		if !ok {
 			return v
@@ -53,6 +54,9 @@ func (st *state) resolveOp(o *op) *op {
 		}
 		return s.cols[i].zero()
 	}
+	s := o.schema
+	cell := func(v val, i int) val { return cellOf(v, s, i) }
+	out.from = st.resolveFrom(o.from, s, cellOf)
 	out.rows = make([]row, len(o.rows))
 	for i, r := range o.rows {
 		out.rows[i] = make(row, len(r))
@@ -121,6 +125,13 @@ func (c *cond) queries(s *schema) bool {
 // tooWide tells whether a condition of o compares a 32-bit column with a number beyond it.
 func (o *op) tooWide() bool {
 	in := func(c clause) bool { return c.cond.tooWide(o.schema) }
+	if o.from != nil {
+		wide := false
+		o.from.conds(o.schema, func(s *schema, list []clause) {
+			wide = wide || slices.ContainsFunc(list, func(c clause) bool { return c.cond.tooWide(s) })
+		})
+		return wide
+	}
 	return slices.ContainsFunc(o.clauses, in) || slices.ContainsFunc(o.conds, func(c *cond) bool { return c.tooWide(o.schema) }) ||
 		slices.ContainsFunc(o.arms, func(arm []clause) bool { return slices.ContainsFunc(arm, in) })
 }
@@ -172,6 +183,7 @@ type runner struct {
 	skips           int
 	idles           bool // look for connections in use after each operation
 	cancels, losses int
+	twice           bool            // a MERGE has updated a row twice, which ends the transaction around a nested one too
 	begun           context.Context // what the open transaction began with, if that isn't what its calls have
 	verb            verb
 }
@@ -207,19 +219,27 @@ func (r *runner) step(ctx context.Context, sess liteorm.Session, o *op, indent s
 		return r.transaction(ctx, sess, o, indent)
 	}
 	o = r.st.resolveOp(o)
-	next := r.st.clone()
-	want := next.expect(o)
-	if want.skipped || r.target.traits.typedParams && o.tooWide() || r.st.ambiguous(o) || r.target.traits.noSelfQuery && o.writes() && o.queries(o.schema) {
+	options := r.st.options(o)
+	if len(options) == 0 || options[0].want.skipped || r.target.traits.typedParams && o.tooWide() || r.st.ambiguous(o) || r.target.traits.noSelfQuery && o.writes() && o.queries(o.schema) {
 		r.skips++
 		return noError, nil
 	}
-	if o.cancel > 0 {
+	want, next := options[0].want, options[0].next
+	if o.cancel > 0 && len(options) == 1 {
 		return r.cancelStep(ctx, sess, o, next, want, indent)
 	}
 	got := models[o.schema.table].run(ctx, sess, o)
 	r.done++
+	r.wroteTwice(&got)
 	r.code = append(r.code, indent+got.code)
-	if err := want.check(&got); err != nil {
+	err = want.check(&got)
+	if len(options) > 1 {
+		err = r.settleOn(ctx, sess, options, &got)
+		if err == nil && got.class == noError {
+			return noError, nil
+		}
+	}
+	if err != nil {
 		if r.ended(ctx) && (isCancelled(got.err) || errors.Is(got.err, sql.ErrTxDone)) {
 			return errCancelled, nil
 		}
@@ -231,7 +251,59 @@ func (r *runner) step(ctx context.Context, sess liteorm.Session, o *op, indent s
 	if got.class != noError && sess != liteorm.Session(r.db) && got.class != errNoRows && got.class != errRefused && got.class != errUnfiltered {
 		return got.class, nil // the transaction is over, on Postgres at least
 	}
-	return got.class, r.compare(ctx, sess)
+	if err := r.compare(ctx, sess); err != nil {
+		return got.class, err
+	}
+	return got.class, r.returnedStored(ctx, &want, &got)
+}
+
+// wroteTwice notes whether a MERGE has failed for updating a row twice.
+func (r *runner) wroteTwice(got *outcome) {
+	r.twice = got.class == errTwice && r.target.traits.features.Has(dialect.FeatMerge)
+}
+
+// options gives the outcomes that o may have, none when they can't be told.
+func (st *state) options(o *op) []possible {
+	if o.from != nil {
+		return st.insertsFrom(o)
+	}
+	next := st.clone()
+	return []possible{{next.expect(o), next}}
+}
+
+// settleOn finds the outcome that o has had, by what it gave and by the rows of the tables.
+func (r *runner) settleOn(ctx context.Context, sess liteorm.Session, options []possible, got *outcome) error {
+	var first error
+	before := r.st
+	for _, p := range options {
+		err := p.want.check(got)
+		if err == nil && got.class == noError {
+			r.st = p.next
+			if err = r.compare(ctx, sess); err == nil {
+				err = r.returnedStored(ctx, &p.want, got)
+			}
+		}
+		if err == nil || isReadError(err) {
+			return err
+		}
+		r.st = before
+		first = cmp.Or(first, err)
+	}
+	return fmt.Errorf("none of the possible outcomes: %w", first)
+}
+
+// returnedStored checks that the rows that a write returned are those of the table.
+func (r *runner) returnedStored(ctx context.Context, want *expectation, got *outcome) error {
+	if !want.stored || got.class != noError || r.ended(ctx) {
+		return nil
+	}
+	table := r.st.tables[want.table]
+	for _, back := range got.rows {
+		if !slices.ContainsFunc(table.rows, func(r row) bool { return sameRow(r, back) }) {
+			return fmt.Errorf("a returned row isn't in the table: %s", showRow(back))
+		}
+	}
+	return nil
 }
 
 // readError is the error of a database that couldn't read a table.
@@ -272,6 +344,7 @@ func (r *runner) compare(ctx context.Context, sess liteorm.Session) error {
 
 func (r *runner) transaction(ctx context.Context, sess liteorm.Session, o *op, indent string) (errClass, error) {
 	before := r.st.clone()
+	r.twice = false
 	parent, outer := ctx, indent
 	if o.cancel > 0 {
 		ctx = cancelAt(ctx, o.cancel, o.cancelAfter, o.cancelWait)
@@ -374,6 +447,12 @@ func (r *runner) transaction(ctx context.Context, sess liteorm.Session, o *op, i
 		now := r.st.now
 		r.st, class = before, errCallback
 		r.st.now = now
+		if r.twice && sess != liteorm.Session(r.db) {
+			if !errors.Is(got, liteorm.ErrTransactionLost) {
+				return noError, fmt.Errorf("the transaction is lost, but its error doesn't say so: %w", got)
+			}
+			return errCancelled, nil
+		}
 	}
 	return class, r.compare(parent, sess)
 }
@@ -583,7 +662,7 @@ func (f *failure) program(backend string, ops []*op) string {
 
 func targets(t *testing.T) []*target {
 	dir := t.TempDir()
-	sqliteFeatures := traits{name: "sqlite", noRetype: true, likeFoldsCase: true, batchKeys: true}
+	sqliteFeatures := traits{name: "sqlite", nullKeys: true, nullIsNext: true, noRetype: true, likeFoldsCase: true, batchKeys: true}
 	out := []*target{{traits: sqliteFeatures, open: func(ctx context.Context, clock func() time.Time, more ...liteorm.Option) (*liteorm.DB, error) {
 		return sqlite.Open(ctx, filepath.Join(dir, "random.db"), append(more, liteorm.WithClock(clock))...)
 	}}}
@@ -627,7 +706,7 @@ func targets(t *testing.T) []*target {
 		}})
 	}
 	// The databases compare text by its bytes, as Go does.
-	server(traits{name: "postgres", batchKeys: true, typedParams: true}, "LITEORM_PG_DSN", "DROP DATABASE IF EXISTS {name} WITH (FORCE)", "CREATE DATABASE {name} TEMPLATE template0 LOCALE 'C' ENCODING 'UTF8'",
+	server(traits{name: "postgres", batchKeys: true, typedParams: true, updatesOnce: true}, "LITEORM_PG_DSN", "DROP DATABASE IF EXISTS {name} WITH (FORCE)", "CREATE DATABASE {name} TEMPLATE template0 LOCALE 'C' ENCODING 'UTF8'",
 		func(ctx context.Context, dsn string, opts ...liteorm.Option) (*liteorm.DB, error) {
 			return postgres.Open(ctx, dsn, opts...)
 		},
@@ -635,9 +714,9 @@ func targets(t *testing.T) []*target {
 	openMySQL := func(ctx context.Context, dsn string, opts ...liteorm.Option) (*liteorm.DB, error) {
 		return mysql.Open(ctx, dsn, opts...)
 	}
-	server(traits{name: "mysql", anyConflict: true, noSelfQuery: true}, "LITEORM_MYSQL_DSN", "DROP DATABASE IF EXISTS {name}", "CREATE DATABASE {name} CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin", openMySQL,
+	server(traits{name: "mysql", anyConflict: true, losesMin: true, ordersBeside: true, nullIsNext: true, noSelfQuery: true}, "LITEORM_MYSQL_DSN", "DROP DATABASE IF EXISTS {name}", "CREATE DATABASE {name} CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin", openMySQL,
 		func(dsn string) string { return replacePath(dsn, name) })
-	server(traits{name: "mariadb", anyConflict: true, fullUnique: true}, "LITEORM_MARIADB_DSN", "DROP DATABASE IF EXISTS {name}", "CREATE DATABASE {name} CHARACTER SET utf8mb4 COLLATE utf8mb4_nopad_bin", openMySQL,
+	server(traits{name: "mariadb", anyConflict: true, nullIsNext: true, fullUnique: true}, "LITEORM_MARIADB_DSN", "DROP DATABASE IF EXISTS {name}", "CREATE DATABASE {name} CHARACTER SET utf8mb4 COLLATE utf8mb4_nopad_bin", openMySQL,
 		func(dsn string) string { return replacePath(dsn, name) })
 	server(traits{name: "mssql", batchKeys: true, padsSpace: true, utf16Like: true}, "LITEORM_MSSQL_DSN", "DROP DATABASE IF EXISTS {name}", "CREATE DATABASE {name} COLLATE Latin1_General_100_BIN2",
 		func(ctx context.Context, dsn string, opts ...liteorm.Option) (*liteorm.DB, error) {

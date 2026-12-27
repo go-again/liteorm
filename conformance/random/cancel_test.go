@@ -143,6 +143,7 @@ func (r *runner) cancelStep(ctx context.Context, sess liteorm.Session, o *op, ne
 	own := cancelAt(ctx, o.cancel, o.cancelAfter, o.cancelWait)
 	got := models[o.schema.table].run(own, sess, o)
 	r.done++
+	r.wroteTwice(&got)
 	r.code = append(r.code, indent+strings.Replace(got.code, "(ctx", "("+o.cancelCode(), 1))
 	wrong := want.check(&got)
 	if wrong == nil && got.class == noError {

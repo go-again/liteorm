@@ -38,6 +38,13 @@ type Tag struct {
 
 func (Tag) TableName() string { return "rnd_tags" }
 
+// Archive has the columns of Tag in a table of its own.
+type Archive struct {
+	Tag
+}
+
+func (Archive) TableName() string { return "rnd_archive" }
+
 // Member has a composite key, a composite unique index and a soft delete.
 type Member struct {
 	Tenant  int64        `orm:"tenant,pk"`
@@ -104,7 +111,7 @@ func (Edge) TableName() string { return "rnd_edges" }
 
 func modelFor[T any]() model { return modelOf[T]{schemaOf(reflect.TypeFor[T]())} }
 
-var modelList = []model{modelFor[Item](), modelFor[Tag](), modelFor[Member](), modelFor[Gauge](), modelFor[Edge]()}
+var modelList = []model{modelFor[Item](), modelFor[Tag](), modelFor[Member](), modelFor[Gauge](), modelFor[Edge](), modelFor[Archive]()}
 
 // models finds a model by its table. It is filled in init since the models refer to it.
 var models = map[string]model{}

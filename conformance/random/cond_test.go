@@ -334,7 +334,7 @@ func (c *cond) sqlText(s *schema, sess liteorm.Session, table string, args *[]an
 		icol := iq + "." + string(sess.Dialect().QuoteIdent(nil, c.inner.cols[c.icol].name))
 		where := ""
 		if c.kind == condExists {
-			where = " WHERE " + icol + " = " + string(sess.Dialect().QuoteIdent(nil, s.table)) + "." + string(sess.Dialect().QuoteIdent(nil, s.cols[c.col].name))
+			where = " WHERE " + icol + " = " + string(sess.Dialect().QuoteIdent(nil, s.rowsName())) + "." + string(sess.Dialect().QuoteIdent(nil, s.cols[c.col].name))
 			if c.icond != nil {
 				where += " AND (" + c.icond.sqlText(c.inner, sess, c.inner.table, args, lits) + ")"
 			}
@@ -389,7 +389,7 @@ func (c *cond) predicate(s *schema, sess liteorm.Session, qualify bool) (query.P
 		var lits []string
 		table := ""
 		if qualify {
-			table = s.table
+			table = s.rowsName()
 		}
 		text := trailingComment(c, c.sqlText(s, sess, table, &args, &lits))
 		return query.RawPredicate(text, args...), "query.RawPredicate(" + strings.Join(append([]string{quoteGo(text)}, lits...), ", ") + ")"
@@ -412,7 +412,7 @@ func (c *cond) predicate(s *schema, sess liteorm.Session, qualify bool) (query.P
 	col := &s.cols[c.col]
 	of := ""
 	if qualify {
-		of = s.table
+		of = s.ownName()
 	}
 	if c.form == 3 {
 		switch numberType(col).Kind() {
@@ -526,7 +526,11 @@ func typedPredicate[V any](c *cond, s *schema, sess liteorm.Session, of string) 
 		}
 		return p, text
 	case condCols:
-		return q.EqCol(query.Col[V](s.cols[c.col2].name)), text + fmt.Sprintf(".EqCol(query.Col[%s](%q))", typeName(t), s.cols[c.col2].name)
+		other, otherText := query.Col[V](s.cols[c.col2].name), fmt.Sprintf("query.Col[%s](%q)", typeName(t), s.cols[c.col2].name)
+		if of != "" {
+			other, otherText = other.Of(of), fmt.Sprintf("%s.Of(%q)", otherText, of)
+		}
+		return q.EqCol(other), text + ".EqCol(" + otherText + ")"
 	case condSub:
 		sub, subText := models[c.inner.table].subquery(sess, c.inner.cols[c.icol].name, c.icond)
 		if c.neg {

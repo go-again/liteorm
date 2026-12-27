@@ -1,6 +1,7 @@
 package random_test
 
 import (
+	"cmp"
 	"fmt"
 	"reflect"
 	"slices"
@@ -49,6 +50,30 @@ type schema struct {
 	uniques []uniqueKey
 	soft    int // the soft-delete column, or -1
 	updated int // the autoupdatetime column, or -1
+
+	source  string // what the rows of a query go by where that isn't the table
+	derived bool   // a column of the table is not one of source, as with the alias of a derived table
+}
+
+// rowsName is the name that the rows of a query on s go by.
+func (s *schema) rowsName() string {
+	return cmp.Or(s.source, s.table)
+}
+
+// ownName is what a typed column is qualified with to mean one of the rows of a query on s:
+// the model's own table also where the query has a From.
+func (s *schema) ownName() string {
+	if s.derived {
+		return s.source
+	}
+	return s.table
+}
+
+// named is s for a query whose rows go by another name than that of the table.
+func (s *schema) named(source string, derived bool) *schema {
+	c := *s
+	c.source, c.derived = source, derived
+	return &c
 }
 
 // auto is the index of the key that the database assigns, or -1.

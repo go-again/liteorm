@@ -20,10 +20,15 @@ type traits struct {
 	padsSpace     bool // a comparison pads the shorter text with spaces (SQL Server)
 	utf16Like     bool // an underscore in LIKE is half of a character beyond U+FFFF (SQL Server)
 	anyConflict   bool // an upsert acts on a conflict with any unique key (MySQL, MariaDB)
+	updatesOnce   bool // an upsert that meets a row the statement has written is an error (Postgres)
 	batchKeys     bool // a batch reads the generated keys back
 	fullUnique    bool // a unique index covers the rows deleted softly too (MariaDB)
 	typedParams   bool // a parameter has the type of its column, and a number that doesn't fit is an error (Postgres)
 	noSelfQuery   bool // a write takes no subquery on the table it writes (MySQL)
+	nullIsNext    bool // a NULL for an auto-increment column is the next number (SQLite, MySQL, MariaDB)
+	ordersBeside  bool // see insertFrom.ordersBeside (MySQL)
+	losesMin      bool // see insertFrom.losesMin (MySQL)
+	nullKeys      bool // a primary key of text or of several columns takes a NULL (SQLite)
 	noRetype      bool // the type of a column can't be changed in place, nor one be added with the time as its default (SQLite)
 }
 
@@ -196,33 +201,36 @@ func (st *state) inView(clauses []clause, r row) bool {
 // sorted orders rows by the terms of o.
 func (st *state) sorted(rows []row, order []orderTerm) []row {
 	out := slices.Clone(rows)
-	slices.SortStableFunc(out, func(a, b row) int {
-		for _, t := range order {
-			x, y := a[t.col], b[t.col]
-			if x == nil || y == nil {
-				if x == nil && y == nil {
-					continue
-				}
-				first := !t.desc // where NULLs go
-				if t.nulls != 0 {
-					first = t.nulls == 1
-				}
-				if (x == nil) == first {
-					return -1
-				}
-				return 1
-			}
-			c := st.traits.compare(x, y)
-			if t.desc {
-				c = -c
-			}
-			if c != 0 {
-				return c
-			}
-		}
-		return 0
-	})
+	slices.SortStableFunc(out, func(a, b row) int { return st.traits.compareRows(order, a, b) })
 	return out
+}
+
+// compareRows compares two rows by the terms of an order.
+func (tr *traits) compareRows(order []orderTerm, a, b row) int {
+	for _, t := range order {
+		x, y := a[t.col], b[t.col]
+		if x == nil || y == nil {
+			if x == nil && y == nil {
+				continue
+			}
+			first := !t.desc // where NULLs go
+			if t.nulls != 0 {
+				first = t.nulls == 1
+			}
+			if (x == nil) == first {
+				return -1
+			}
+			return 1
+		}
+		c := tr.compare(x, y)
+		if t.desc {
+			c = -c
+		}
+		if c != 0 {
+			return c
+		}
+	}
+	return 0
 }
 
 func page(rows []row, limit, offset int) []row {

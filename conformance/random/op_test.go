@@ -69,6 +69,9 @@ const (
 	queryDerived         verb = "query.FromSubquery"
 	queryRaw             verb = "query.RawWithMarkers"
 
+	queryInsertFrom          verb = "query.InsertFrom"
+	queryInsertFromReturning verb = "query.InsertFrom.Returning"
+
 	transaction verb = "Transaction"
 )
 
@@ -139,6 +142,8 @@ type op struct {
 	cancelWait  time.Duration // so long after it began
 	cancelBegin bool          // only the context the transaction begins with
 	conds       []*cond       // of FirstOrCreate and FirstOrInit
+
+	from *insertFrom // of InsertFrom
 }
 
 // outcome is what an operation gave back.
@@ -161,6 +166,7 @@ type model interface {
 	dump(ctx context.Context, sess liteorm.Session) ([]row, error)
 	subquery(sess liteorm.Session, col string, c *cond) (query.Subquery, string)
 	exists(sess liteorm.Session, c *cond, outer *schema) (query.Predicate, string)
+	rowsFrom(sess liteorm.Session, src *source) (query.Subquery, string)
 	describe() *schema
 }
 
@@ -212,8 +218,8 @@ func (m modelOf[T]) subquery(sess liteorm.Session, col string, c *cond) (query.S
 
 func (m modelOf[T]) exists(sess liteorm.Session, c *cond, outer *schema) (query.Predicate, string) {
 	icol, ocol := &m.s.cols[c.icol], &outer.cols[c.col]
-	b := query.Select[T](sess).Project("1").Filter(query.Col[any](icol.name).EqCol(query.Col[any](ocol.name).Of(outer.table)))
-	text := fmt.Sprintf("query.Select[%s](db).Project(\"1\").Filter(query.Col[any](%q).EqCol(query.Col[any](%q).Of(%q)))", m.name(), icol.name, ocol.name, outer.table)
+	b := query.Select[T](sess).Project("1").Filter(query.Col[any](icol.name).EqCol(query.Col[any](ocol.name).Of(outer.ownName())))
+	text := fmt.Sprintf("query.Select[%s](db).Project(\"1\").Filter(query.Col[any](%q).EqCol(query.Col[any](%q).Of(%q)))", m.name(), icol.name, ocol.name, outer.ownName())
 	if c.icond != nil {
 		p, t := c.icond.predicate(m.s, sess, true)
 		b, text = b.Filter(p), text+".Filter("+t+")"
@@ -242,6 +248,12 @@ func classify(err error) errClass {
 		return errForeignKey
 	case errors.Is(err, query.ErrUnfilteredWrite):
 		return errUnfiltered
+	}
+	if s := err.Error(); strings.Contains(s, "cannot affect row a second time") || strings.Contains(s, "UPDATE or DELETE the same row more than once") {
+		return errTwice
+	}
+	if strings.Contains(err.Error(), "Incorrect datetime value: ''") {
+		return errEmptyTime
 	}
 	if s := err.Error(); strings.HasPrefix(s, "orm: ") || strings.HasPrefix(s, "query: ") || strings.HasPrefix(s, "liteorm: ") {
 		return errRefused
@@ -339,22 +351,35 @@ func (m modelOf[T]) view(sess liteorm.Session, o *op) (*orm.Repo[T], string) {
 
 // builder builds the SELECT that o runs.
 func (m modelOf[T]) builder(sess liteorm.Session, o *op, clauses []clause, paged bool) (*query.SelectBuilder[T], string) {
-	b := query.Select[T](sess)
-	text := fmt.Sprintf("query.Select[%s](db)", m.name())
+	b, text := m.narrow(sess, query.Select[T](sess), fmt.Sprintf("query.Select[%s](db)", m.name()), m.s, clauses, false)
+	if !paged {
+		return b, text
+	}
+	return m.page(b, text, o)
+}
+
+// narrow adds clauses to b, a query on s.
+func (m modelOf[T]) narrow(sess liteorm.Session, b *query.SelectBuilder[T], text string, s *schema, clauses []clause, qualify bool) (*query.SelectBuilder[T], string) {
+	table := ""
+	if qualify {
+		table = s.rowsName()
+	}
 	for _, c := range clauses {
 		if c.kind == byWhere {
 			var args []any
 			var lits []string
-			frag := trailingComment(c.cond, c.cond.sqlText(m.s, sess, "", &args, &lits))
+			frag := trailingComment(c.cond, c.cond.sqlText(s, sess, table, &args, &lits))
 			b, text = b.Where(frag, args...), text+".Where("+strings.Join(append([]string{quoteGo(frag)}, lits...), ", ")+")"
 			continue
 		}
-		p, t := c.cond.predicate(m.s, sess, false)
+		p, t := c.cond.predicate(s, sess, qualify)
 		b, text = b.Filter(p), text+".Filter("+t+")"
 	}
-	if !paged {
-		return b, text
-	}
+	return b, text
+}
+
+// page adds the order, the limit and the offset of o to b.
+func (m modelOf[T]) page(b *query.SelectBuilder[T], text string, o *op) (*query.SelectBuilder[T], string) {
 	for _, t := range o.order {
 		term, s := m.orderTerm(t)
 		b, text = b.OrderBy(term), text+".OrderBy("+s+")"
@@ -687,6 +712,8 @@ func (m modelOf[T]) runQuery(ctx context.Context, sess liteorm.Session, o *op, v
 		}
 		out.code += ".Exec(ctx)"
 		out.n, out.err = b.Exec(ctx)
+	case queryInsertFrom, queryInsertFromReturning:
+		m.runInsertFrom(ctx, sess, o, out, list)
 	case queryRaw:
 		text, args, lits := m.rawSelect(sess, o)
 		out.code = fmt.Sprintf("query.RawWithMarkers[%s](%s)", m.name(), strings.Join(append([]string{"ctx", "db", quoteGo(text)}, lits...), ", "))
