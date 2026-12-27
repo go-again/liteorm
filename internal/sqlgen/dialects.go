@@ -610,6 +610,9 @@ LEFT JOIN information_schema.key_column_usage k ON k.constraint_name = tc.constr
 WHERE ` + where + `
 ORDER BY ` + order
 }
+
+// ForeignKeysQuery covers the tables that their name alone finds through the search path, as
+// the queries of one table do.
 func (postgresDialect) ForeignKeysQuery() string {
 	action := func(col string) string {
 		return "CASE " + col + " WHEN 'a' THEN 'NO ACTION' WHEN 'r' THEN 'RESTRICT' WHEN 'c' THEN 'CASCADE' WHEN 'n' THEN 'SET NULL' WHEN 'd' THEN 'SET DEFAULT' END"
@@ -619,11 +622,10 @@ func (postgresDialect) ForeignKeysQuery() string {
 FROM pg_constraint c
 CROSS JOIN LATERAL unnest(c.conkey, c.confkey) WITH ORDINALITY AS k(col, ref, pos)
 JOIN pg_class t ON t.oid = c.conrelid
-JOIN pg_namespace n ON n.oid = t.relnamespace
 JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = k.col
 JOIN pg_class rt ON rt.oid = c.confrelid
 JOIN pg_attribute ra ON ra.attrelid = c.confrelid AND ra.attnum = k.ref
-WHERE c.contype = 'f' AND n.nspname = current_schema()
+WHERE c.contype = 'f' AND pg_table_is_visible(c.conrelid)
 ORDER BY t.relname, c.conname, k.pos`
 }
 
@@ -1067,6 +1069,8 @@ ORDER BY ` + order
 // mssqlTypeName is the type of the column c, of type ty, for mssqlColumnsFull.
 const mssqlTypeName = "CASE WHEN ty.name IN ('varchar', 'char') THEN ty.name + '(' + CASE c.max_length WHEN -1 THEN 'max' ELSE CAST(c.max_length AS varchar(5)) END + ')' ELSE ty.name END"
 
+// ForeignKeysQuery leaves out a table whose name alone means one of another schema: the login's
+// default schema comes first, then dbo.
 func (mssqlDialect) ForeignKeysQuery() string {
 	return `SELECT pt.name AS tbl, pc.name AS from_col, rt.name AS ref_table, rc.name AS ref_col,
 	REPLACE(fk.delete_referential_action_desc, '_', ' ') AS on_delete, REPLACE(fk.update_referential_action_desc, '_', ' ') AS on_update, fk.name AS name
@@ -1076,6 +1080,7 @@ JOIN sys.tables pt ON pt.object_id = fkc.parent_object_id
 JOIN sys.columns pc ON pc.object_id = fkc.parent_object_id AND pc.column_id = fkc.parent_column_id
 JOIN sys.tables rt ON rt.object_id = fkc.referenced_object_id
 JOIN sys.columns rc ON rc.object_id = fkc.referenced_object_id AND rc.column_id = fkc.referenced_column_id
+WHERE pt.object_id = COALESCE(OBJECT_ID(QUOTENAME(pt.name)), pt.object_id)
 ORDER BY pt.name, fk.name, fkc.constraint_column_id`
 }
 

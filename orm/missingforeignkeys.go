@@ -191,9 +191,7 @@ func missingForeignKeys(ctx context.Context, sess liteorm.Session, schemas []*Sc
 	return missing, nil
 }
 
-// existingTables returns those of tables that exist, under the name that was gives. A table
-// that the server finds outside the default schema is an error, since the list of
-// constraints covers that schema only.
+// existingTables returns those of tables that exist, under the name that was gives.
 func existingTables(ctx context.Context, sess liteorm.Session, tables []tableForeignKeys, was func(string) string) ([]tableForeignKeys, error) {
 	if len(tables) == 0 {
 		return nil, nil
@@ -216,13 +214,9 @@ func existingTables(ctx context.Context, sess liteorm.Session, tables []tableFor
 		if err != nil {
 			return nil, err
 		}
-		if len(cols) == 0 {
-			continue
+		if len(cols) > 0 { // in another schema, where its name alone finds it
+			out = append(out, t)
 		}
-		if listed.names != nil {
-			return nil, unsupported.Mark(fmt.Errorf("orm: WithMissingForeignKeys: the table %s is not in the default schema of the connection, so its foreign keys can't be read", t.table))
-		}
-		out = append(out, t)
 	}
 	return out, nil
 }

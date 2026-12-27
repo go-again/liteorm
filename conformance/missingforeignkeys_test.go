@@ -369,11 +369,12 @@ func TestLiveForeignKeyIsNotMissing(t *testing.T) {
 	}
 }
 
-// TestMissingForeignKeyOfAnotherSchema: Postgres finds a table through the search path whose
-// constraints the list of the default schema lacks. Such a table is an error, not one that
-// gets its constraint again at every start.
+// TestMissingForeignKeyOfAnotherSchema: Postgres finds a table through the search path, in a
+// schema after the first one. The constraints it has there count, and one that is missing is
+// added there.
 func TestMissingForeignKeyOfAnotherSchema(t *testing.T) {
-	for _, b := range mfkBackends(t) {
+	var logs bytes.Buffer
+	for _, b := range mfkBackends(t, liteorm.WithLogger(slog.New(slog.NewTextHandler(&logs, nil)))) {
 		if b.id != conformance.BackendPostgres {
 			continue
 		}
@@ -386,13 +387,63 @@ func TestMissingForeignKeyOfAnotherSchema(t *testing.T) {
 				return err
 			}
 			execAll(t, db, "SET search_path = public, mfk_other")
-			err := orm.AutoMigrate[mfkPart](t.Context(), db, orm.WithMissingForeignKeys())
-			if !errors.Is(err, errors.ErrUnsupported) || !strings.Contains(err.Error(), "mfk_parts is not in the default schema") {
-				t.Errorf("AutoMigrate: %v, want an error naming the table", err)
+			keys := func() (n int) {
+				t.Helper()
+				if err := db.QueryRow(t.Context(), "SELECT count(*) FROM pg_constraint WHERE contype = 'f' AND conrelid = 'mfk_other.mfk_parts'::regclass").Scan(&n); err != nil {
+					t.Fatal(err)
+				}
+				return n
+			}
+			before := keys()
+			logs.Reset()
+			if err := orm.AutoMigrate[mfkPart](t.Context(), db); err != nil || strings.Contains(logs.String(), "foreign key") {
+				t.Errorf("AutoMigrate = %v, and logs %s; want no word of a foreign key", err, logs.String())
+			}
+			if err := orm.AutoMigrate[mfkPart](t.Context(), db, orm.WithMissingForeignKeys()); err != nil || keys() != before || before == 0 {
+				t.Errorf("AutoMigrate = %v, %d foreign keys, %d before", err, keys(), before)
+			}
+			var name string
+			if err := db.QueryRow(t.Context(), "SELECT conname FROM pg_constraint WHERE contype = 'f' AND conrelid = 'mfk_other.mfk_parts'::regclass LIMIT 1").Scan(&name); err != nil {
+				return err
+			}
+			execAll(t, db, `ALTER TABLE mfk_other.mfk_parts DROP CONSTRAINT "`+name+`"`)
+			if err := orm.AutoMigrate[mfkPart](t.Context(), db, orm.WithMissingForeignKeys()); err != nil || keys() != before {
+				t.Errorf("AutoMigrate = %v, %d foreign keys after one was dropped, want %d", err, keys(), before)
 			}
 			return nil
 		}); err != nil {
 			t.Fatal(err)
+		}
+	}
+}
+
+// TestForeignKeyOfNamesake: a table of the same name in another schema of SQL Server doesn't
+// lend its constraint to the one that the name means.
+func TestForeignKeyOfNamesake(t *testing.T) {
+	for _, b := range mfkBackends(t) {
+		if b.id != conformance.BackendMSSQL {
+			continue
+		}
+		db := b.db
+		drop := func() {
+			dropTables(t, db, "mfk_other.mfk_parts", "mfk_other.mfk_areas", "mfk_parts", "mfk_areas")
+			execAll(t, db, "DROP SCHEMA IF EXISTS mfk_other")
+		}
+		drop()
+		t.Cleanup(drop)
+		if err := orm.AutoMigrateAll(t.Context(), db, []any{mfkArea{}, mfkPlainPart{}}); err != nil {
+			t.Fatal(err)
+		}
+		execAll(t, db, "CREATE SCHEMA mfk_other", "CREATE TABLE mfk_other.mfk_areas (id BIGINT NOT NULL PRIMARY KEY)",
+			"CREATE TABLE mfk_other.mfk_parts (id BIGINT NOT NULL PRIMARY KEY, area_id BIGINT NOT NULL REFERENCES mfk_other.mfk_areas (id) ON DELETE CASCADE)")
+		if fks, err := orm.IntrospectForeignKeys(t.Context(), db); err != nil || len(fks["mfk_parts"]) != 0 {
+			t.Errorf("the foreign keys of dbo.mfk_parts = %+v, %v; want none", fks["mfk_parts"], err)
+		}
+		if err := orm.AutoMigrate[mfkPart](t.Context(), db, orm.WithMissingForeignKeys()); err != nil {
+			t.Fatal(err)
+		}
+		if fks, err := orm.IntrospectForeignKeys(t.Context(), db); err != nil || len(fks["mfk_parts"]) == 0 {
+			t.Errorf("the foreign keys of dbo.mfk_parts = %+v, %v; want the added one", fks["mfk_parts"], err)
 		}
 	}
 }
