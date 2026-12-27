@@ -26,6 +26,7 @@
 package gen
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"go/token"
@@ -323,8 +324,8 @@ func FromDB(ctx context.Context, sess liteorm.Session, tables ...string) ([]Mode
 		var fieldNames Idents
 		fieldNames.reserve(modelTableNameMethod)
 		for _, c := range cols {
-			goType := SQLToGo(c.Type, CoarseTypes)
 			ci, known := info[c.Name]
+			goType := columnGoType(sess.Dialect(), cmp.Or(ci.Type, c.Type))
 			switch {
 			case ci.PKPos > 0:
 				if m.keys == nil {
@@ -345,6 +346,24 @@ func FromDB(ctx context.Context, sess liteorm.Session, tables ...string) ([]Mode
 		out = append(out, m)
 	}
 	return out, nil
+}
+
+// columnGoType returns the Go type of a field that reads and writes every value of a column of
+// the type that d's catalog calls sqlType. It is SQLToGo's, but where the same name stands for
+// something else on d, or its values don't fit.
+func columnGoType(d dialect.Dialect, sqlType string) string {
+	name, mod, _ := strings.Cut(strings.ToLower(sqlType), "(")
+	switch name = strings.TrimSpace(name); {
+	case name == "bigint" && strings.HasSuffix(mod, "unsigned"), name == "bigint unsigned":
+		return "uint64"
+	case name == "bit" && mod != "" && mod != "1)": // MySQL returns the bits as bytes
+		return "[]byte"
+	case name == "bit" && mod == "" && strings.EqualFold(d.ColumnType(&dialect.Field{GoType: "bool"}), "BOOLEAN"):
+		return "string" // Postgres has another type for a bool: this is a string of 0 and 1
+	case name == "time" && declaredType(d, sqlType) == "":
+		return "string" // MySQL's can be negative or beyond a day, and SQLite's is text
+	}
+	return SQLToGo(sqlType, CoarseTypes)
 }
 
 // computedColumns returns the columns of table whose value the database computes, on a

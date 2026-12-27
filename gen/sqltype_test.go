@@ -51,7 +51,8 @@ func TestSQLToGoPolicies(t *testing.T) {
 		{"bit_varying", "string", "any"},
 		{"bytea binary varbinary blob tinyblob mediumblob longblob", "[]byte", "[]byte"},
 		{"json jsonb", "string", "[]byte"},
-		{"date time timetz timestamp timestamptz timestamp_with_time_zone timestamp_without_time_zone datetime", "time.Time", "time.Time"},
+		{"timetz time_with_time_zone", "string", "string"},
+		{"date time timestamp timestamptz timestamp_with_time_zone timestamp_without_time_zone datetime", "time.Time", "time.Time"},
 		{"datetime2 smalldatetime datetimeoffset", "time.Time", "any"},
 		{"nvarchar nchar ntext clob nclob interval xml tsvector", "string", "any"},
 	} {

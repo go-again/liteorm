@@ -203,7 +203,8 @@ var sqlTypes = map[string]sqlType{
 
 	"date":                        {classTime, "time.Time"},
 	"time":                        {classTime, "time.Time"},
-	"timetz":                      {classTime, "time.Time"},
+	"timetz":                      {classOther, "string"}, // the offset of no date
+	"time with time zone":         {classOther, "string"},
 	"timestamp":                   {classTime, "time.Time"},
 	"timestamptz":                 {classTime, "time.Time"},
 	"timestamp with time zone":    {classTime, "time.Time"},
