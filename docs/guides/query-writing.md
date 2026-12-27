@@ -39,7 +39,7 @@ A single integer primary key is assigned by the database: `Insert`, `InsertMany`
 
 `InsertMany(ctx, vs)` inserts a slice in bulk rather than one round trip per row. You don't choose the path: the backend advertises a native bulk capability and `InsertMany` uses it when present.
 
-- On Postgres, on a `*liteorm.DB`, it uses the native `COPY` protocol (pgx `CopyFrom`), streaming the rows over a dedicated framing rather than as `INSERT`s — the fastest way to load rows into Postgres.
+- On Postgres, on a `*liteorm.DB`, it uses the native `COPY` protocol (pgx `CopyFrom`), streaming the rows over a dedicated framing rather than as `INSERT`s — the fastest way to load rows into Postgres. `COPY` needs the binary form of each value, so a table with a column of a type that pgx has none for, such as `money`, `timetz`, `pg_lsn`, a composite type or an array of an enum, gets multi-row `INSERT`s instead.
 - Everywhere else, and inside a transaction (a `*liteorm.Tx`, Postgres included), it falls back to chunked multi-row `VALUES`: one `INSERT` per chunk, each as large as the dialect allows: at most 900 bound values on SQLite, 10,000 on Postgres and MySQL, and 2,000 on SQL Server, where a chunk also holds at most 1,000 rows.
 
 It is all or nothing on a `*liteorm.DB`: when the rows take more than one `INSERT`, the chunks run in one transaction, so a failing chunk (a unique violation, say) leaves none of the rows behind. Inside your own transaction the chunks run in it, and you decide whether to commit.

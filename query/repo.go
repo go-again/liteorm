@@ -2,6 +2,7 @@ package query
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"reflect"
 	"slices"
@@ -90,7 +91,9 @@ func (r repoCore) insertMany(ctx context.Context, vs reflect.Value) error {
 	}
 	if bi, ok := bulkInserter(r.sess); ok && len(cols) > 0 {
 		_, err := bi.CopyFrom(ctx, table, cols, &sliceRowSource{d: r.sess.Dialect(), vs: vs, cols: cols})
-		return err
+		if !errors.Is(err, liteorm.ErrUnsupported) {
+			return err
+		}
 	}
 	_, err := r.insertRows(ctx, sqlgen.Insert{Table: table, Columns: cols}, vs)
 	return err
@@ -159,7 +162,9 @@ func (r repoCore) insertSettled(ctx context.Context, ins sqlgen.Insert, vs refle
 	if bi, ok := bulkInserter(r.sess); ok && ins.OnConflict == nil && len(runs) == 1 {
 		if cols := subtract(ins.Columns, runs[0].unset); len(cols) > 0 {
 			_, err := bi.CopyFrom(ctx, ins.Table, cols, &sliceRowSource{d: d, vs: vs, cols: cols})
-			return 0, err
+			if !errors.Is(err, liteorm.ErrUnsupported) {
+				return 0, err
+			}
 		}
 	}
 	// The database reports a generated part of the key of a single row only.

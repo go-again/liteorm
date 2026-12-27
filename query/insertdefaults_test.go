@@ -2,6 +2,8 @@ package query
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"reflect"
 	"slices"
 	"testing"
@@ -101,13 +103,14 @@ func TestInsertDefaultsStatements(t *testing.T) {
 type copySession struct {
 	*fakeSession
 	copies *[][]string
+	err    error // what a copy returns
 }
 
 func (s copySession) Querier() liteorm.Querier { return s }
 
 func (s copySession) CopyFrom(_ context.Context, _ string, cols []string, _ liteorm.RowSource) (int64, error) {
 	*s.copies = append(*s.copies, cols)
-	return 0, nil
+	return 0, s.err
 }
 
 // TestInsertDefaultsCopy: rows that leave the same columns to the server go by the bulk copy
@@ -122,12 +125,40 @@ func TestInsertDefaultsCopy(t *testing.T) {
 		"mixed":        {[]defRow{{ID: 1}, {}}, nil},
 	} {
 		var copies [][]string
-		s := copySession{&fakeSession{d: sqlgen.Postgres}, &copies}
+		s := copySession{&fakeSession{d: sqlgen.Postgres}, &copies, nil}
 		if err := NewRepo[defRow](s).InsertMany(t.Context(), c.rows); err != nil {
 			t.Fatal(err)
 		}
 		if c.copied == nil && (len(copies) > 0 || len(s.queries) != 2) || c.copied != nil && !reflect.DeepEqual(copies, [][]string{c.copied}) {
 			t.Errorf("%s: copied %q, ran %q; want a copy of %q", what, copies, s.queries, c.copied)
+		}
+	}
+}
+
+// TestInsertManyWithoutCopy: rows that the bulk copy of the backend can't write go by
+// statements, and another error of it is the error of the insert.
+func TestInsertManyWithoutCopy(t *testing.T) {
+	type plainRow struct {
+		ID   int64  `orm:"id,pk,noauto"`
+		Name string `orm:"name"`
+	}
+	refused := fmt.Errorf("no copy: %w", liteorm.ErrUnsupported)
+	for _, c := range []struct {
+		err  error
+		runs int
+	}{{refused, 1}, {errors.New("broken"), 0}} {
+		var copies [][]string
+		s := copySession{&fakeSession{d: sqlgen.Postgres}, &copies, c.err}
+		for what, err := range map[string]error{
+			"plain":         NewRepo[plainRow](s).InsertMany(t.Context(), []plainRow{{ID: 1}, {ID: 2}}),
+			"with defaults": NewRepo[defRow](s).InsertMany(t.Context(), []defRow{{Slug: "a"}, {Slug: "b"}}),
+		} {
+			if (err == nil) != (c.runs > 0) || err != nil && !errors.Is(err, c.err) {
+				t.Errorf("%s, a copy that returns %v: %v", what, c.err, err)
+			}
+		}
+		if len(copies) != 2 || len(s.queries) != 2*c.runs {
+			t.Errorf("a copy that returns %v: %d copies and then %q", c.err, len(copies), s.queries)
 		}
 	}
 }

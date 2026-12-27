@@ -188,6 +188,15 @@ type pgxSource interface {
 	BeginTx(ctx context.Context, txOptions pgx.TxOptions) (pgx.Tx, error)
 	CopyFrom(ctx context.Context, tableName pgx.Identifier, columnNames []string, rowSrc pgx.CopyFromSource) (int64, error)
 	Ping(ctx context.Context) error
+	// withConn calls f with a connection, which f must not keep, and the context to use it with.
+	withConn(ctx context.Context, f func(context.Context, *pgx.Conn) error) error
+}
+
+// poolSource is a pool as a pgxSource.
+type poolSource struct{ *pgxpool.Pool }
+
+func (p poolSource) withConn(ctx context.Context, f func(context.Context, *pgx.Conn) error) error {
+	return p.AcquireFunc(ctx, func(c *pgxpool.Conn) error { return f(ctx, c.Conn()) })
 }
 
 // source is a runner over a pool or an acquired connection that also begins
@@ -239,10 +248,14 @@ func (s source) BeginTx(ctx context.Context, opts liteorm.TxOptions) (liteorm.Ba
 // RowSource is shimmed to pgx.CopyFromSource so the driver type never appears in
 // liteorm's public API. table is treated as a single unqualified identifier; a
 // schema-qualified target is not supported on this path. A row with an invalid
-// argument stops the COPY, which then inserts nothing.
+// argument stops the COPY, which then inserts nothing. A column of a type that pgx has no
+// binary form for is an error that matches liteorm.ErrUnsupported.
 func (s source) CopyFrom(ctx context.Context, table string, columns []string, src liteorm.RowSource) (int64, error) {
 	if err := s.open.Check(); err != nil {
 		return 0, err
+	}
+	if err := s.checkCopyTypes(ctx, table, columns); err != nil {
+		return 0, withContextError(ctx, normalizeError(err))
 	}
 	cs := &copySource{src: src, columns: columns}
 	n, err := s.src.CopyFrom(ctx, pgx.Identifier{table}, columns, cs)
@@ -268,7 +281,7 @@ type conn struct {
 // open adopts pool, built from c.cfg.
 func (c *conn) open(pool *pgxpool.Pool) {
 	info := connInfo{text: isTextMode(c.cfg.ConnConfig.DefaultQueryExecMode), types: c.registered}
-	c.source, c.pool, c.cfg = newSource(pool, nil, info), pool, nil
+	c.source, c.pool, c.cfg = newSource(poolSource{pool}, nil, info), pool, nil
 }
 
 // SizePool applies the limits of a liteorm.WithPool option to the configuration
@@ -439,6 +452,20 @@ func (h *heldConn) CopyFrom(ctx context.Context, table pgx.Identifier, columns [
 	defer b.leave()
 	n, err := h.pc.CopyFrom(ctx, table, columns, src)
 	return n, withContextError(b.ctx, err)
+}
+
+func (h *heldConn) withConn(ctx context.Context, f func(context.Context, *pgx.Conn) error) error {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	ctx, b, err := h.enter(ctx)
+	if err != nil {
+		return err
+	}
+	if b == nil {
+		return f(ctx, h.pc.Conn())
+	}
+	defer b.leave()
+	return withContextError(b.ctx, f(ctx, h.pc.Conn()))
 }
 
 // pinnedConn adapts one acquired pool connection to the core contracts.

@@ -227,7 +227,7 @@ Everything else is an optional interface. LiteORM type-asserts for each one and 
 | --- | --- | --- | --- |
 | `Beginner` | the `Querier` | `Begin`, `BeginTx`, `Transaction`, `TransactionRetry` and their `Value` forms | `liteorm.ErrNoTransactions` |
 | `ConnPinner` | the `Querier` | `DB.RunPinned`, and what needs one connection, such as a migration step outside a transaction | `liteorm.ErrNoConnPinning` |
-| `BulkInserter` | the `Querier` | `InsertMany` of `query.Repo` on a `*liteorm.DB` streams its rows, as a `RowSource`, to `CopyFrom` | multi-row `INSERT` statements, as in a transaction on any backend |
+| `BulkInserter` | the `Querier` | `InsertMany` of `query.Repo` on a `*liteorm.DB` streams its rows, as a `RowSource`, to `CopyFrom` | multi-row `INSERT` statements, as in a transaction on any backend, and as after an error of `CopyFrom` that matches `liteorm.ErrUnsupported` |
 | `LastInsertIder` | the `Result` | reading a generated key back where the dialect has `FeatLastInsertID` and neither `RETURNING` nor `OUTPUT` | the model's key stays as it was |
 | `StatsProvider` | the `Querier` | `DB.Stats` | `Stats` returns `false` as its second result |
 | `Pinger` | the `Querier` | `DB.Ping` | `liteorm.ErrNoPing` |

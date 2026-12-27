@@ -42,7 +42,9 @@ type RowSource interface {
 // chunked multi-row VALUES.
 type BulkInserter interface {
 	// CopyFrom inserts every row of src into columns of table and returns how
-	// many it inserted.
+	// many it inserted. When it can't write to these columns it returns an error
+	// that matches ErrUnsupported and has read no row of src; the query layer then
+	// inserts the rows with multi-row VALUES.
 	CopyFrom(ctx context.Context, table string, columns []string, src RowSource) (int64, error)
 }
 
