@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"strings"
 
 	liteorm "liteorm.org"
 	"liteorm.org/dialect"
@@ -274,7 +275,8 @@ func (s *sliceRowSource) Err() error { return nil }
 // excluded from updates by its field's permissions (orm readonly, gorm -> or <-:false, create-only
 // <-:create), nor an autocreatetime one, so the row keeps the time it was created; name such
 // a column in DoUpdate to overwrite it. An explicit update column of a field that is not
-// both creatable and updatable is an error. It returns an error, before running anything, for
+// both creatable and updatable is an error, and so is a key the database assigns: the row
+// keeps its key. It returns an error, before running anything, for
 // a shape that can't run: a conflict column the insert does not write, such as a
 // key the database assigns, which can never conflict (tag it noauto, or omitzero and set
 // it, to write it, or use a natural unique key); update columns with UpsertDoNothing; no columns
@@ -420,12 +422,21 @@ func (r repoCore) upsert(oc OnConflictSpec) (sqlgen.Insert, error) {
 }
 
 // checkUpsertUpdate rejects an explicit upsert update column whose field's
-// permissions keep it out of the insert or the update. A column T does not map,
-// and the auto-increment key, are left to the dialect.
+// permissions keep it out of the insert or the update, and a key the database assigns,
+// which would give the existing row another key. A column T does not map is left to the
+// dialect.
 func checkUpsertUpdate(t reflect.Type, update, inserted, updatable []string) error {
-	written := scan.ColumnsOf(t, true)
+	mapped := scan.ColumnsOf(t, false)
+	key, assigned := scan.AutoPrimaryKey(t)
 	for _, u := range update {
-		if !slices.Contains(written, u) {
+		if assigned && strings.EqualFold(u, key) {
+			why := "is not written (auto-increment)"
+			if slices.Contains(inserted, key) {
+				why = "is written on create only"
+			}
+			return fmt.Errorf("query: upsert on %q: update column %q %s", scan.TableNameOf(t), u, why)
+		}
+		if !slices.Contains(mapped, u) {
 			continue
 		}
 		if !slices.Contains(inserted, u) || !slices.Contains(updatable, u) {

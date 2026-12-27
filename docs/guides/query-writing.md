@@ -57,7 +57,7 @@ err := repo.InsertMany(ctx, []Product{
 
 ## Upsert
 
-`Upsert(ctx, v, query.OnConflict("col"))` inserts `v` or, on a conflict with the named columns, updates the row. By default every inserted column that is neither a conflict column, nor a part of the primary key, nor an `autocreatetime` column, nor excluded from updates by its permissions is overwritten; chain `.DoUpdate(...)` to overwrite only specific columns (naming one whose field is not both creatable and updatable is an error):
+`Upsert(ctx, v, query.OnConflict("col"))` inserts `v` or, on a conflict with the named columns, updates the row. By default every inserted column that is neither a conflict column, nor a part of the primary key, nor an `autocreatetime` column, nor excluded from updates by its permissions is overwritten; chain `.DoUpdate(...)` to overwrite only specific columns (naming a key the database assigns, or a column whose field is not both creatable and updatable, is an error):
 
 ```go
 restock := Product{Name: "USB Cable", Category: "electronics", Price: 8.49, Stock: 500, Active: true}
@@ -73,7 +73,7 @@ err := repo.Upsert(ctx, &hour, query.OnConflict("day", "page").
 	Set(hits.ToExpr("? + ?", hits, hits.Proposed()))) // the existing one plus the proposed one
 ```
 
-Only the columns that `Set` and `DoUpdate` name change; naming one in both is an error, and so is assigning a column that updates don't write, by its permissions or as a key the database assigns, unless it is `Unvalidated`. `Inc` and `Dec` change the existing value by a fixed number. Pass the columns of an expression as arguments rather than writing their names into the text: a bare name is ambiguous on Postgres, and MySQL reads there the new value of a column set earlier in the list.
+Only the columns that `Set` and `DoUpdate` name change; naming one in both is an error, and so is assigning a column that updates don't write, by its permissions or as a key the database assigns. `Set` takes such a column when it is `Unvalidated`. `Inc` and `Dec` change the existing value by a fixed number. Pass the columns of an expression as arguments rather than writing their names into the text: a bare name is ambiguous on Postgres, and MySQL reads there the new value of a column set earlier in the list.
 
 ### Update the row only on a condition
 
