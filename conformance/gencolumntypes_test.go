@@ -23,6 +23,7 @@ func TestGeneratedColumnTypes(t *testing.T) {
 		values  []any // of the field's type
 	}
 	clock := time.Date(1, 1, 1, 23, 59, 58, 0, time.UTC)
+	point := append([]byte{0, 0, 0, 0, 1, 12, 0, 0, 0, 0, 0, 0, 0xf0, 0x3f}, make([]byte, 8)...) // (1, 0)
 	mysql := []column{
 		{"BIGINT UNSIGNED", []any{uint64(0), uint64(1<<63 - 1)}},
 		{"BIGINT", []any{int64(-1 << 63), int64(1<<63 - 1)}},
@@ -30,9 +31,10 @@ func TestGeneratedColumnTypes(t *testing.T) {
 		{"BIT(1)", []any{true, false}},
 		{"BIT(12)", []any{[]byte{0x0a, 0xbc}}},
 		{"TIME", []any{"-12:30:00", "838:59:59"}},
+		{"YEAR", []any{int64(0), int64(1901), int64(2155)}},
 	}
 	columns := map[conformance.BackendID][]column{
-		conformance.BackendSQLite: {{"TIME", []any{"23:59:58"}}, {"BIGINT", []any{int64(-1 << 63)}}},
+		conformance.BackendSQLite: {{"TIME", []any{"23:59:58"}}, {"BIGINT", []any{int64(-1 << 63)}}, {"BIGINT UNSIGNED", []any{uint64(1<<63 - 1)}}},
 		conformance.BackendPostgres: {
 			{"BIT(1)", []any{"1", "0"}},
 			{"BIT(4)", []any{"1010"}},
@@ -44,7 +46,14 @@ func TestGeneratedColumnTypes(t *testing.T) {
 		},
 		conformance.BackendMySQL:   mysql,
 		conformance.BackendMariaDB: mysql,
-		conformance.BackendMSSQL:   {{"BIT", []any{true, false}}, {"TIME", []any{clock}}},
+		conformance.BackendMSSQL: {
+			{"BIT", []any{true, false}},
+			{"TIME", []any{clock}},
+			{"IMAGE", []any{[]byte{0xff, 0x00}, []byte{}}},
+			{"HIERARCHYID", []any{[]byte{0x5b, 0x40}}}, // /1/2/
+			{"GEOMETRY", []any{point}},
+			{"GEOGRAPHY", []any{append([]byte{0xe6, 0x10}, point[2:]...)}},
+		},
 	}
 	for _, b := range liveBackends(t) {
 		t.Run(string(b.id), func(t *testing.T) {

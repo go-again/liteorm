@@ -108,8 +108,7 @@ func declaredType(d dialect.Dialect, sqlType string) string {
 	if unsignedBigInt(d, sqlType) {
 		return "bigint unsigned"
 	}
-	t, ok := d.(typedarg.Typer)
-	if !ok || t.ArgKind(sqlType) == typedarg.None {
+	if argKind(d, sqlType) == typedarg.None {
 		return ""
 	}
 	name, _, sized := strings.Cut(strings.ToLower(sqlType), "(")
@@ -122,6 +121,14 @@ func declaredType(d dialect.Dialect, sqlType string) string {
 		}
 	}
 	return ""
+}
+
+// argKind returns the kind d binds the values of a sqlType column as.
+func argKind(d dialect.Dialect, sqlType string) typedarg.Kind {
+	if t, ok := d.(typedarg.Typer); ok {
+		return t.ArgKind(sqlType)
+	}
+	return typedarg.None
 }
 
 // unsignedBigInt reports whether sqlType is d's type of 64-bit integers without a sign.
@@ -365,8 +372,12 @@ func FromDB(ctx context.Context, sess liteorm.Session, tables ...string) ([]Mode
 func columnGoType(d dialect.Dialect, sqlType string) string {
 	name, mod, _ := strings.Cut(strings.ToLower(sqlType), "(")
 	switch name = strings.TrimSpace(name); {
-	case unsignedBigInt(d, sqlType):
+	case unsignedBigInt(d, sqlType), name == "bigint" && strings.HasSuffix(mod, "unsigned"), name == "bigint unsigned":
 		return "uint64"
+	case name == "year" && d.Features().Has(dialect.FeatOnDuplicateKey):
+		return "int64" // the year 0000 reads as 0, and MySQL takes a text of 0 for 2000
+	case argKind(d, sqlType) == typedarg.Binary:
+		return "[]byte" // SQL Server's TIMESTAMP is no time, and its IMAGE and HIERARCHYID no text
 	case name == "bit" && mod != "" && mod != "1)": // MySQL returns the bits as bytes
 		return "[]byte"
 	case name == "bit" && mod == "" && strings.EqualFold(d.ColumnType(&dialect.Field{GoType: "bool"}), "BOOLEAN"):

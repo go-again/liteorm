@@ -105,6 +105,7 @@ var mssqlArgKinds = map[string]typedarg.Kind{
 	"nvarchar": typedarg.NVarChar, "nchar": typedarg.NVarChar, "ntext": typedarg.NVarChar,
 	"national character varying": typedarg.NVarChar, "national char varying": typedarg.NVarChar,
 	"image": typedarg.Binary, "rowversion": typedarg.Binary, "timestamp": typedarg.Binary,
+	"hierarchyid": typedarg.Binary, "geography": typedarg.Binary, "geometry": typedarg.Binary,
 }
 
 // canonicalColumnType looks raw up in m by its type name.
