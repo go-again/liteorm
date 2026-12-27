@@ -32,7 +32,7 @@ func TestColumnSetsFollowFieldAccess(t *testing.T) {
 		want []string
 	}{
 		{"ReadColumns", ReadColumns[accessModel](), []string{"id", "name", "views", "born", "touched", "computed", "no_write", "create_only"}},
-		{"CreateColumns", CreateColumns[accessModel](), []string{"name", "secret", "born", "write_only", "create_only"}},
+		{"CreateColumns", CreateColumns[accessModel](), []string{"id", "name", "secret", "born", "write_only", "create_only"}},
 		{"UpdateColumns", UpdateColumns[accessModel](), []string{"name", "secret", "touched", "write_only"}},
 	}
 	for _, c := range cases {

@@ -368,6 +368,15 @@ func TestSetKeyFailure(t *testing.T) {
 				"Upsert": func(sess liteorm.Session) error {
 					return orm.NewRepo[skGorm](sess).Upsert(ctx, &skGorm{ID: 1000, Name: "dup"}, query.OnConflict("name"))
 				},
+				"Insert": func(sess liteorm.Session) error {
+					return query.NewRepo[skGorm](sess).Insert(ctx, &skGorm{ID: 1000, Name: "dup"})
+				},
+				"InsertMany": func(sess liteorm.Session) error {
+					return query.NewRepo[skGorm](sess).InsertMany(ctx, []skGorm{{ID: 1001, Name: "new"}, {ID: 1000, Name: "dup"}})
+				},
+				"mixed InsertMany": func(sess liteorm.Session) error {
+					return query.NewRepo[skGorm](sess).InsertMany(ctx, []skGorm{{Name: "other"}, {ID: 1000, Name: "dup"}})
+				},
 			} {
 				n++
 				err := fail(insert)

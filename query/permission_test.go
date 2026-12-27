@@ -110,9 +110,9 @@ func TestRepoWritesHonourPermissions(t *testing.T) {
 		want string
 	}{
 		{"Insert", func(r *Repo[permDoc]) error { return r.Insert(ctx, v) },
-			`INSERT INTO "perm_docs" ("title", "born") VALUES (?, ?)`},
+			`INSERT INTO "perm_docs" ("id", "title", "born") VALUES (?, ?, ?)`},
 		{"InsertMany", func(r *Repo[permDoc]) error { return r.InsertMany(ctx, []permDoc{*v, *v}) },
-			`INSERT INTO "perm_docs" ("title", "born") VALUES (?, ?), (?, ?)`},
+			`INSERT INTO "perm_docs" ("id", "title", "born") VALUES (?, ?, ?), (?, ?, ?)`},
 		{"Update", func(r *Repo[permDoc]) error { return r.Update(ctx, v) },
 			`UPDATE "perm_docs" SET "title" = ?, "touched" = ? WHERE "id" = ?`},
 	}

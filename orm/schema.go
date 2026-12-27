@@ -72,7 +72,7 @@ type Field struct {
 	HasDefault    bool   // the column declares a default (Default), if only as default:(-)
 	Default       string // the column default's SQL, when HasDefault
 	// OmitZero: an insert whose value for the field is the zero value stores the
-	// column's default instead, and the field gets it. It is the omitzero option of
+	// column's default instead, and the field gets it, with either front-end. It is the omitzero option of
 	// an orm tag, and what a default in a gorm tag means unless the tag has
 	// omitzero:false. On the auto-increment primary key it needs no default: the
 	// database assigns the key when the field is zero, and an insert writes a key
@@ -106,10 +106,7 @@ type Field struct {
 	goType      reflect.Type      // the Go field's type
 	dialField   dialect.Field
 	indexDecls  []indexDecl // index memberships from the tag, grouped by resolveIndexes
-	zeroDefault zeroDefault // the parsed Default, when OmitZero
 	omitZeroSet bool        // an orm tag gives an auto-increment key omitzero and no default
-	gormTag     bool        // the options come from a gorm tag
-	untagged    bool        // the field has no db, orm or gorm tag
 	autoAsked   bool        // AutoIncrement is set by an option, and not only by the type of a key
 	embeddedID  bool        // the ID of a struct embedded with a prefix, which is no key of the model
 	idxErr      error       // an index tag that can't be honoured, surfaced by resolveIndexes
@@ -309,9 +306,6 @@ func buildSchema(t reflect.Type) (*Schema, error) {
 	}
 	if len(s.PKs) == 1 {
 		s.PK = s.PKs[0] // the single-PK convenience; composite keys leave it nil
-		if s.PK.untagged && s.PK.AutoIncrement && slices.ContainsFunc(s.Fields, func(f *Field) bool { return f.gormTag }) {
-			s.PK.OmitZero = true // a model written for gorm, which writes a key that is set
-		}
 	} else if len(s.PKs) > 1 {
 		// The parts of a composite key are caller-assigned: the bare-`int64`-PK convention
 		// marks them auto, which is undone here. One whose tag asks for it is generated
@@ -322,11 +316,8 @@ func buildSchema(t reflect.Type) (*Schema, error) {
 				s.counters = append(s.counters, pk)
 				continue
 			}
-			if pk.AutoIncrement && pk.OmitZero {
-				if pk.omitZeroSet {
-					return nil, fmt.Errorf("orm: model %s: field %s: omitzero needs a default: on part of a composite key", t.Name(), pk.GoName)
-				}
-				pk.OmitZero = false
+			if pk.AutoIncrement && pk.omitZeroSet {
+				return nil, fmt.Errorf("orm: model %s: field %s: omitzero needs a default: on part of a composite key", t.Name(), pk.GoName)
 			}
 			pk.AutoIncrement = false
 			pk.dialField.AutoIncrement = false
@@ -337,8 +328,8 @@ func buildSchema(t reflect.Type) (*Schema, error) {
 			s.counters = append(s.counters, f)
 		}
 	}
-	for _, f := range s.counters {
-		f.OmitZero, f.zeroDefault = true, zeroDefault{}
+	for _, f := range s.Fields {
+		f.OmitZero, _ = scan.OmitsZero(t, f.Column)
 	}
 	if err := walkRelations(t, nil, s); err != nil {
 		return nil, err
@@ -513,7 +504,7 @@ func addColumn(sf reflect.StructField, idx []int, colPrefix string, ci scan.Colu
 		goType, m.typeOverride = g, ""
 	}
 	if m.gormTag && goType == "string" {
-		m.def = gormTextDefault(m.def)
+		m.def = scan.GormTextDefault(m.def)
 	}
 	f := &Field{
 		GoName: sf.Name, Column: col, Index: idx,
@@ -531,8 +522,6 @@ func addColumn(sf reflect.StructField, idx []int, colPrefix string, ci scan.Colu
 		goType:     sf.Type,
 		indexDecls: m.indexes,
 		idxErr:     m.indexErr,
-		gormTag:    m.gormTag,
-		untagged:   untagged(sf),
 		autoAsked:  ci.Asked,
 		embeddedID: colPrefix != "" && ci.Name == "id" && !ci.PK,
 		dialField: dialect.Field{
@@ -541,14 +530,10 @@ func addColumn(sf reflect.StructField, idx []int, colPrefix string, ci scan.Colu
 		},
 	}
 	switch {
-	case !m.omitZero:
+	case !m.omitZero || m.gormTag || strings.TrimSpace(m.def) != "":
 	case f.AutoIncrement && f.PrimaryKey:
-		f.OmitZero, f.omitZeroSet = true, !m.gormTag && strings.TrimSpace(m.def) == "" // zeroDefault stays defaultExpr: the server's to assign
-	case strings.TrimSpace(m.def) != "":
-		if !f.AutoIncrement {
-			f.OmitZero, f.zeroDefault = true, parseZeroDefault(f)
-		}
-	case !m.gormTag && !f.embeddedID: // the option of an embedded ID is for the struct's own table
+		f.omitZeroSet = true
+	case !f.embeddedID: // the option of an embedded ID is for the struct's own table
 		return fmt.Errorf("orm: model %s: field %s: omitzero needs a default: to store for a zero value, or an auto-increment primary key", s.Type.Name(), sf.Name)
 	}
 	s.Fields = append(s.Fields, f)
@@ -562,24 +547,6 @@ func addColumn(sf reflect.StructField, idx []int, colPrefix string, ci scan.Colu
 		s.SoftDelete = f
 	}
 	return nil
-}
-
-// gormTextDefault returns the default v of a text column's gorm tag in the form an orm
-// tag gives it. GORM takes a value with parentheses in it for an expression, where the
-// orm tag needs parentheses around it.
-func gormTextDefault(v string) string {
-	t := strings.TrimSpace(v)
-	if strings.Contains(t, "(") && strings.Contains(t, ")") && t[0] != '(' && t[0] != '\'' {
-		return "(" + t + ")"
-	}
-	return v
-}
-
-// untagged reports whether sf has none of the tags that describe a column.
-func untagged(sf reflect.StructField) bool {
-	_, db := scan.TagDB.Lookup(sf)
-	kind, _ := scan.LookupTag(sf)
-	return !db && kind == ""
 }
 
 // fieldPath names the field at index in t by its Go path through any embedded

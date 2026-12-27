@@ -47,7 +47,7 @@ p := Post{AuthorID: ada.ID, Title: "Generics in Go"}
 err := posts.Create(ctx, &p) // p.ID, p.CreatedAt now populated
 ```
 
-The **query** `Repo` does the plain insert — no hooks, no timestamp stamping, just the row and its generated key:
+The **query** `Repo` does the plain insert — no hooks, no timestamp stamping, just the row and its generated key. What the tags say about the row itself holds for both: a zero value takes its [default](declaring-models.md#zero-values-and-defaults), and a key that is set is [written or not](conventions.md#setting-the-key-of-a-new-row), in the same way:
 
 ```go
 repo := query.NewRepo[Post](db)

@@ -82,7 +82,7 @@ err = users.Create(ctx, &u)                        // u.ID is 0: the database as
 
 So a bare `ID` in a model without gorm tags is never written.
 
-- It covers every insert of the `orm` package: `Create`, `CreateInBatches`, `CreateWithRelations`, `Upsert`, `UpsertInBatches`, and `FirstOrCreate` and `Save` when they insert. `Save` of a set key that no row has inserts the row, as for a caller-assigned key, where it is `liteorm.ErrNoRows` for a key only the database assigns. `Omit("ID")` leaves the key to the database for one call. The [`query`](query-writing.md) front-end never writes an auto-increment key.
+- It covers every insert of either front-end: `Create`, `CreateInBatches`, `CreateWithRelations`, `Upsert`, `UpsertInBatches`, and `FirstOrCreate` and `Save` when they insert, and `Insert`, `InsertMany`, `Upsert`, `UpsertMany` and `InsertIfAbsent` of the [`query`](query-writing.md) package. `Save` of a set key that no row has inserts the row, as for a caller-assigned key, where it is `liteorm.ErrNoRows` for a key only the database assigns. `Omit("ID")` leaves the key to the database for one call.
 - A batch can mix set and zero keys. Each run of rows of one kind is a statement of its own, and the batch is still all or nothing.
 - An `Upsert` can name the key as its conflict column. When a set key meets a conflict on another column, the row keeps its own key and the struct gets it. A key that isn't auto-increment stays as it is in both (see [upserts](crud.md#save-upsert-and-find-or-create)).
 - **On Postgres a key you set doesn't advance the table's sequence**, so a later generated key can collide with it (`liteorm.ErrUnique`). After writing keys of your own, move the sequence past them: `SELECT setval(pg_get_serial_sequence('user', 'id'), (SELECT MAX(id) FROM "user"))`. SQLite, MySQL, MariaDB and SQL Server continue after the largest key by themselves.
@@ -103,7 +103,7 @@ err = tickets.Create(ctx, &Ticket{Ref: "a"})         // the database assigns No,
 err = tickets.Create(ctx, &Ticket{Ref: "b", No: 90}) // stored as 90
 ```
 
-- An insert of either front-end stores a value that is set, and leaves 0 (or a nil pointer, or one to 0) to the database. The field gets the value as other [defaults of the server](declaring-models.md#zero-values-and-defaults) do: on MySQL and MariaDB not from a batch, nor from an `Upsert` of the `query` package. To have the database assign every value, tag the field `readonly` as well.
+- An insert of either front-end stores a value that is set, and leaves 0 (or a nil pointer, or one to 0) to the database. The field gets the value as other [defaults of the server](declaring-models.md#zero-values-and-defaults) do: not from the batches of the `query` package, and on MySQL and MariaDB not from any batch. To have the database assign every value, tag the field `readonly` as well.
 - `Update` and `Save` write the field when it is set. One that is 0 keeps the row's number, so a struct you build by hand doesn't clear it. `Updates(ctx, &v, "no")` and `Select("no")` write what the field holds, also 0. An `Upsert` without `DoUpdate` follows the rule of `Update`.
 - **SQL Server can't change such a column.** `Update`, `Save` and the default columns of an `Upsert` leave it out there, whatever the field holds, and naming it returns the server's error.
 - **SQLite generates nothing but the primary key.** The column is a plain one there, and an insert whose field isn't set is an error that names the field.

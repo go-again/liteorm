@@ -20,26 +20,18 @@ import (
 	"liteorm.org/internal/sqlgen"
 )
 
-// Insert runs ins and writes the generated primary key, and on a dialect that
-// returns written rows the ins.Unset columns too, back into v, using the
-// best mechanism the dialect supports: RETURNING (Postgres/SQLite) or OUTPUT
-// (SQL Server) read back via a query, else LastInsertId (MySQL/SQLite). A key that
-// ins writes itself is v's already, and is read back only by an upsert. An
+// InsertValue runs ins for the struct rv, which is addressable, and writes the generated
+// primary key, and on a dialect that returns written rows the ins.Unset columns too, back
+// into it, using the best mechanism the dialect supports: RETURNING (Postgres/SQLite) or
+// OUTPUT (SQL Server) read back via a query, else LastInsertId (MySQL/SQLite). A key that
+// ins writes itself is rv's already, and is read back only by an upsert. An
 // upsert that updates the conflicting row reads back that row's key. An insert
 // skipped by a DO NOTHING conflict, or an upsert that leaves the row as it was,
-// returns no key and leaves v's key unchanged. One that leaves it because of
+// returns no key and leaves rv's key unchanged. One that leaves it because of
 // ins.OnConflict.Where is liteorm.ErrNoRows.
-func Insert(ctx context.Context, sess liteorm.Session, ins sqlgen.Insert, v any) error {
-	rv := reflect.ValueOf(v)
-	if rv.IsNil() {
-		return fmt.Errorf("liteorm: insert: nil *%s", rv.Type().Elem())
-	}
-	return InsertValue(ctx, sess, ins, rv.Elem())
-}
-
-// InsertValue is Insert for the struct rv, which is addressable and of a type known
-// only at runtime. An insert that can conflict, an upsert, is tried again after a deadlock
-// (see repeatOnDeadlock).
+//
+// An insert that can conflict, an upsert, is tried again after a deadlock (see
+// repeatOnDeadlock).
 func InsertValue(ctx context.Context, sess liteorm.Session, ins sqlgen.Insert, rv reflect.Value) error {
 	conditional := ins.OnConflict != nil && len(ins.OnConflict.Where) > 0
 	insert := func() error {
@@ -76,6 +68,74 @@ func InsertValueIfAbsent(ctx context.Context, sess liteorm.Session, ins sqlgen.I
 		return err
 	})
 	return stored && err == nil, err
+}
+
+// InsertRow is InsertValue that reads the ins.Unset columns back on every dialect, when the
+// row is stored for certain, which a DO NOTHING leaves open.
+func InsertRow(ctx context.Context, sess liteorm.Session, ins sqlgen.Insert, rv reflect.Value) error {
+	err := InsertValue(ctx, sess, ins, rv)
+	if err != nil || ins.OnConflict != nil && ins.OnConflict.Action == sqlgen.ConflictDoNothing {
+		return err
+	}
+	return readUnset(ctx, sess, ins, rv)
+}
+
+// InsertRowIfAbsent is InsertValueIfAbsent that reads the ins.Unset columns of a row it
+// stored back on every dialect.
+func InsertRowIfAbsent(ctx context.Context, sess liteorm.Session, ins sqlgen.Insert, rv reflect.Value) (stored bool, err error) {
+	if stored, err = InsertValueIfAbsent(ctx, sess, ins, rv); err != nil || !stored {
+		return false, err
+	}
+	return true, readUnset(ctx, sess, ins, rv)
+}
+
+// readUnset reads the ins.Unset columns of the row of the struct rv, which ins has stored,
+// into rv, on a dialect whose INSERT returns no rows. The key the server generates isn't
+// among them: the insert reported it, or else the row can't be found, and rv is left as it
+// is.
+func readUnset(ctx context.Context, sess liteorm.Session, ins sqlgen.Insert, rv reflect.Value) error {
+	t, d := rv.Type(), sess.Dialect()
+	if len(ins.Unset) == 0 || ReturnsWrittenRows(d) {
+		return nil
+	}
+	key, generated := scan.AutoPrimaryKey(t)
+	sel := sqlgen.Select{Table: ins.Table}
+	for _, c := range ins.Unset {
+		if !generated || c != key {
+			sel.Columns = append(sel.Columns, sqlgen.Column{Name: c})
+		}
+	}
+	pks := scan.PrimaryKeysOf(t)
+	keys := scan.ValuesOf(rv, pks)
+	if len(sel.Columns) == 0 || len(pks) == 0 || slices.ContainsFunc(keys, func(k any) bool { return k == nil || reflect.ValueOf(k).IsZero() }) {
+		return nil
+	}
+	keys, err := scan.KeyRowOf(d, t, pks, keys)
+	if err != nil {
+		return err
+	}
+	sel.Where = sqlgen.EqExprs(d, pks, keys)
+	q, args, err := sel.Build(d)
+	if err != nil {
+		return err
+	}
+	failed := func(err error) error {
+		if err == nil {
+			return nil
+		}
+		return fmt.Errorf("liteorm: the row is written, but reading its defaults failed: %w", err)
+	}
+	rows, err := sess.QueryContext(ctx, q, args...)
+	if err != nil {
+		return failed(err)
+	}
+	defer func() { _ = rows.Close() }()
+	if rows.Next() {
+		if err := scan.IntoSkipNull(rows, rv); err != nil {
+			return failed(err)
+		}
+	}
+	return failed(rows.Err())
 }
 
 func insertIfAbsent(ctx context.Context, sess liteorm.Session, ins sqlgen.Insert, rv reflect.Value) (stored bool, err error) {

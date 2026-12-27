@@ -17,7 +17,7 @@ The gotchas that trip people up, with the fix.
 
 ## Keys
 
-- **A value in an auto-increment key is ignored by an insert.** `Create(ctx, &User{ID: 5})` stores the next generated key and puts it in the struct. Tag the key `orm:"id,pk,omitzero"` to have set keys written, for seeds, imports and fixtures; a gorm-tagged model has that already. On Postgres, move the sequence past them afterwards; see the orm-models skill.
+- **A value in an auto-increment key is ignored by an insert.** `Create(ctx, &User{ID: 5})`, or `Insert` of `query.Repo`, stores the next generated key and puts it in the struct. Tag the key `orm:"id,pk,omitzero"` to have set keys written, for seeds, imports and fixtures; a gorm-tagged model has that already, so there an insert of a copied struct needs `ID = 0` first. On Postgres, move the sequence past them afterwards; see the orm-models skill.
 
 ## Soft delete
 
@@ -43,7 +43,7 @@ The gotchas that trip people up, with the fix.
 ## Dialect-gated operators
 
 - **JSONB `Contains` (`@>`) and all array operators are Postgres-only.** The query builder rejects them at BUILD time on other dialects (a clear error, not opaque SQL at the DB). Plain JSON path extraction (`JSON("c").Key("k").Eq(...)`, `FeatJSONPath`) also works on SQLite, but MySQL and SQL Server reject it at build time.
-- **A claim with `OnConflict(...).DoUpdate(...).Filter(cond)` must update what `cond` tests.** `Filter(createdAt.Lt(cutoff))` without `created_at` in `DoUpdate` leaves the row old, so every caller gets it. The same when `query.Repo` stores a zero `CreatedAt`, year 1: use `orm.Repo` with `omitzero,default:now()`, or set the time. And `InsertIfAbsent` + filtered `query.Update` needs a loop: 0 updated rows can also mean that a cleanup deleted the row in between.
+- **A claim with `OnConflict(...).DoUpdate(...).Filter(cond)` must update what `cond` tests.** `Filter(createdAt.Lt(cutoff))` without `created_at` in `DoUpdate` leaves the row old, so every caller gets it. The same when an insert stores a zero `CreatedAt`, year 1: tag it `omitzero,default:now()`, or set the time. And `InsertIfAbsent` + filtered `query.Update` needs a loop: 0 updated rows can also mean that a cleanup deleted the row in between.
 - **Raw `Where("...")` and `query.RawPredicate("...")` fragments are not column-validated** — only typed `Filter` predicates are, so typos in a raw fragment fail at the database, not at build. (Pass the column as an argument, `Where("? > now()", expiresAt)`, to have it checked and quoted.) Reach for a typed predicate first: `Eq`/`Like`/`HasPrefix`/`HasSuffix`/`Contains`/`In`/`EqCol`, `query.Match` (SQLite), `Col[V].Inc`/`Dec` assignments in `Set`, `OnConflict(...).DoNothing()`, column tokens as `ToExpr` arguments (`n.ToExpr("? + ?", n, n.Proposed())` in an upsert), and `ExistsSubquery` cover most former raw fragments.
 
 ## Sessions & transactions

@@ -1,6 +1,7 @@
 package conformance_test
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -144,16 +145,16 @@ func TestUpsertFilterServerClock(t *testing.T) {
 		if !hasConflictFilter(b.db) {
 			continue
 		}
-		t.Run(string(b.id), func(t *testing.T) {
+		keys := orm.NewRepo[ufClock](b.db)
+		claims := func(t *testing.T, upsert func(context.Context, *ufClock, query.OnConflictSpec) error) {
 			dropTables(t, b.db, "uf_clock")
 			t.Cleanup(func() { dropTables(t, b.db, "uf_clock") })
 			if err := orm.AutoMigrate[ufClock](ctx, b.db); err != nil {
 				t.Fatal(err)
 			}
-			keys := orm.NewRepo[ufClock](b.db)
 			claim := func(hash string) error {
 				k := ufClock{Key: "k", Hash: hash}
-				err := keys.Upsert(ctx, &k, query.OnConflict("key").DoUpdate("request_hash", "created_at").Filter(older[b.id]))
+				err := upsert(ctx, &k, query.OnConflict("key").DoUpdate("request_hash", "created_at").Filter(older[b.id]))
 				if (err == nil) == k.Created.IsZero() {
 					t.Errorf("%s: %v, and the struct has the time %s", hash, err, k.Created)
 				}
@@ -185,6 +186,8 @@ func TestUpsertFilterServerClock(t *testing.T) {
 			if err := claim("again"); !errors.Is(err, liteorm.ErrNoRows) {
 				t.Errorf("after the update: %v; want ErrNoRows", err)
 			}
-		})
+		}
+		t.Run(string(b.id)+"/orm", func(t *testing.T) { claims(t, keys.Upsert) })
+		t.Run(string(b.id)+"/query", func(t *testing.T) { claims(t, query.NewRepo[ufClock](b.db).Upsert) })
 	}
 }

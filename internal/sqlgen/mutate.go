@@ -77,6 +77,28 @@ type Conflict struct {
 	Marks *SkipMarks
 }
 
+// Without returns c for an insert that leaves the columns unset to the server. A conflict
+// column among them has a new value of the server's choosing, which nothing conflicts with,
+// so the insert is a plain one, with no Conflict. Unless named says that the caller named
+// the columns to update, one left out isn't updated either: the row keeps the value it has.
+func (c *Conflict) Without(unset []string, named bool) *Conflict {
+	if c == nil || len(unset) == 0 {
+		return c
+	}
+	if slices.ContainsFunc(c.Columns, func(col string) bool { return containsColumn(unset, col) }) {
+		return nil
+	}
+	if named || c.Action != ConflictDoUpdate {
+		return c
+	}
+	out := *c
+	out.Update = slices.DeleteFunc(slices.Clone(c.Update), func(col string) bool { return containsColumn(unset, col) })
+	if len(out.Update)+len(out.Set) == 0 {
+		out.Action = ConflictDoNothing
+	}
+	return &out
+}
+
 // SkipMarks are the last insert ids that an INSERT of one row sets on its connection:
 // Stored when it evaluates the row's values, and Skipped in place of that when it meets
 // a row with the same key. A key that the database assigns to the row comes before
@@ -236,7 +258,7 @@ func (ins Insert) validate() error {
 		}
 		for _, col := range c.Columns {
 			if !containsColumn(ins.Columns, col) {
-				return fmt.Errorf("liteorm: upsert into %q: the insert does not write conflict column %q, so it can never conflict on it; a key the database assigns is written only when its field is tagged noauto, or by the orm package when it is set and tagged omitzero, or use the columns of a natural unique key", ins.Table, col)
+				return fmt.Errorf("liteorm: upsert into %q: the insert does not write conflict column %q, so it can never conflict on it; a key the database assigns is written only when its field is tagged noauto, or tagged omitzero and set, or use the columns of a natural unique key", ins.Table, col)
 			}
 		}
 	}
