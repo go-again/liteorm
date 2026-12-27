@@ -23,6 +23,8 @@ for p, err := range query.Select[Product](db).OrderBy(query.Asc(query.Col[float6
 
 Each row is scanned through the type's cached scan plan, built by reflection once per type, so the loop doesn't re-inspect the struct — a constant-memory alternative to `All` for large scans.
 
+On Postgres, MySQL and MariaDB the server goes on sending after a `break`, and the rest of the result is read and thrown away before the connection is free for the next statement. If you want only the first rows of a large result, say so with a `Limit`, so that the server sends no more.
+
 The sequence is fixed when you call `Iter`, and nothing is sent until you range over it: a sequence you never range over holds no connection, and ranging over it again runs the query again. An error building the query comes out as the loop's first and only pair. While the loop runs it holds a connection, so a statement the loop body sends on the same `*liteorm.DB` needs a second one, and in a transaction or on a pinned connection it is an error until the loop ends, on every backend but SQLite, because the connection sends the rows of one query at a time. Collect the rows with `All` first, or use `FindInBatches`. Range over a sequence from one goroutine.
 
 ### All, Iter or FindInBatches
