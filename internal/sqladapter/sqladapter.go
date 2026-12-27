@@ -69,6 +69,9 @@ type Config struct {
 	// liteorm.ErrInvalidArgument. mark has the marks of the argument, and t is its wall
 	// clock where it is marked as one.
 	HoldsTime func(t time.Time, mark typedarg.Arg) bool
+	// HoldsText, when set, reports whether the database gets text as it is. A string it
+	// reports false for is refused with liteorm.ErrInvalidArgument.
+	HoldsText func(text string) bool
 	// ReadTime, when set, returns the function that converts each time.Time read
 	// from a column of a database type, named as sql.ColumnType.DatabaseTypeName
 	// does, or nil to read the driver's value. It is asked once per column of a
@@ -191,6 +194,7 @@ type runner struct {
 	argsFor   func(string, []any) []any
 	native    func(driver.Valuer) bool
 	holds     func(time.Time, typedarg.Arg) bool
+	holdsText func(string) bool
 	readTime  func(string) func(time.Time) time.Time
 	textTime  func(string, bool) (time.Time, bool)
 	readText  func(string) func([]byte) string
@@ -202,7 +206,7 @@ type runner struct {
 }
 
 func newRunner(x sqlQuerier, cfg Config) runner {
-	r := runner{x: x, norm: cfg.normalize(), args: cfg.Args, argsFor: cfg.ArgsFor, native: cfg.Native, holds: cfg.HoldsTime, readTime: cfg.ReadTime, textTime: cfg.TextTime, readText: cfg.ReadText, keepBytes: cfg.KeepBytes, feats: cfg.Dialect.Features()}
+	r := runner{x: x, norm: cfg.normalize(), args: cfg.Args, argsFor: cfg.ArgsFor, native: cfg.Native, holds: cfg.HoldsTime, holdsText: cfg.HoldsText, readTime: cfg.ReadTime, textTime: cfg.TextTime, readText: cfg.ReadText, keepBytes: cfg.KeepBytes, feats: cfg.Dialect.Features()}
 	if _, pool := x.(*sql.DB); !pool && cfg.OneResult {
 		if r.open = cfg.open; r.open == nil {
 			r.open = new(openrows.Set)
@@ -233,6 +237,11 @@ func (r runner) bind(ctx context.Context, query string, args []any) ([]any, erro
 	}
 	if r.holds != nil {
 		if err := refuseTimes(args, r.holds); err != nil {
+			return nil, err
+		}
+	}
+	if r.holdsText != nil {
+		if err := refuseText(args, r.holdsText); err != nil {
 			return nil, err
 		}
 	}

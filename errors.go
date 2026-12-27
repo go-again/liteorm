@@ -97,7 +97,9 @@ var ErrTransactionLost = fmt.Errorf("liteorm: the database has ended the transac
 // store it, another store NULL and a third fail. The value may be a pointer, a
 // named type or a driver.Valuer; the elements of a slice bound as one argument
 // are not checked. A time in a year that SQL Server or SQLite can't store is refused there
-// too, where the driver would change it. Bind a larger integer as a string to a column that holds it.
+// too, where the driver would change it, and so is a string that is not valid UTF-8 on a
+// remote SQLite session: bind those bytes as a []byte. Bind a larger integer as a string to
+// a column that holds it.
 var ErrInvalidArgument = invalidarg.Err
 
 // ErrUnsupported is matched by every error that reports an operation the

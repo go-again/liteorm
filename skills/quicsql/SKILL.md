@@ -51,6 +51,7 @@ Anything not listed returns `sqlite.ErrUnsupportedBackend` on a remote session.
 - **No connection of the server to yourself outside a transaction**, not even in `RunPinned`. A lone `BEGIN`, `SAVEPOINT` or `PRAGMA foreign_keys=OFF` returns `liteorm.ErrUnsupported`: use `liteorm.Transaction`, and send a table rebuild with its pragmas as the text of one `ExecContext` or as one `StatementBegin` … `StatementEnd` block of a migration file. Other pragmas reach some connection of the server and stay there for other clients.
 - **A statement whose context ends while it runs ends its transaction**, also a read. What follows matches `liteorm.ErrTransactionLost`; begin the work again. The server holds the locks until its `tx_idle_timeout`.
 - **Times are stored in the local text form** (`2026-03-04 03:06:07.5 +0000 UTC`). Earlier versions left them to the driver, which writes RFC 3339 (`2026-03-04T03:06:07.5Z`): such rows read back right but compare and match wrongly in SQL. Stop the old programs, then convert each time column once with the statement in `docs/guides/quicsql.md` ("Times written in the old form"). For SQLite's date functions write `date(substr(at, 1, 19))`.
+- **A string that isn't valid UTF-8 is refused** with `liteorm.ErrInvalidArgument`, since it would be changed on the way. Use a `[]byte` field.
 
 ## Deeper
 

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	liteorm "liteorm.org"
 	"liteorm.org/dialect/sqlite/internal/remote"
@@ -39,7 +40,9 @@ import (
 //
 // A time is stored as the text that a local session gives it, in UTC, so rows written locally
 // and through a server compare and match. A *sql.DB of a driver whose database is in this
-// process writes times as that driver does.
+// process writes times as that driver does. A string that isn't valid UTF-8 would be changed
+// on the way to the server, so it is refused with liteorm.ErrInvalidArgument: bind such bytes
+// as a []byte.
 //
 // A remote session has no read-only transactions: BeginTx with
 // TxOptions.ReadOnly returns an error (see errRemoteReadOnly). Restrict writes
@@ -62,7 +65,7 @@ var errRemoteReadOnly = unsupported.Mark(errors.New("sqlite: read-only transacti
 // as database/sql ones, after checkRemoteTx, and arguments are stored as on a local database.
 func remoteConfig() sqladapter.Config {
 	r := new(remoteSession)
-	cfg := sqladapter.Config{Dialect: sqlgen.SQLite, Normalize: normalizeRemote, Check: checkRemoteTx, Refuse: r.refuse, Args: r.bind, HoldsTime: holdsTime, TextTime: textZone{}.read, Native: sqladapter.KeepMarks, Ended: remoteTxEnded, Unanswered: unanswered, Volatile: inMemory}
+	cfg := sqladapter.Config{Dialect: sqlgen.SQLite, Normalize: normalizeRemote, Check: checkRemoteTx, Refuse: r.refuse, Args: r.bind, HoldsTime: holdsTime, HoldsText: r.holdsText, TextTime: textZone{}.read, Native: sqladapter.KeepMarks, Ended: remoteTxEnded, Unanswered: unanswered, Volatile: inMemory}
 	begin := cfg
 	cfg.Begin = func(ctx context.Context, src sqladapter.TxBeginner, opts liteorm.TxOptions) (liteorm.Tx, error) {
 		if err := r.learn(ctx, src); err != nil { // a transaction can't be asked
@@ -116,6 +119,10 @@ func (r *remoteSession) bind(args []any) []any {
 	}
 	return sqladapter.RewriteTimes(args, func(t time.Time) (any, bool) { return t.Round(0).String(), true })
 }
+
+// holdsText reports whether text arrives as it is. What a server gets travels as JSON, which
+// has a replacement character for each byte that isn't UTF-8.
+func (r *remoteSession) holdsText(text string) bool { return !r.server() || utf8.ValidString(text) }
 
 // normalizeRemote is normalizeError for the errors of a remote session.
 func normalizeRemote(err error) error { return normalizeCoded(err, lostCode) }
