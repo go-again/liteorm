@@ -527,7 +527,7 @@ func (d postgresDialect) Features() dialect.Feature {
 		dialect.FeatRecursiveKeyword | dialect.FeatJSONPath | dialect.FeatAlterUniqueConstraint |
 		dialect.FeatAddColumnKeyword | dialect.FeatFullJoin | dialect.FeatInsertDefaultValues |
 		dialect.FeatNestedComment | dialect.FeatNullsOrder | dialect.FeatNullsSortHigh |
-		dialect.FeatFoldsUnquotedIdentifiers | dialect.FeatEscapeString |
+		dialect.FeatFoldsUnquotedIdentifiers | dialect.FeatEscapeString | dialect.FeatNoKeyUpdate |
 		dialect.FeatForeignKeyRestrict | dialect.FeatForeignKeySetDefault
 	if d.ReturningOld {
 		f |= dialect.FeatReturningOld

@@ -31,7 +31,7 @@ LiteORM's `orm` front-end is deliberately close to gorm in spirit — declarativ
 | `db.Unscoped().Delete(&u)` | `repo.ForceDelete(ctx, &u)` |
 | `db.Unscoped().Find(&us)` | `repo.IncludeDeleted().Find(ctx)` |
 | `db.Clauses(clause.Returning{}).Where("used = ?", false).Delete(&tokens)` | `query.Delete[Token](db).Where("used = ?", false).Returning(ctx)`, which gives the rows; `query.Update` has it too |
-| `db.Clauses(clause.Locking{Strength: "UPDATE"})` | `.ForUpdate()` of the `query` builder, or `.ForShare()`; on SQLite an error, or left out as gorm does when you open it with [`liteorm.WithOptionalRowLocks(true)`](concurrency.md#code-that-also-runs-on-sqlite). `Exists` locks the row it finds; [`Count` refuses a lock](concurrency.md#locks-with-exists-and-count) |
+| `db.Clauses(clause.Locking{Strength: "UPDATE"})` | `.ForUpdate()` of the `query` builder, or `.ForNoKeyUpdate()` or `.ForShare()`; on SQLite an error, or left out as gorm does when you open it with [`liteorm.WithOptionalRowLocks(true)`](concurrency.md#code-that-also-runs-on-sqlite). `Exists` locks the row it finds; [`Count` refuses a lock](concurrency.md#locks-with-exists-and-count) |
 | (un-delete by hand) | `repo.Restore(ctx, &u)` |
 | `db.FirstOrCreate` / `FirstOrInit` | `repo.FirstOrCreate(ctx, &v, conds...)` / `repo.FirstOrInit(ctx, &v, conds...)` |
 | `db.Where(cond).Assign(values).FirstOrCreate(&v)` | `repo.Upsert(ctx, &v, query.OnConflict("col").DoUpdate("a"))` when `cond` is a unique key; otherwise `FirstOrCreate` and `Updates` in a transaction |

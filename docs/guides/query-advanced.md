@@ -123,7 +123,7 @@ latest, err := query.Select[Event](db).
 
 ## Row locking
 
-On Postgres, MySQL and SQL Server a select inside a transaction can lock the rows it reads: `ForUpdate()`, `ForShare()`, and `SkipLocked()` / `NoWait()` for a work queue or a fail-fast read. SQLite has no row locks: it raises a build error, or runs the query without the lock when the database is opened with [`WithOptionalRowLocks`](concurrency.md#code-that-also-runs-on-sqlite). SQL Server raises one for a lock on a query with a join. `Exists` locks the row it finds; `Count` and the other aggregates refuse a lock. See [pessimistic locking](concurrency.md#pessimistic-locking) for the rules and [a work queue with SkipLocked](concurrency.md#a-work-queue-with-skiplocked) for the classic claim loop.
+On Postgres, MySQL and SQL Server a select inside a transaction can lock the rows it reads: `ForUpdate()`, `ForNoKeyUpdate()`, `ForShare()`, and `SkipLocked()` / `NoWait()` for a work queue or a fail-fast read. SQLite has no row locks: it raises a build error, or runs the query without the lock when the database is opened with [`WithOptionalRowLocks`](concurrency.md#code-that-also-runs-on-sqlite). SQL Server raises one for a lock on a query with a join. `Exists` locks the row it finds; `Count` and the other aggregates refuse a lock. See [pessimistic locking](concurrency.md#pessimistic-locking) for the rules and [a work queue with SkipLocked](concurrency.md#a-work-queue-with-skiplocked) for the classic claim loop.
 
 ## When the builder stops
 

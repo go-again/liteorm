@@ -9,6 +9,7 @@ A locking read takes a lock on the rows it selects, held until the surrounding t
 | I want… | Use |
 | --- | --- |
 | exclusive lock, block others until commit | `.ForUpdate()` |
+| the same, but let others insert rows that refer to the locked ones | `.ForNoKeyUpdate()` |
 | shared lock — others may read-lock, not write | `.ForShare()` |
 | lock available rows, skip ones already locked | `.SkipLocked()` |
 | lock, but error immediately if any row is locked | `.NoWait()` |
@@ -34,7 +35,9 @@ err := liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
 })
 ```
 
-`SkipLocked` and `NoWait` both imply a lock, defaulting to `FOR UPDATE` when you didn't call `ForUpdate`/`ForShare` first. `SkipLocked` makes the read quietly omit rows another transaction already holds — ideal for handing out work without contention. `NoWait` makes the read fail fast with `liteorm.ErrLockTimeout` instead of blocking, so a caller can back off rather than queue. A read has one wait policy: if you call both, the last call wins.
+`ForNoKeyUpdate` is for a parent row that you read and then change, but whose key stays as it is. On Postgres a `ForUpdate` of an account also holds up every insert of an order for that account, because the foreign key needs the account's row; `ForNoKeyUpdate` renders `FOR NO KEY UPDATE`, which lets those inserts through and still excludes other writers and lockers of the row. The other databases have no such lock, and there it is the same as `ForUpdate`: on MySQL and MariaDB the inserts wait, and on SQL Server neither lock holds them up.
+
+`SkipLocked` and `NoWait` both imply a lock, defaulting to `FOR UPDATE` when you didn't call `ForUpdate`, `ForNoKeyUpdate` or `ForShare` first. `SkipLocked` makes the read quietly omit rows another transaction already holds — ideal for handing out work without contention. `NoWait` makes the read fail fast with `liteorm.ErrLockTimeout` instead of blocking, so a caller can back off rather than queue. A read has one wait policy: if you call both, the last call wins.
 
 Postgres, MySQL, MariaDB and SQL Server lock rows (`FeatRowLocking`). MariaDB spells a shared lock `LOCK IN SHARE MODE`, and SQL Server takes locks as [table hints](#row-locks-on-sql-server); the builder renders what the server wants. On SQLite these methods raise a clear build error rather than silently doing nothing, unless you say that [the lock may be left out there](#code-that-also-runs-on-sqlite) — see the [single-writer note](#sqlites-single-writer-model) for why it has no need of them.
 
@@ -76,7 +79,7 @@ SQL Server has no `FOR UPDATE`. A lock is a hint on the table, held until the tr
 
 | Method | Renders |
 | --- | --- |
-| `ForUpdate()` | `FROM [jobs] WITH (UPDLOCK, ROWLOCK)` |
+| `ForUpdate()`, `ForNoKeyUpdate()` | `FROM [jobs] WITH (UPDLOCK, ROWLOCK)` |
 | `ForShare()` | `FROM [jobs] WITH (REPEATABLEREAD, ROWLOCK)` |
 | `SkipLocked()` | adds `READPAST` |
 | `NoWait()` | adds `NOWAIT` |

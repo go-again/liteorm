@@ -1,8 +1,8 @@
 package liteorm
 
-// WithOptionalRowLocks makes a query with a row lock (ForUpdate, ForShare, SkipLocked,
-// NoWait) run without the lock on a database that has no row locks, which is SQLite. The
-// default is false, and such a query is an error there.
+// WithOptionalRowLocks makes a query with a row lock (ForUpdate, ForNoKeyUpdate, ForShare,
+// SkipLocked, NoWait) run without the lock on a database that has no row locks, which is
+// SQLite. The default is false, and such a query is an error there.
 //
 // It is for a program that runs on SQLite and on a database server, and locks a row so
 // that nothing changes it between a read and a write. On a local SQLite database a

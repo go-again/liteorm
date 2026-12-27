@@ -22,6 +22,8 @@ func TestLockWaitLastCallWins(t *testing.T) {
 		{"SkipLocked then NoWait", func(b *SelectBuilder[tuser]) *SelectBuilder[tuser] { return b.SkipLocked().NoWait() }, " FOR UPDATE NOWAIT"},
 		{"NoWait then SkipLocked", func(b *SelectBuilder[tuser]) *SelectBuilder[tuser] { return b.NoWait().SkipLocked() }, " FOR UPDATE SKIP LOCKED"},
 		{"ForShare NoWait then SkipLocked", func(b *SelectBuilder[tuser]) *SelectBuilder[tuser] { return b.ForShare().NoWait().SkipLocked() }, " FOR SHARE SKIP LOCKED"},
+		{"ForNoKeyUpdate", func(b *SelectBuilder[tuser]) *SelectBuilder[tuser] { return b.ForNoKeyUpdate() }, " FOR NO KEY UPDATE"},
+		{"SkipLocked then ForNoKeyUpdate", func(b *SelectBuilder[tuser]) *SelectBuilder[tuser] { return b.SkipLocked().ForNoKeyUpdate() }, " FOR NO KEY UPDATE SKIP LOCKED"},
 		{"SkipLocked then ForShare", func(b *SelectBuilder[tuser]) *SelectBuilder[tuser] { return b.SkipLocked().ForShare() }, " FOR SHARE SKIP LOCKED"},
 	}
 	for _, c := range cases {

@@ -166,7 +166,7 @@ func (b *selectCore) join(clause string, args []any) {
 // outerJoins matches a raw join that keeps the rows of its right side.
 var outerJoins = regexp.MustCompile(`(?i)\b(RIGHT|FULL)\s+(OUTER\s+)?JOIN\b`)
 
-// JoinKind is the kind of a join that JoinSub and JoinLateral render. A value
+// JoinKind is the kind of a join that JoinAs, JoinSub and JoinLateral render. A value
 // other than the constants below is a build error.
 type JoinKind string
 
@@ -241,6 +241,18 @@ func (b *SelectBuilder[T]) FullJoin(table, on string, args ...any) *SelectBuilde
 	return b
 }
 
+// JoinAs joins table under a name of its own in the query, `<kind> table AS alias ON <on>`,
+// for a short name or to join a table twice, or with itself:
+//
+//	query.Select[User](db).JoinAs(query.LeftJoin, "g", "grants", "g.user_id = users.id")
+//
+// Its columns are those Of(alias). Table and alias are quoted by the dialect; on is raw SQL and
+// may carry "?" markers bound by args, as in InnerJoin. A CrossJoin takes no on.
+func (b *SelectBuilder[T]) JoinAs(kind JoinKind, alias, table, on string, args ...any) *SelectBuilder[T] {
+	b.core.joinAs(kind, alias, table, on, args)
+	return b
+}
+
 // CrossJoin adds a CROSS JOIN of the (quoted) table.
 func (b *SelectBuilder[T]) CrossJoin(table string) *SelectBuilder[T] {
 	b.core.crossJoin(table)
@@ -252,6 +264,20 @@ func (b *selectCore) crossJoin(table string) {
 }
 
 func (b *selectCore) joinTable(kind JoinKind, table, on string, args []any) {
+	b.joinNamed(kind, string(b.sess.Dialect().QuoteIdent(nil, table)), on, args)
+}
+
+func (b *selectCore) joinAs(kind JoinKind, alias, table, on string, args []any) {
+	if table == "" || alias == "" {
+		b.fail(fmt.Errorf("query: JoinAs needs a table and an alias, got %q and %q", table, alias))
+		return
+	}
+	d := b.sess.Dialect()
+	b.joinNamed(kind, string(d.QuoteIdent(append(d.QuoteIdent(nil, table), " AS "...), alias)), on, args)
+}
+
+// joinNamed joins source, a quoted table with an alias or without.
+func (b *selectCore) joinNamed(kind JoinKind, source, on string, args []any) {
 	feat, err := kind.check(on, len(args))
 	if err != nil {
 		b.fail(err)
@@ -259,8 +285,11 @@ func (b *selectCore) joinTable(kind JoinKind, table, on string, args []any) {
 	}
 	b.requiredFeat |= feat
 	b.outerJoined = b.outerJoined || kind.addsRows()
-	q := string(b.sess.Dialect().QuoteIdent(nil, table))
-	appendRaw(&b.sel.Joins, string(kind)+" "+q+" ON "+on, args)
+	clause := string(kind) + " " + source
+	if on != "" {
+		clause += " ON " + on
+	}
+	appendRaw(&b.sel.Joins, clause, args)
 }
 
 // Project overrides the SELECT list with raw column expressions — used to select
@@ -718,10 +747,9 @@ func (b *selectCore) first(ctx context.Context, dst any) error {
 }
 
 // Count returns the number of matching rows (ignoring order/limit/offset), of a grouped
-// query that of its groups. A query
-// with a row lock (ForUpdate, ForShare, SkipLocked, NoWait) is an error, since not
-// every database locks the rows it counts: lock them with All or Pluck, or one of them
-// with Exists.
+// query that of its groups. A query with a row lock (ForUpdate, ForNoKeyUpdate, ForShare,
+// SkipLocked, NoWait) is an error, since not every database locks the rows it counts:
+// lock them with All or Pluck, or one of them with Exists.
 func (b *SelectBuilder[T]) Count(ctx context.Context) (int64, error) {
 	return b.core.count(ctx)
 }
@@ -754,7 +782,7 @@ func (b *selectCore) count(ctx context.Context) (int64, error) {
 // Exists reports whether any row matches (ignoring order/limit/offset). It reads one
 // row, SELECT 1 … LIMIT 1, rather than counting them.
 //
-// With ForUpdate or ForShare it locks the row it finds, one of the matching rows
+// With ForUpdate, ForNoKeyUpdate or ForShare it locks the row it finds, one of the matching rows
 // where there are several, and none when it returns false. On a compound query it
 // locks what the lock does there (see ForUpdate). With SkipLocked it reports whether
 // a row is free, and locks it.

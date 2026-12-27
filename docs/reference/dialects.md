@@ -121,6 +121,7 @@ A dialect advertises a bitset of optional capabilities. The query builder consul
 - **RowLockHint** — a row lock is a hint on the table, `WITH (UPDLOCK, ROWLOCK)` or `WITH (REPEATABLEREAD, ROWLOCK)`, instead of a clause at the end of the select (SQL Server). A hint covers one table, so a lock on a select with a join, or from a subquery, is a build error there. See [row locks on SQL Server](../guides/concurrency.md#row-locks-on-sql-server).
 - **CompoundRowLock** — a row lock on a whole `UNION` compound, which locks the rows of every arm (MySQL, SQL Server). Postgres rejects one, so there it is a build error.
 - **LockInShareMode** — a shared row lock is spelled `LOCK IN SHARE MODE` instead of `FOR SHARE` (MariaDB). `ForShare()` renders the server's spelling; `mysql.Open` detects it.
+- **NoKeyUpdate** — a row lock for update that lets other transactions insert rows referring to the locked one, `FOR NO KEY UPDATE` (Postgres). Without it `ForNoKeyUpdate()` takes the lock of `ForUpdate()`.
 - **DistinctOn** — `SELECT DISTINCT ON (cols)` (Postgres).
 - **IntersectExcept** — the `INTERSECT` and `EXCEPT` set operators (SQLite, Postgres, SQL Server; MySQL has them only from 8.0.31, so the flag is off there).
 - **Lateral** — a `LATERAL` join, whose subquery may reference columns of earlier `FROM` items (Postgres).

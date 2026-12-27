@@ -91,10 +91,11 @@ Each dialect advertises optional capabilities as feature flags the query builder
 | `AVG`/`SUM` compute in the column's type (the builder casts the argument) | `FeatAggregateInColumnType` | — | — | — | yes |
 | `AVG` of integers is a rounded decimal (the builder computes it in double precision) | `FeatIntegerAvgIsDecimal` | — | — | yes | — |
 | `COUNT` is 32-bit (the builder renders `COUNT_BIG`) | `FeatCountBig` | — | — | — | yes |
-| Row locking (`ForUpdate`, `ForShare`, `NoWait`) | `FeatRowLocking` | — | yes | yes | yes |
+| Row locking (`ForUpdate`, `ForNoKeyUpdate`, `ForShare`, `NoWait`) | `FeatRowLocking` | — | yes | yes | yes |
 | A row lock is a table hint, on one table | `FeatRowLockHint` | — | — | — | yes |
 | Row lock on a whole `UNION` compound | `FeatCompoundRowLock` | — | — | yes | yes |
 | A shared row lock is spelled `LOCK IN SHARE MODE` | `FeatLockInShareMode` | — | — | MariaDB | — |
+| A row lock that lets others refer to the row, `FOR NO KEY UPDATE` (`ForNoKeyUpdate` is `ForUpdate` elsewhere) | `FeatNoKeyUpdate` | — | yes | — | — |
 | `DISTINCT ON` | `FeatDistinctOn` | — | yes | — | — |
 | `INTERSECT` / `EXCEPT` | `FeatIntersectExcept` | yes | yes | — | yes |
 | `LATERAL` join | `FeatLateral` | — | yes | — | — |

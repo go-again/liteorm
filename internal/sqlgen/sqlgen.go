@@ -112,8 +112,9 @@ type LockStrength string
 
 // The row-lock strengths.
 const (
-	LockUpdate LockStrength = "UPDATE"
-	LockShare  LockStrength = "SHARE"
+	LockUpdate      LockStrength = "UPDATE"
+	LockNoKeyUpdate LockStrength = "NO KEY UPDATE" // LockUpdate without dialect.FeatNoKeyUpdate
+	LockShare       LockStrength = "SHARE"
 )
 
 // LockWait is what a locking read does with a row another transaction holds
@@ -355,11 +356,13 @@ func appendLock(b []byte, d dialect.Dialect, lock *Lock) []byte {
 	if lock == nil || d.Features().Has(dialect.FeatRowLockHint) {
 		return b
 	}
-	if lock.Strength == LockShare && d.Features().Has(dialect.FeatLockInShareMode) {
+	switch f := d.Features(); {
+	case lock.Strength == LockShare && f.Has(dialect.FeatLockInShareMode):
 		b = append(b, " LOCK IN SHARE MODE"...)
-	} else {
-		b = append(b, " FOR "...)
-		b = append(b, lock.Strength...)
+	case lock.Strength == LockNoKeyUpdate && !f.Has(dialect.FeatNoKeyUpdate):
+		b = append(b, " FOR UPDATE"...)
+	default:
+		b = append(append(b, " FOR "...), lock.Strength...)
 	}
 	switch lock.Wait {
 	case LockNoWait:

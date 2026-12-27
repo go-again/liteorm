@@ -303,6 +303,9 @@ const (
 	// unless it is declared NOT NULL or is the row id, INTEGER PRIMARY KEY (SQLite).
 	// Elsewhere a primary key is never NULL.
 	FeatNullablePrimaryKey
+	// FeatNoKeyUpdate: a row lock for update can let other transactions refer to the row by a
+	// foreign key, FOR NO KEY UPDATE (Postgres). Without it such a lock is a FOR UPDATE.
+	FeatNoKeyUpdate
 )
 
 // Has reports whether f includes all of the given feature bits.

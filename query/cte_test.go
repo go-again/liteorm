@@ -236,6 +236,43 @@ func TestTableJoinKinds(t *testing.T) {
 	}
 }
 
+// TestJoinAs: a joined table takes an alias, quoted by the dialect like the table, with every
+// JoinKind and under the rules of the other joins.
+func TestJoinAs(t *testing.T) {
+	sel := func(d dialect.Dialect) *SelectBuilder[tuser] { return Select[tuser](mockSession{d: d}).Project("1") }
+	const on = "m.id = users.boss_id AND m.age > ?"
+	for _, c := range []struct {
+		b    *SelectBuilder[tuser]
+		want string
+	}{
+		{sel(sqlgen.Postgres).JoinAs(InnerJoin, "m", "users", on, 5), `SELECT 1 FROM "users" INNER JOIN "users" AS "m" ON m.id = users.boss_id AND m.age > $1`},
+		{sel(sqlgen.SQLite).JoinAs(LeftJoin, "m", "users", on, 5), `SELECT 1 FROM "users" LEFT JOIN "users" AS "m" ON m.id = users.boss_id AND m.age > ?`},
+		{sel(sqlgen.MySQL).JoinAs(RightJoin, "m", "users", on, 5), "SELECT 1 FROM `users` RIGHT JOIN `users` AS `m` ON m.id = users.boss_id AND m.age > ?"},
+		{sel(sqlgen.MSSQL).JoinAs(FullJoin, "m", "users", on, 5), "SELECT 1 FROM [users] FULL JOIN [users] AS [m] ON m.id = users.boss_id AND m.age > @p1"},
+	} {
+		if q, args, err := c.b.buildSQL(); err != nil || q != c.want || len(args) != 1 || args[0] != 5 {
+			t.Errorf("got  %s %v, %v\nwant %s", q, args, err, c.want)
+		}
+	}
+	q, _, err := sel(sqlgen.Postgres).JoinAs(CrossJoin, "m", "users", "").Filter(Col[int]("age").Of("m").Gt(1)).buildSQL()
+	if want := `SELECT 1 FROM "users" CROSS JOIN "users" AS "m" WHERE "m"."age" > $1`; err != nil || q != want {
+		t.Errorf("got  %s, %v\nwant %s", q, err, want)
+	}
+	for name, b := range map[string]*SelectBuilder[tuser]{
+		"no alias":           sel(sqlgen.Postgres).JoinAs(InnerJoin, "", "users", "true"),
+		"no table":           sel(sqlgen.Postgres).JoinAs(InnerJoin, "m", "", "true"),
+		"no ON":              sel(sqlgen.Postgres).JoinAs(LeftJoin, "m", "users", ""),
+		"cross join with ON": sel(sqlgen.Postgres).JoinAs(CrossJoin, "m", "users", "true"),
+		"unknown kind":       sel(sqlgen.Postgres).JoinAs("NATURAL JOIN", "m", "users", "true"),
+		"full on MySQL":      sel(sqlgen.MySQL).JoinAs(FullJoin, "m", "users", "true"),
+		"lock hint":          sel(sqlgen.MSSQL).JoinAs(InnerJoin, "m", "users", "true").ForUpdate(),
+	} {
+		if q, _, err := b.buildSQL(); err == nil {
+			t.Errorf("%s: rendered %q, want an error", name, q)
+		}
+	}
+}
+
 // TestNestedCTESQL: the CTEs of a derived table and of another CTE go to the beginning of the
 // statement, before what reads them.
 func TestNestedCTESQL(t *testing.T) {

@@ -97,7 +97,7 @@ func (b *selectCore) compoundLockAdvice(d dialect.Dialect) string {
 // the table hint WITH (UPDLOCK, ROWLOCK) on a dialect with FeatRowLockHint (SQL
 // Server). It is gated by FeatRowLocking: on SQLite it is a build error, or left out on
 // a session with liteorm.WithOptionalRowLocks, which says what that means for each of
-// ForUpdate, ForShare, SkipLocked and NoWait.
+// ForUpdate, ForNoKeyUpdate, ForShare, SkipLocked and NoWait.
 //
 // On a compound query (Union and its siblings) it locks the rows of every arm,
 // and is gated by FeatCompoundRowLock: Postgres allows no row lock there, so lock
@@ -112,6 +112,17 @@ func (b *selectCore) compoundLockAdvice(d dialect.Dialect) string {
 // error, since not every database locks the rows an aggregate reads.
 func (b *SelectBuilder[T]) ForUpdate() *SelectBuilder[T] {
 	b.core.lock(sqlgen.LockUpdate)
+	return b
+}
+
+// ForNoKeyUpdate locks the selected rows as ForUpdate does, but lets other transactions
+// insert and update rows that refer to them by a foreign key. It is the lock that an UPDATE
+// takes that leaves the keys alone, and enough for a transaction that goes on to do the same.
+// It renders FOR NO KEY UPDATE on a dialect with FeatNoKeyUpdate (Postgres). Elsewhere it is
+// ForUpdate, which keeps out at least as much: on MySQL and MariaDB such an insert waits. It
+// is gated like ForUpdate.
+func (b *SelectBuilder[T]) ForNoKeyUpdate() *SelectBuilder[T] {
+	b.core.lock(sqlgen.LockNoKeyUpdate)
 	return b
 }
 
@@ -141,8 +152,8 @@ func (b *selectCore) lock(strength sqlgen.LockStrength) {
 }
 
 // SkipLocked makes a locking read skip rows already locked by another
-// transaction instead of blocking. It implies a lock, for update when neither
-// ForUpdate nor ForShare was called. A read has one wait policy: when both
+// transaction instead of blocking. It implies a lock, for update when none
+// of ForUpdate, ForNoKeyUpdate and ForShare was called. A read has one wait policy: when both
 // SkipLocked and NoWait are called, the last call wins. SQL Server refuses it with
 // an update lock in a transaction at the serializable or snapshot isolation level, and
 // ends that transaction.

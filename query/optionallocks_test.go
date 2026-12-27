@@ -28,10 +28,11 @@ func TestOptionalRowLocks(t *testing.T) {
 		return Select[tuser](optionalLockSession{fs, optional}).Filter(Col[int64]("id").Eq(1)), fs
 	}
 	locks := map[string]func(*SelectBuilder[tuser]) *SelectBuilder[tuser]{
-		"ForUpdate":  (*SelectBuilder[tuser]).ForUpdate,
-		"ForShare":   (*SelectBuilder[tuser]).ForShare,
-		"SkipLocked": (*SelectBuilder[tuser]).SkipLocked,
-		"NoWait":     (*SelectBuilder[tuser]).NoWait,
+		"ForUpdate":      (*SelectBuilder[tuser]).ForUpdate,
+		"ForNoKeyUpdate": (*SelectBuilder[tuser]).ForNoKeyUpdate,
+		"ForShare":       (*SelectBuilder[tuser]).ForShare,
+		"SkipLocked":     (*SelectBuilder[tuser]).SkipLocked,
+		"NoWait":         (*SelectBuilder[tuser]).NoWait,
 		"ForUpdate of a union": func(b *SelectBuilder[tuser]) *SelectBuilder[tuser] {
 			o, _ := on(sqlgen.SQLite, true)
 			return b.Union(o).ForUpdate()

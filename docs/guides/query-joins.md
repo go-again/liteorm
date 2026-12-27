@@ -19,6 +19,19 @@ top, err := query.Select[Product](db).
 
 The full set: `InnerJoin(table, on, args...)`, `LeftJoin`, `RightJoin`, `FullJoin` (a build error on MySQL, which has no `FULL JOIN`), `CrossJoin(table)`, and a fully raw `Join(clause, args...)` escape hatch when you want to write the whole join clause yourself.
 
+`JoinAs(kind, alias, table, on, args...)` joins a table under another name, for a short one, or to join a table twice or with itself. The `kind` is `query.InnerJoin`, `LeftJoin`, `RightJoin`, `FullJoin` or `CrossJoin` (with `""` for `on`), and the columns of the joined table are those `Of` the alias:
+
+```go
+// everyone whose manager is in Paris
+staff, err := query.Select[Employee](db).
+	JoinAs(query.InnerJoin, "m", "employees", "m.id = employees.manager_id").
+	Filter(query.Col[string]("city").Of("m").Eq("Paris")).
+	OrderBy(query.Asc(query.Col[int64]("id").Of("employees"))).
+	All(ctx)
+```
+
+The table names in `InnerJoin` and the others are plain names, so `"employees m"` is not a table with an alias but a table of that name.
+
 `Where(frag, args...)` seen above is the raw, `AND`-joined predicate escape hatch — reach for it when a condition spans joined tables or needs SQL the typed predicates don't cover; prefer `Filter` for conditions on your own model's columns.
 
 ## Projecting columns

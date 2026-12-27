@@ -34,6 +34,20 @@ func TestLockInShareMode(t *testing.T) {
 	}
 }
 
+// A dialect without FeatNoKeyUpdate takes the lock for update in place of the weaker one.
+func TestLockNoKeyUpdate(t *testing.T) {
+	sel := Select{Projection: []string{"id"}, Table: "t", Lock: &Lock{Strength: LockNoKeyUpdate, Wait: LockNoWait}}
+	for d, want := range map[dialect.Dialect]string{
+		Postgres: `SELECT id FROM "t" FOR NO KEY UPDATE NOWAIT`,
+		MySQL:    "SELECT id FROM `t` FOR UPDATE NOWAIT",
+		MSSQL:    "SELECT id FROM [t] WITH (UPDLOCK, ROWLOCK, NOWAIT)",
+	} {
+		if got, _, err := sel.Build(d); err != nil || got != want {
+			t.Errorf("got  %s, %v\nwant %s", got, err, want)
+		}
+	}
+}
+
 // A dialect with FeatRowLockHint writes the lock after the table instead, on a
 // select and on each arm of a compound, which then needs no parentheses.
 func TestLockHint(t *testing.T) {
