@@ -140,6 +140,8 @@ The option is about what goes between Go and the database. What the server compu
 
 In `exec` and `simple_protocol` pgx goes by the Go type of an argument alone, which is wrong for many: a `[]byte` for a `TEXT` or `JSONB` column would arrive as `\x7b7d`. So LiteORM asks for the types there too when an argument is anything but a string, an integer, a `float64`, a boolean or NULL: once for each such statement on each connection, as `cache_describe` does. Two things are left. A number for a text column is stored as its digits, where the other modes return an error, and a boolean for a JSON column is an error; pass `json.RawMessage("true")`. In `simple_protocol` a statement with such an argument can't be several statements in one string, or one that takes no parameters, such as `ALTER TABLE`.
 
+**In every mode, a `[]byte` for a `citext` column or a domain over a text type is stored as hexadecimal, without an error,** since pgx doesn't know such a type. That goes for what a `driver.Valuer` or a codec returns as bytes too. Give it a `string`.
+
 What you run on the pool of `postgres.Pool` yourself is pgx's own affair: there a `[]byte` in these two modes is always a `BYTEA`. `describe_exec` isn't safe behind a pooler that shares connections by the transaction.
 
 ## MySQL
