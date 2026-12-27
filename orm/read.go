@@ -191,8 +191,13 @@ func (r *repoCore) viewBuilder(upTo scopeKind) (*builder, error) {
 		return nil, err
 	}
 	q := newSelect(r.sess, r.model)
-	if pred, ok := r.scopePredicate(s); ok {
-		q = q.Where(pred)
+	if s.SoftDelete != nil && r.scope != scopeAll {
+		// Next to a join of the caller's the column is written with its table.
+		cond := "? IS NULL"
+		if r.scope == scopeDeleted {
+			cond = "? IS NOT NULL"
+		}
+		q = q.Where(cond, query.Col[any](s.SoftDelete.Column))
 	}
 	for _, sc := range r.readScopes {
 		if sc.kind <= upTo {
@@ -294,7 +299,7 @@ func (r *repoCore) findInBatches(ctx context.Context, batchSize int, fn func(bat
 	}
 	limit, capped, offset := r.paging()
 	pkCol := s.PK.Column
-	pkExpr := r.qi(pkCol)
+	pk := query.Col[any](pkCol)
 	var cursor any
 	for {
 		n := batchSize
@@ -309,12 +314,12 @@ func (r *repoCore) findInBatches(ctx context.Context, batchSize int, fn func(bat
 			return err
 		}
 		if cursor != nil {
-			q = q.Where(pkExpr+" > ?", cursor)
+			q = q.Where("? > ?", pk, cursor)
 		} else if offset != 0 {
 			q = q.Offset(offset)
 		}
 		out := reflect.New(reflect.SliceOf(r.model))
-		if err := all(ctx, q.OrderBy(query.RawOrderTerm(pkExpr+" ASC")).Limit(n), out.Interface()); err != nil {
+		if err := all(ctx, q.OrderBy(query.Asc(pk)).Limit(n), out.Interface()); err != nil {
 			return err
 		}
 		batch := out.Elem()

@@ -12,7 +12,7 @@ For exhaustive API detail, see the reference at [pkg.go.dev/liteorm.org/orm](htt
 type Scope[T any] func(*query.SelectBuilder[T]) *query.SelectBuilder[T]
 ```
 
-Because it takes and returns the builder, a scope can add a `Where`, an `OrderBy`, a `Limit`, or anything else the builder exposes — and several scopes chain into one read. A parameterless scope is just such a function; a parameterized one is a constructor that returns a closure. The examples use the [orm guide's](orm.md) `Post` with one more field, `PublishedAt sql.NullTime` (column `published_at`):
+Because it takes and returns the builder, a scope can add a `Where`, an `OrderBy`, a `Limit`, or anything else the builder exposes — and several scopes chain into one read. With a join in it, the key of a lookup and the soft-delete filter stay those of the model's own table, whatever columns the other one has. A parameterless scope is just such a function; a parameterized one is a constructor that returns a closure. The examples use the [orm guide's](orm.md) `Post` with one more field, `PublishedAt sql.NullTime` (column `published_at`):
 
 ```go
 // A bare scope: no arguments, references only the row.

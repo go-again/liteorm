@@ -442,9 +442,6 @@ func setSoftDeleted(s *Schema, rv reflect.Value, deletedAt time.Time) {
 	scan.SetTime(fv, deletedAt)
 }
 
-// qi quotes an identifier via the session's dialect.
-func (r *repoCore) qi(col string) string { return string(r.sess.Dialect().QuoteIdent(nil, col)) }
-
 func (r *repoCore) scopePredicate(s *Schema) (string, bool) {
 	return softDeletePredicate(r.sess.Dialect(), s, r.scope, "")
 }
@@ -589,12 +586,13 @@ func (r *repoCore) get(ctx context.Context, dst any, key []any) error {
 	if err != nil {
 		return err
 	}
-	where, err := keyExprs(r.sess.Dialect(), s, key)
+	cols := s.pkColumns()
+	args, err := scan.KeyRowOf(r.sess.Dialect(), s.Type, cols, key)
 	if err != nil {
 		return err
 	}
-	for _, e := range where {
-		q = q.Where(e.SQL, e.Args...)
+	for i, col := range cols {
+		q = q.Where("? = ?", query.Col[any](col), args[i])
 	}
 	if err := first(ctx, q, dst); err != nil {
 		return err
@@ -641,7 +639,7 @@ func (r *repoCore) getMany(ctx context.Context, out any, keys []any) error {
 		if err != nil {
 			return err
 		}
-		if err := all(ctx, q.Where(inClause(r.sess.Dialect(), s.PK.Column, len(chunk)), args...), out); err != nil {
+		if err := all(ctx, q.Where(inList("?", len(chunk)), append([]any{query.Col[any](s.PK.Column)}, args...)...), out); err != nil {
 			return err
 		}
 	}
