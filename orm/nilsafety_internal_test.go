@@ -49,6 +49,23 @@ func TestAssociationNilOwnerOrTarget(t *testing.T) {
 			}
 			return a.Detach(ctx, &elPost{ID: 1})
 		}},
+		{"Detach nothing from nil owner", "nil *orm.elAuthor", func(s *recordSession) error {
+			a, err := AssociationOf[elAuthor, elPost](s, nil, "Posts")
+			if err != nil {
+				return err
+			}
+			return a.Detach(ctx)
+		}},
+		{"Attach nothing to nil owner with the function", "nil *orm.elAuthor", func(s *recordSession) error {
+			return Attach[elAuthor, elTag](ctx, s, nil, "Tags")
+		}},
+		{"Attach nothing to nil owner", "nil *orm.elAuthor", func(s *recordSession) error {
+			a, err := AssociationOf[elAuthor, elTag](s, nil, "Tags")
+			if err != nil {
+				return err
+			}
+			return a.Attach(ctx)
+		}},
 		{"Delete nil target", "target 0 is a nil *orm.elPost", func(s *recordSession) error {
 			a, err := AssociationOf[elAuthor, elPost](s, owner, "Posts")
 			if err != nil {

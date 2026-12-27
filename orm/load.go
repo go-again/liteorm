@@ -305,10 +305,13 @@ func attach(ctx context.Context, sess liteorm.Session, field string, ends linkEn
 	if err != nil {
 		return err
 	}
+	op := "Attach on " + ends.p.Name() + "." + field
+	if !ends.owner.IsValid() {
+		return nilOwner(op, ends.p)
+	}
 	if len(ends.targets) == 0 {
 		return nil
 	}
-	op := "Attach on " + ends.p.Name() + "." + field
 	ownerKey, err := linkOwnerKey(op, okField, ends.p, ends.owner)
 	if err != nil {
 		return err

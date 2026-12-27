@@ -354,6 +354,9 @@ func (a *associationCore) structs(targets any) []reflect.Value {
 // link links targets to the owner for op. For has-many and has-one, where picks the
 // target rows it writes, besides their keys.
 func (a *associationCore) link(ctx context.Context, op string, targets []reflect.Value, where ...sqlgen.Expr) error {
+	if !a.owner.IsValid() {
+		return nilOwner(a.on(op), a.ps.Type)
+	}
 	if len(targets) == 0 {
 		return nil
 	}
@@ -422,11 +425,8 @@ func (a *Association[P, C]) Detach(ctx context.Context, targets ...*C) error {
 }
 
 func (a *associationCore) detach(ctx context.Context, targets []reflect.Value) error {
-	if len(targets) == 0 {
-		return nil
-	}
 	ownerKey, err := a.ownerKeyVal("Detach")
-	if err != nil {
+	if err != nil || len(targets) == 0 {
 		return err
 	}
 	if a.rel.Kind == RelManyToMany {
