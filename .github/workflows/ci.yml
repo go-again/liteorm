@@ -188,7 +188,7 @@ jobs:
           --health-cmd "pg_isready -U postgres"
           --health-interval 5s --health-timeout 5s --health-retries 20
       mysql:
-        image: mysql:8
+        image: mysql:9
         env:
           MYSQL_ROOT_PASSWORD: pw
           MYSQL_DATABASE: liteorm
@@ -237,10 +237,10 @@ jobs:
       - name: orm suite (SQL Server)
         run: cd conformance && LITEORM_DIALECT=mssql go test -count=1 -timeout 10m ./ormsuite/
 
-  # The conformance and orm suites on the oldest MySQL and MariaDB servers that
-  # docs/reference/backends.md says are supported.
-  conformance-oldest:
-    name: conformance (oldest MySQL / MariaDB)
+  # The conformance and orm suites on older servers: the oldest MySQL and MariaDB
+  # that docs/reference/backends.md says are supported, and MySQL 8.4 (LTS).
+  conformance-older:
+    name: conformance (MySQL 8.0 / MySQL 8.4 / MariaDB 10.11)
     runs-on: ubuntu-latest
     services:
       mysql:
@@ -249,6 +249,15 @@ jobs:
           MYSQL_ROOT_PASSWORD: pw
           MYSQL_DATABASE: liteorm
         ports: ['3306:3306']
+        options: >-
+          --health-cmd "mysqladmin ping -h localhost -ppw"
+          --health-interval 5s --health-timeout 5s --health-retries 30
+      mysql84:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: pw
+          MYSQL_DATABASE: liteorm
+        ports: ['3308:3306']
         options: >-
           --health-cmd "mysqladmin ping -h localhost -ppw"
           --health-interval 5s --health-timeout 5s --health-retries 30
@@ -267,9 +276,18 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - uses: ./.github/actions/setup
-      - name: live conformance
+      - name: live conformance (MySQL 8.0, MariaDB)
         run: cd conformance && go test -count=1 -timeout 12m ./...
-      - name: orm suite (MySQL)
+      - name: orm suite (MySQL 8.0)
         run: cd conformance && LITEORM_DIALECT=mysql go test -count=1 -timeout 10m ./ormsuite/
       - name: orm suite (MariaDB)
         run: cd conformance && LITEORM_DIALECT=mariadb go test -count=1 -timeout 10m ./ormsuite/
+      - name: live conformance (MySQL 8.4)
+        env:
+          LITEORM_MYSQL_DSN: root:pw@tcp(localhost:3308)/liteorm?parseTime=true
+          LITEORM_MARIADB_DSN: ''
+        run: cd conformance && go test -count=1 -timeout 12m ./...
+      - name: orm suite (MySQL 8.4)
+        env:
+          LITEORM_MYSQL_DSN: root:pw@tcp(localhost:3308)/liteorm?parseTime=true
+        run: cd conformance && LITEORM_DIALECT=mysql go test -count=1 -timeout 10m ./ormsuite/

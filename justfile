@@ -224,7 +224,7 @@ db-up:
     docker info >/dev/null 2>&1 || { echo "Docker daemon not reachable — start Docker first."; exit 1; }
     docker rm -f liteorm-pg liteorm-mysql liteorm-mariadb liteorm-mssql >/dev/null 2>&1 || true
     docker run -d --name liteorm-pg -e POSTGRES_PASSWORD=pw -e POSTGRES_DB=liteorm -p {{ pg_port }}:5432 postgres:16 >/dev/null
-    docker run -d --name liteorm-mysql -e MYSQL_ROOT_PASSWORD=pw -e MYSQL_DATABASE=liteorm -p {{ mysql_port }}:3306 mysql:8 >/dev/null
+    docker run -d --name liteorm-mysql -e MYSQL_ROOT_PASSWORD=pw -e MYSQL_DATABASE=liteorm -p {{ mysql_port }}:3306 mysql:9 >/dev/null
     docker run -d --name liteorm-mariadb -e MARIADB_ROOT_PASSWORD=pw -e MARIADB_DATABASE=liteorm -p {{ mariadb_port }}:3306 mariadb:11 >/dev/null
     docker run -d --name liteorm-mssql -e 'ACCEPT_EULA=1' -e 'MSSQL_SA_PASSWORD=Password123!' -p {{ mssql_port }}:1433 mcr.microsoft.com/azure-sql-edge:latest >/dev/null
     echo "waiting for databases..."
