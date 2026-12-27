@@ -369,9 +369,14 @@ func holdsUUID(f *Field) bool {
 	return f.Codec == "" && (strings.EqualFold(t, "uuid") || strings.EqualFold(t, "uniqueidentifier"))
 }
 
+// uuidBytes is the key of a UUID held as its 16 bytes. Their order is that of the server, or
+// of its driver, so they aren't compared with a text.
+type uuidBytes string
+
 // uuidKey is relationKey for the values of a UUID column. The server compares them whatever
 // the letter case of their text, and a type that binds one as 16 bytes, in an order of its
-// own, has a text too: both make the key of the text in lower case.
+// own, has a text too: both make the key of the text in lower case. Bytes without a text,
+// as a []byte holds them, make a uuidBytes.
 func uuidKey(v reflect.Value) (any, error) {
 	k, err := relationKey(v)
 	id, ok := k.(string)
@@ -382,13 +387,15 @@ func uuidKey(v reflect.Value) (any, error) {
 		for v.Kind() == reflect.Pointer || v.Kind() == reflect.Interface {
 			v = v.Elem()
 		}
-		if m, ok := reflect.TypeAssert[encoding.TextMarshaler](v); ok {
-			text, err := m.MarshalText()
-			if err != nil {
-				return nil, err
-			}
-			id = string(text)
+		m, ok := reflect.TypeAssert[encoding.TextMarshaler](v)
+		if !ok {
+			return uuidBytes(id), nil
 		}
+		text, err := m.MarshalText()
+		if err != nil {
+			return nil, err
+		}
+		id = string(text)
 	}
 	if len(id) == 36 {
 		id = strings.ToLower(id)

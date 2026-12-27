@@ -97,7 +97,7 @@ func TestUUIDKey(t *testing.T) {
 		"16 bytes":    {reflect.ValueOf(binary), id},
 		"*byteID":     {reflect.ValueOf(&binary), id},
 		"nil *byteID": {reflect.ValueOf((*byteID)(nil)), nil},
-		"[]byte":      {reflect.ValueOf([]byte("0123456789abcdeF")), "0123456789abcdeF"},
+		"[]byte":      {reflect.ValueOf([]byte("0123456789abcdeF")), uuidBytes("0123456789abcdeF")},
 		"other text":  {reflect.ValueOf("A"), "A"},
 	} {
 		if got, err := uuidKey(c.in); err != nil || got != c.want {

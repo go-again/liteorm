@@ -423,7 +423,7 @@ func TestAssignKey(t *testing.T) {
 		{fkString("u"), new(string), "u"},
 	} {
 		dst := reflect.ValueOf(c.dst).Elem()
-		if err := assignKey(dst, reflect.ValueOf(c.key)); err != nil {
+		if err := assignKey(dst, reflect.ValueOf(c.key), false); err != nil {
 			t.Errorf("%T into %s: %v", c.key, dst.Type(), err)
 		} else if !reflect.DeepEqual(dst.Interface(), c.want) {
 			t.Errorf("%T into %s = %#v, want %#v", c.key, dst.Type(), dst.Interface(), c.want)
@@ -439,7 +439,7 @@ func TestAssignKey(t *testing.T) {
 		{seven, new(struct{ A int })},
 	} {
 		dst := reflect.ValueOf(c.dst).Elem()
-		if err := assignKey(dst, reflect.ValueOf(c.key)); err == nil {
+		if err := assignKey(dst, reflect.ValueOf(c.key), false); err == nil {
 			t.Errorf("%v into %s: no error, stored %v", c.key, dst.Type(), dst.Interface())
 		}
 	}

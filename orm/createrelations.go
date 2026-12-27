@@ -264,7 +264,7 @@ func (g *graphInsert) checkRow(row *graphRow) error {
 			return nil // its zero may be no key at all
 		}
 	}
-	if err := assignKey(allocFieldByIndex(dst, fk.Index), key); err != nil {
+	if err := assignKey(allocFieldByIndex(dst, fk.Index), key, holdsUUID(fk)); err != nil {
 		return g.errf(row.path, "field %s: %w", fk.GoName, err)
 	}
 	return nil
@@ -389,7 +389,7 @@ func (g *graphInsert) setOwner(row *graphRow) error {
 	set := func(col string, v reflect.Value) error {
 		f := row.s.fieldByColumn(col)
 		g.saveKey(row.rv, f)
-		if err := assignKey(allocFieldByIndex(row.rv, f.Index), v); err != nil {
+		if err := assignKey(allocFieldByIndex(row.rv, f.Index), v, holdsUUID(f)); err != nil {
 			return g.errf(row.path, "field %s: %w", f.GoName, err)
 		}
 		return nil

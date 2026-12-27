@@ -237,7 +237,7 @@ func (a *associationCore) setTargets(op string, target reflect.Value, cols []sql
 		if f == nil {
 			continue
 		}
-		if err := assignKey(allocFieldByIndex(target, f.Index), reflect.ValueOf(c.Arg)); err != nil {
+		if err := assignKey(allocFieldByIndex(target, f.Index), reflect.ValueOf(c.Arg), holdsUUID(f)); err != nil {
 			return fmt.Errorf("orm: %s: field %s: %w", a.on(op), f.GoName, err)
 		}
 	}
@@ -261,8 +261,8 @@ func (a *associationCore) copyLink(target, row reflect.Value) {
 // assignKey stores key in dst, converting it to dst's type: a pointer gets its
 // own copy, a [sql.Scanner] scans the key's driver value, and a named or
 // other-width integer or string type takes it when it fits. Any other type is
-// an error.
-func assignKey(dst, key reflect.Value) error {
+// an error. uuid says that dst is a field of a UUID column, whose text isn't its bytes.
+func assignKey(dst, key reflect.Value, uuid bool) error {
 	if key.Type().AssignableTo(dst.Type()) {
 		dst.Set(key)
 		return nil
@@ -285,25 +285,35 @@ func assignKey(dst, key reflect.Value) error {
 		return nil
 	}
 	v := reflect.ValueOf(val)
+	isBytes := dst.Kind() == reflect.Slice && dst.Type().Elem().Kind() == reflect.Uint8
 	switch {
 	case dst.Kind() == reflect.Pointer:
 		p := reflect.New(dst.Type().Elem())
-		if err := assignKey(p.Elem(), key); err != nil {
+		if err := assignKey(p.Elem(), key, uuid); err != nil {
 			return err
 		}
 		dst.Set(p)
+	case uuid && isBytes != holdsBytes(key):
+		return mismatch()
 	case v.CanInt() && dst.CanInt() && !dst.OverflowInt(v.Int()):
 		dst.SetInt(v.Int())
 	case v.CanInt() && dst.CanUint() && v.Int() >= 0 && !dst.OverflowUint(uint64(v.Int())):
 		dst.SetUint(uint64(v.Int()))
 	case v.Kind() == dst.Kind() && !v.CanInt() && v.CanConvert(dst.Type()):
 		dst.Set(v.Convert(dst.Type()))
-	case v.Kind() == reflect.String && dst.Kind() == reflect.Slice && dst.Type().Elem().Kind() == reflect.Uint8:
+	case v.Kind() == reflect.String && isBytes:
 		dst.SetBytes([]byte(v.String()))
 	default:
 		return mismatch()
 	}
 	return nil
+}
+
+// holdsBytes reports whether key, of a UUID column, is the bytes of the id and not its text.
+func holdsBytes(key reflect.Value) bool {
+	k, _ := uuidKey(key)
+	_, ok := k.(uuidBytes)
+	return ok
 }
 
 // detachSet is the SET list that breaks the owner link: null the foreign key. For
