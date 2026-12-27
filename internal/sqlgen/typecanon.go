@@ -43,15 +43,18 @@ func (d mysqlDialect) CanonicalColumnType(raw string) (string, bool) {
 	return c + "(" + precision + ")", true
 }
 
-// UnsignedBigInt reports whether sqlType is a BIGINT without a sign: one that is UNSIGNED or
-// ZEROFILL, which implies it, or a SERIAL.
-func (mysqlDialect) UnsignedBigInt(sqlType string) bool {
+// UnsignedKind reports a BIGINT without a sign: one that is UNSIGNED or ZEROFILL, which
+// implies it, or a SERIAL. And it reports a BIT with a length: the driver binds the bytes it
+// reads from one as a string, whose number is that of its digits.
+func (mysqlDialect) UnsignedKind(sqlType string) typedarg.Kind {
 	name, rest := cutWord(sqlType)
 	switch {
 	case strings.EqualFold(name, "serial"):
-		return true
+		return typedarg.Unsigned
+	case strings.EqualFold(name, "bit") && strings.HasPrefix(rest, "("):
+		return typedarg.Bits
 	case !strings.EqualFold(name, "bigint") && !strings.EqualFold(name, "int8"):
-		return false
+		return typedarg.None
 	}
 	if strings.HasPrefix(rest, "(") {
 		_, rest, _ = strings.Cut(rest, ")")
@@ -59,9 +62,9 @@ func (mysqlDialect) UnsignedBigInt(sqlType string) bool {
 	for { // SIGNED may be written too, and means nothing beside one of the others
 		switch name, rest = cutWord(rest); {
 		case strings.EqualFold(name, "unsigned"), strings.EqualFold(name, "zerofill"):
-			return true
+			return typedarg.Unsigned
 		case !strings.EqualFold(name, "signed"):
-			return false
+			return typedarg.None
 		}
 	}
 }

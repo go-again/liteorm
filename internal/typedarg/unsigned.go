@@ -17,6 +17,22 @@ func markUnsigned(v any) any {
 	return dv
 }
 
+// markBits returns the number whose big-endian bytes v holds, marked Unsigned.
+func markBits(v any) any {
+	b, ok := v.([]byte)
+	if rv := reflect.ValueOf(v); !ok && rv.Kind() == reflect.Slice && rv.Type().Elem().Kind() == reflect.Uint8 {
+		b = rv.Bytes()
+	}
+	if len(b) == 0 || len(b) > 8 {
+		return v
+	}
+	var n uint64
+	for _, c := range b {
+		n = n<<8 | uint64(c)
+	}
+	return Arg{Kind: Unsigned, V: n}
+}
+
 // AboveInt64 returns the number v is, as markUnsigned reads it, when it is one above
 // math.MaxInt64.
 func AboveInt64(v any) (n uint64, ok bool) {

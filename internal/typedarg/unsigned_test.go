@@ -1,6 +1,7 @@
 package typedarg
 
 import (
+	"bytes"
 	"database/sql"
 	"database/sql/driver"
 	"errors"
@@ -54,6 +55,24 @@ func TestMark_Unsigned(t *testing.T) {
 		calls = 0
 		if got := Mark(Unsigned, serial{v: v, calls: &calls}); got != v || calls != 1 {
 			t.Errorf("a Valuer of %v became %#v after %d calls of Value, want its value after one", v, got, calls)
+		}
+	}
+}
+
+// TestMark_Bits: the bytes of up to 64 bits are marked as the number they are.
+func TestMark_Bits(t *testing.T) {
+	type raw []byte
+	for _, c := range []struct {
+		v    any
+		want uint64
+	}{{[]byte{0x31}, 0x31}, {raw{0x0a, 0xbc}, 0xabc}, {bytes.Repeat([]byte{0xff}, 8), math.MaxUint64}, {make([]byte, 3), 0}} {
+		if got, want := Mark(Bits, c.v), (Arg{Kind: Unsigned, V: c.want}); got != want {
+			t.Errorf("%#v became %#v, want %#v", c.v, got, want)
+		}
+	}
+	for _, v := range []any{nil, []byte(nil), []byte{}, make([]byte, 9), "1", true, int64(5), uint64(5)} {
+		if got := Mark(Bits, v); !reflect.DeepEqual(got, v) {
+			t.Errorf("%#v became %#v", v, got)
 		}
 	}
 }

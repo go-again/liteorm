@@ -104,7 +104,7 @@ func TestRoleString(t *testing.T) {
 }
 
 func TestKindString(t *testing.T) {
-	for k, want := range map[Kind]string{None: "none", DateTime: "datetime", VarChar: "varchar", Date: "date", TimeOfDay: "time", Instant: "instant", Unsigned: "unsigned", Kind(9): "Kind(9)"} {
+	for k, want := range map[Kind]string{None: "none", DateTime: "datetime", VarChar: "varchar", Date: "date", TimeOfDay: "time", Instant: "instant", Unsigned: "unsigned", Bits: "bits", Kind(99): "Kind(99)"} {
 		if k.String() != want {
 			t.Errorf("Kind(%d) = %q, want %q", uint8(k), k, want)
 		}

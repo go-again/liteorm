@@ -103,10 +103,16 @@ func (m Model) tag(f Field) string {
 // to, a TIME column can't be compared with and an index on a VARCHAR column may not
 // serve; or, for a DATETIMEOFFSET column in a database with a location, without its
 // offset. So does a BIGINT UNSIGNED column of MySQL, since a number above math.MaxInt64 is
-// refused for any column that isn't declared as one.
+// refused for any column that isn't declared as one, and a BIT column of more bits than one,
+// whose bytes the server compares with it as text.
 func declaredType(d dialect.Dialect, sqlType string) string {
-	if unsignedBigInt(d, sqlType) {
+	switch unsignedKind(d, sqlType) {
+	case typedarg.Unsigned:
 		return "bigint unsigned"
+	case typedarg.Bits:
+		if columnGoType(d, sqlType) == "[]byte" {
+			return strings.ToLower(sqlType)
+		}
 	}
 	if argKind(d, sqlType) == typedarg.None {
 		return ""
@@ -131,10 +137,12 @@ func argKind(d dialect.Dialect, sqlType string) typedarg.Kind {
 	return typedarg.None
 }
 
-// unsignedBigInt reports whether sqlType is d's type of 64-bit integers without a sign.
-func unsignedBigInt(d dialect.Dialect, sqlType string) bool {
-	u, ok := d.(typedarg.UnsignedTyper)
-	return ok && u.UnsignedBigInt(sqlType)
+// unsignedKind returns the kind of a sqlType column on a d with types of unsigned integers.
+func unsignedKind(d dialect.Dialect, sqlType string) typedarg.Kind {
+	if u, ok := d.(typedarg.UnsignedTyper); ok {
+		return u.UnsignedKind(sqlType)
+	}
+	return typedarg.None
 }
 
 // FromType derives a Model from an existing Go struct via reflection and the
@@ -311,7 +319,8 @@ func typeExpr(t reflect.Type, m *Model) (string, bool) {
 // declares that type (orm:"at,type:datetime", orm:"code,pk,type:varchar(20)"),
 // so its values are bound as the column's type and compare equal to what is
 // stored. On MySQL and MariaDB that of a BIGINT UNSIGNED column does, so that it
-// takes every number the column holds.
+// takes every number the column holds, and that of a BIT(12) column, so that its bytes are
+// compared as the bits they are.
 func FromDB(ctx context.Context, sess liteorm.Session, tables ...string) ([]Model, error) {
 	out := make([]Model, 0, len(tables))
 	var modelNames Idents
@@ -372,7 +381,7 @@ func FromDB(ctx context.Context, sess liteorm.Session, tables ...string) ([]Mode
 func columnGoType(d dialect.Dialect, sqlType string) string {
 	name, mod, _ := strings.Cut(strings.ToLower(sqlType), "(")
 	switch name = strings.TrimSpace(name); {
-	case unsignedBigInt(d, sqlType), name == "bigint" && strings.HasSuffix(mod, "unsigned"), name == "bigint unsigned":
+	case unsignedKind(d, sqlType) == typedarg.Unsigned, name == "bigint" && strings.HasSuffix(mod, "unsigned"), name == "bigint unsigned":
 		return "uint64"
 	case name == "year" && d.Features().Has(dialect.FeatOnDuplicateKey):
 		return "int64" // the year 0000 reads as 0, and MySQL takes a text of 0 for 2000

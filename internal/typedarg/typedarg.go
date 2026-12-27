@@ -41,6 +41,9 @@ const (
 	// Unsigned is a column of 64-bit integers without a sign (BIGINT UNSIGNED), which
 	// holds the numbers above math.MaxInt64 that no other integer column does.
 	Unsigned
+	// Bits is a column of more bits than one (BIT(12)), which a driver may read as bytes
+	// that the server then compares with the column as text.
+	Bits
 )
 
 // String returns the kind's token, such as "none", "datetime" or "varchar".
@@ -64,6 +67,8 @@ func (k Kind) String() string {
 		return "nvarchar"
 	case Unsigned:
 		return "unsigned"
+	case Bits:
+		return "bits"
 	}
 	return "Kind(" + strconv.Itoa(int(k)) + ")"
 }
@@ -108,12 +113,13 @@ type Typer interface {
 }
 
 // UnsignedTyper is implemented by a dialect that has a type of 64-bit integers without a
-// sign. Of the arguments of such a dialect, which need not be a Typer, only those are
-// marked that such a column alone can hold.
+// sign. Of the arguments of such a dialect, which need not be a Typer, only the numbers are
+// marked that such a column alone can hold, and the bytes for a column of bits.
 type UnsignedTyper interface {
-	// UnsignedBigInt reports whether a column declared with sqlType, a column type as
-	// written in a model's tag or reported by the catalog, is of that type.
-	UnsignedBigInt(sqlType string) bool
+	// UnsignedKind returns Unsigned for a column declared with sqlType, a column type as
+	// written in a model's tag or reported by the catalog, that is of that type, Bits for
+	// one of bits, and None for any other.
+	UnsignedKind(sqlType string) Kind
 }
 
 // Arg is an argument with its marks. As a driver.Valuer it yields the value
@@ -138,9 +144,11 @@ func (a Arg) Value() (driver.Value, error) {
 
 // Mark returns v marked with k. A value the kind says nothing about is returned
 // as it is: one whose Value method fails, and one that does not bind as a string
-// (VarChar), a number above math.MaxInt64 (Unsigned) or a time (the other kinds). So is a NULL, but that of a Binary column
-// becomes a nil []byte, which needs no mark: a NULL of the column's own type. Nor do the
-// bytes for an NVarChar column, which become the string they are the text of.
+// (VarChar), a number above math.MaxInt64 (Unsigned), up to eight bytes (Bits) or a time
+// (the other kinds). So is a NULL, but that of a Binary column becomes a nil []byte, which
+// needs no mark: a NULL of the column's own type. Nor do the bytes for an NVarChar column,
+// which become the string they are the text of. The bytes for a Bits column become the
+// number they are, marked Unsigned.
 func Mark(k Kind, v any) any {
 	if k == None {
 		return v
@@ -148,8 +156,11 @@ func Mark(k Kind, v any) any {
 	if b, ok := v.([]byte); ok && k == Binary {
 		return b
 	}
-	if k == Unsigned {
+	switch k {
+	case Unsigned:
 		return markUnsigned(v)
+	case Bits:
+		return markBits(v)
 	}
 	dv, err := driver.DefaultParameterConverter.ConvertValue(v)
 	if err != nil {
