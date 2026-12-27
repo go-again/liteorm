@@ -343,7 +343,7 @@ func fieldOrZero(v reflect.Value, index []int) reflect.Value {
 
 // isZeroStamp reports whether fv, a time or integer field, holds no stamp yet.
 func isZeroStamp(fv reflect.Value) bool {
-	if scan.HoldsTime(fv.Type()) {
+	if stampKindOf(fv.Type()) == stampTime {
 		return scan.IsZeroTime(fv)
 	}
 	return fv.IsZero()

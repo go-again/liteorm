@@ -1748,6 +1748,8 @@ func TestPortSourceAutoTimeOfOwnType(t *testing.T) {
 		"type Moment time.Time\n\ntype Instant = Moment\n\n" +
 		"type LocalTime time.Time\n\nfunc (l LocalTime) Value() (driver.Value, error) { return time.Time(l), nil }\n\n" +
 		"type Epoch time.Time\n\nfunc (Epoch) GormDataType() string { return \"int\" }\n\n" +
+		"type Boxed struct{ time.Time }\n\nfunc (b *Boxed) Scan(v any) error { return nil }\n\nfunc (b Boxed) Value() (driver.Value, error) { return b.Time, nil }\n\n" +
+		"type Gamma struct {\n\tID int64\n\tCreatedAt Boxed\n\tUpdatedAt *Boxed\n}\n\n" +
 		"type Alpha struct {\n\tID int64\n\tCreatedAt Instant\n\tUpdatedAt *LocalTime `gorm:\"index\"`\n}\n\n" +
 		"type Beta struct {\n\tID int64\n\tCreatedAt Epoch\n\tUpdatedAt clock.Time\n}\n"
 	alpha, out := portedTags(t, src, "Alpha")
@@ -1760,6 +1762,9 @@ func TestPortSourceAutoTimeOfOwnType(t *testing.T) {
 	if beta, _ := portedTags(t, src, "Beta"); beta["CreatedAt"] != "" || beta["UpdatedAt"] != "" {
 		t.Errorf("Beta gained tags %v, want none of a type that may be no time\n%s", beta, out)
 	}
+	if gamma, _ := portedTags(t, src, "Gamma"); gamma["CreatedAt"] != `orm:"created_at,autocreatetime"` || gamma["UpdatedAt"] != `orm:"updated_at,autoupdatetime"` {
+		t.Errorf("Gamma has the tags %v, want the stamps of a struct around a time", gamma)
+	}
 	_, notes, err := PortSource([]byte(src))
 	if err != nil {
 		t.Fatal(err)
@@ -1771,6 +1776,8 @@ func TestPortSourceAutoTimeOfOwnType(t *testing.T) {
 		}
 	}
 	want := []string{
+		"CreatedAt: gained autocreatetime, because Boxed is a time; gorm doesn't stamp it if the Value of a zero Boxed is neither NULL, a time nor an integer, so remove the option if that is the case",
+		"UpdatedAt: gained autoupdatetime, because Boxed is a time; gorm doesn't stamp it if the Value of a zero Boxed is neither NULL, a time nor an integer, so remove the option if that is the case",
 		"UpdatedAt: gained autoupdatetime, because LocalTime is a time; gorm doesn't stamp it if the Value of a zero LocalTime is neither NULL, a time nor an integer, so remove the option if that is the case",
 		"CreatedAt: gorm stamps it if the GormDataType of Epoch is \"time\", \"int\" or \"uint\"; add autocreatetime if so",
 		"UpdatedAt: gorm stamps it if clock.Time is a time, which this source doesn't show; add autoupdatetime if so",

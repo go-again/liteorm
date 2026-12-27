@@ -14,8 +14,8 @@ import (
 	"liteorm.org/query"
 )
 
-// TestGeneratedColumnTypes: the field that FromDB derives for a column has a type that writes
-// and reads every value of it, at the ends of its range too.
+// TestGeneratedColumnTypes: the field that FromDB derives for a column has a type that holds
+// its values, written and read back.
 func TestGeneratedColumnTypes(t *testing.T) {
 	ctx := t.Context()
 	type column struct {

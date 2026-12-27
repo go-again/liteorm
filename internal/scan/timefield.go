@@ -26,11 +26,25 @@ func HoldsNoTime(t reflect.Type) bool {
 	return t.Kind() == reflect.Pointer || !timeType.ConvertibleTo(t)
 }
 
-// SetTime sets fv, a field of a type for which HoldsTime is true, to at.
+// WrapsTime reports whether t, or what it points to, is a struct with an embedded time.Time
+// alone that has a Scan method, and so is a column and no relation. SetTime and IsZeroTime
+// take a field of it as well.
+func WrapsTime(t reflect.Type) bool {
+	if t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	return t.Kind() == reflect.Struct && t.NumField() == 1 && t.Field(0).Anonymous && t.Field(0).Type == timeType &&
+		reflect.PointerTo(t).Implements(scannerType)
+}
+
+// SetTime sets fv, a field of a type for which HoldsTime or WrapsTime is true, to at.
 func SetTime(fv reflect.Value, at time.Time) {
 	if fv.Kind() == reflect.Pointer {
 		fv.Set(reflect.New(fv.Type().Elem()))
 		fv = fv.Elem()
+	}
+	if WrapsTime(fv.Type()) {
+		fv = fv.Field(0)
 	}
 	for _, v := range []any{at, sql.NullTime{Time: at, Valid: true}, sql.Null[time.Time]{V: at, Valid: true}} {
 		if rv := reflect.ValueOf(v); rv.CanConvert(fv.Type()) {
@@ -40,12 +54,14 @@ func SetTime(fv reflect.Value, at time.Time) {
 	}
 }
 
-// IsZeroTime reports whether fv, a field of a type for which HoldsTime is true, holds no
-// time: a nil pointer, a NULL or the zero time.
+// IsZeroTime reports whether fv, a field of a type for which HoldsTime or WrapsTime is
+// true, holds no time: a nil pointer, a NULL or the zero time.
 func IsZeroTime(fv reflect.Value) bool {
 	switch {
 	case fv.Kind() == reflect.Pointer:
 		return fv.IsNil()
+	case WrapsTime(fv.Type()):
+		return IsZeroTime(fv.Field(0))
 	case fv.CanConvert(timeForms[1]):
 		return !fv.Convert(timeForms[1]).Interface().(sql.NullTime).Valid
 	case fv.CanConvert(timeForms[2]):
@@ -90,12 +106,12 @@ func keepsCreateTime(sf reflect.StructField) bool {
 }
 
 // StampedByName reports whether a CreatedAt or UpdatedAt field of type t is a time that a
-// naming strategy stamps by the field's name: t is one of the types of HoldsTime, and has no
+// naming strategy stamps by the field's name: t is a type of HoldsTime or WrapsTime, and has no
 // GormDataType method that says it is something else than a time or an integer, such as a
 // date. What its Value method returns doesn't matter: a type that stores its time as
 // milliseconds or as text is stamped as well.
 func StampedByName(t reflect.Type) bool {
-	if !HoldsTime(t) {
+	if !HoldsTime(t) && !WrapsTime(t) {
 		return false
 	}
 	says, ok := gormDataType(t)

@@ -3,6 +3,7 @@ package conformance_test
 import (
 	"context"
 	"database/sql/driver"
+	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -186,6 +187,73 @@ func TestStampOwnTimeTypesByName(t *testing.T) {
 				t.Fatal(err)
 			}
 			check("Update", row.ID, start, "2031-02-04")
+		})
+	}
+}
+
+// otBoxed is a struct around a time, stored as the time.
+type otBoxed struct{ time.Time }
+
+func (b otBoxed) Value() (driver.Value, error) { return b.Time, nil }
+
+func (b *otBoxed) Scan(src any) error {
+	var ok bool
+	if b.Time, ok = src.(time.Time); !ok {
+		return fmt.Errorf("a boxed time is a time, not %T", src)
+	}
+	return nil
+}
+
+type otWrapped struct {
+	ID        int64
+	Name      string `orm:"name,size:20,uniqueindex:ux_ot_wrapped"`
+	CreatedAt otBoxed
+	UpdatedAt *otBoxed
+	Checked   otBoxed `orm:"checked,autoupdatetime"`
+}
+
+func (otWrapped) TableName() string { return "ot_wrapped" }
+
+// TestStampWrappedTime: a struct around a time is stamped like the time, by its name under
+// GormNaming and by its option.
+func TestStampWrappedTime(t *testing.T) {
+	ctx := t.Context()
+	useGormNaming(t)
+	for _, b := range liveBackends(t) {
+		t.Run(string(b.id), func(t *testing.T) {
+			dropTables(t, b.db, "ot_wrapped")
+			t.Cleanup(func() { dropTables(t, b.db, "ot_wrapped") })
+			now := time.Date(2031, 2, 3, 4, 5, 6, 0, time.UTC)
+			db := liteorm.New(b.db.Querier(), b.db.Dialect(), liteorm.WithClock(func() time.Time { return now }))
+			for range 2 {
+				if err := orm.AutoMigrate[otWrapped](ctx, db); err != nil {
+					t.Fatal(err)
+				}
+			}
+			rows := orm.NewRepo[otWrapped](db)
+			check := func(step, name string, created, updated time.Time) {
+				t.Helper()
+				got, err := rows.Where("name = ?", name).First(ctx)
+				if err != nil || !got.CreatedAt.Equal(created) || got.UpdatedAt == nil || !got.UpdatedAt.Equal(updated) || !got.Checked.Equal(updated) {
+					t.Errorf("%s: %+v, %v; want created %v, updated %v", step, got, err, created, updated)
+				}
+			}
+			start, early := now, now.Add(-time.Hour)
+			one := &otWrapped{Name: "one"}
+			if err := errors.Join(rows.Create(ctx, one), rows.Create(ctx, &otWrapped{Name: "kept", CreatedAt: otBoxed{early}})); err != nil {
+				t.Fatal(err)
+			}
+			check("Create", "one", start, start)
+			check("Create of a set time", "kept", early, start)
+			now = now.Add(24 * time.Hour)
+			if err := rows.Update(ctx, one); err != nil {
+				t.Fatal(err)
+			}
+			check("Update", "one", start, now)
+			if err := rows.Upsert(ctx, &otWrapped{Name: "kept"}, query.OnConflict("name")); err != nil {
+				t.Fatal(err)
+			}
+			check("Upsert", "kept", early, now)
 		})
 	}
 }

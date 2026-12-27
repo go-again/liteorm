@@ -691,9 +691,10 @@ const (
 )
 
 // stampKindOf returns how a field of type t holds a stamp: a time type, also one of the
-// model's own (see scan.HoldsTime), an integer or a pointer to one, or neither.
+// model's own (see scan.HoldsTime and scan.WrapsTime), an integer or a pointer to one, or
+// neither.
 func stampKindOf(t reflect.Type) stampKind {
-	if scan.HoldsTime(t) {
+	if scan.HoldsTime(t) || scan.WrapsTime(t) {
 		return stampTime
 	}
 	if t.Kind() == reflect.Pointer {

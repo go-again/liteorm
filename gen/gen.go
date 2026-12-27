@@ -348,8 +348,8 @@ func FromDB(ctx context.Context, sess liteorm.Session, tables ...string) ([]Mode
 	return out, nil
 }
 
-// columnGoType returns the Go type of a field that reads and writes every value of a column of
-// the type that d's catalog calls sqlType. It is SQLToGo's, but where the same name stands for
+// columnGoType returns the Go type of a field that holds every value of a column of the type
+// that d's catalog calls sqlType. It is SQLToGo's, but where the same name stands for
 // something else on d, or its values don't fit.
 func columnGoType(d dialect.Dialect, sqlType string) string {
 	name, mod, _ := strings.Cut(strings.ToLower(sqlType), "(")

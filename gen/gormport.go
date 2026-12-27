@@ -447,8 +447,9 @@ func addGormTag(tag *ast.BasicLit, content string) string {
 }
 
 // isTimeType reports whether t is time.Time, sql.NullTime, a type defined over one of them
-// in the ported source or a pointer to one, through local type aliases. A type with a
-// GormDataType method isn't: its method says what it is.
+// in the ported source, a struct around a time.Time that converts itself or a pointer to
+// one, through local type aliases. A type with a GormDataType method isn't: its method says
+// what it is.
 func (d *typeDecls) isTimeType(t ast.Expr) bool {
 	for range len(d.aliases) + len(d.others) + 2 { // a type defined by itself doesn't compile, but parses
 		switch x := t.(type) {
@@ -459,8 +460,11 @@ func (d *typeDecls) isTimeType(t ast.Expr) bool {
 			if !ok {
 				target, ok = d.others[x.Name]
 			}
-			if !ok || d.dataTypes[x.Name] {
+			if d.dataTypes[x.Name] {
 				return false
+			}
+			if !ok {
+				return d.converts[x.Name] && wrapsTime(d.structs[x.Name])
 			}
 			t = target
 		case *ast.SelectorExpr:
@@ -471,6 +475,15 @@ func (d *typeDecls) isTimeType(t ast.Expr) bool {
 		}
 	}
 	return false
+}
+
+// wrapsTime reports whether ts, nil for none, is a struct with an embedded time.Time alone.
+func wrapsTime(ts *ast.TypeSpec) bool {
+	if ts == nil {
+		return false
+	}
+	st, ok := ts.Type.(*ast.StructType)
+	return ok && st.Fields.NumFields() == 1 && len(st.Fields.List[0].Names) == 0 && types.ExprString(st.Fields.List[0].Type) == "time.Time"
 }
 
 // unseenStampNote returns a note on a CreatedAt or UpdatedAt field that gorm stamps if its

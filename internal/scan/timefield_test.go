@@ -58,6 +58,8 @@ func TestTimeFields(t *testing.T) {
 		{reflect.TypeFor[any](), false, false, false},
 		{reflect.TypeFor[int64](), false, false, false},
 		{reflect.TypeFor[struct{ time.Time }](), false, false, false},
+		{reflect.TypeFor[tfBoxed](), false, false, true},
+		{reflect.TypeFor[*tfBoxed](), false, false, true},
 	} {
 		if got := HoldsTime(c.typ); got != c.holds {
 			t.Errorf("HoldsTime(%v) = %v", c.typ, got)
@@ -81,6 +83,37 @@ func TestTimeFields(t *testing.T) {
 		}
 		if v := reflect.Indirect(fv); v.CanConvert(timeType) && !v.Convert(timeType).Interface().(time.Time).Equal(at) {
 			t.Errorf("%v holds %v, want %v", c.typ, fv, at)
+		}
+	}
+}
+
+// tfBoxed is a struct around a time that reads itself.
+type tfBoxed struct{ time.Time }
+
+func (b *tfBoxed) Scan(any) error { return nil }
+
+// TestWrapsTime: a time goes into a struct that embeds one and has a Scan method.
+func TestWrapsTime(t *testing.T) {
+	at := time.Date(2030, 1, 2, 3, 4, 5, 0, time.UTC)
+	var row struct {
+		Plain   tfBoxed
+		Pointer *tfBoxed
+	}
+	for i := range 2 {
+		fv := reflect.ValueOf(&row).Elem().Field(i)
+		if !WrapsTime(fv.Type()) || !IsZeroTime(fv) {
+			t.Errorf("%v: WrapsTime = %v, IsZeroTime = %v; want true", fv.Type(), WrapsTime(fv.Type()), IsZeroTime(fv))
+		}
+		if SetTime(fv, at); IsZeroTime(fv) {
+			t.Errorf("%v holds no time after SetTime", fv.Type())
+		}
+	}
+	if !row.Plain.Equal(at) || !row.Pointer.Equal(at) {
+		t.Errorf("the fields hold %v and %v, want %v", row.Plain, row.Pointer, at)
+	}
+	for _, typ := range []reflect.Type{reflect.TypeFor[time.Time](), reflect.TypeFor[struct{ time.Time }](), reflect.TypeFor[struct{ T tfBoxed }](), reflect.TypeFor[int]()} {
+		if WrapsTime(typ) {
+			t.Errorf("WrapsTime(%v) = true", typ)
 		}
 	}
 }
