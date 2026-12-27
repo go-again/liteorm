@@ -67,7 +67,9 @@ A `string`/`*string` field reads and writes these built-in types as Postgres's t
 
 Model fields may be `netip.Addr` (AutoMigrate: `INET`), `netip.Prefix` and `net.IPNet` (`CIDR`; it refuses host bits, so tag `type:inet` for `10.0.0.7/24`), pointers to them, or slices of them (`INET[]`), with no codec or `type:`. The zero `Addr`/`Prefix` is NULL; use `*net.IPNet` for a nullable one. `net.IP`/`net.HardwareAddr` are `BYTEA` and `time.Duration` `BIGINT` unless tagged `type:inet`/`macaddr`/`interval`. Other backends refuse the three struct types without a codec.
 
-Geometric, `bit`/`varbit` and `tsvector` columns do not scan into a string: use `pgtype.Point`, `pgtype.Bits`, `pgtype.TSVector` …, or select `col::text`.
+Slice fields get an array column of their elements' type from `AutoMigrate` (`[]string` → `TEXT[]`, `[16]byte` → `UUID`); `type:` names another.
+
+Geometric and `tsvector` columns do not scan into a string: use `pgtype.Point`, `pgtype.TSVector` …, or select `col::text`. `bit`/`varbit` columns do, as `0101`.
 
 ## Pitfalls
 

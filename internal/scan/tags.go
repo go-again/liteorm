@@ -167,10 +167,11 @@ func (e *UnstorableError) nativeArray() bool {
 }
 
 // NativeColumnType returns the column type d has of its own for t, a type of
-// valueStructs or one that holds it through pointers, slices and arrays. ok is
-// false for any other type, and when d has none for t.
+// valueStructs, one that holds it through pointers, slices and arrays, or a slice or
+// array that is no type of every backend. ok is false for any other type, and when d
+// has none for t.
 func NativeColumnType(d dialect.Dialect, t reflect.Type) (columnType string, ok bool) {
-	if _, value := valueStructs[elemType(t)]; !value {
+	if _, value := valueStructs[elemType(t)]; !value && !unstorable(t) {
 		return "", false
 	}
 	m, ok := d.(dialect.NativeTypeMapper)
@@ -178,6 +179,16 @@ func NativeColumnType(d dialect.Dialect, t reflect.Type) (columnType string, ok 
 		return "", false
 	}
 	return m.NativeColumnType(t)
+}
+
+// NeedsColumnType reports whether the driver of d may store a field of type t, a slice or an
+// array, but only in a column whose type its tag has to name.
+func NeedsColumnType(d dialect.Dialect, t reflect.Type) bool {
+	if !unstorable(t) {
+		return false
+	}
+	_, ok := NativeColumnType(d, t)
+	return !ok
 }
 
 // elemType returns the type t holds through any number of pointers, slices and

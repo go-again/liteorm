@@ -110,7 +110,7 @@ func TestPostgresMapsEveryNativeType(t *testing.T) {
 			}
 		}
 	}
-	for _, typ := range []reflect.Type{reflect.TypeFor[string](), reflect.TypeFor[net.IP](), reflect.TypeFor[[]string](), reflect.TypeFor[wallClock](), reflect.TypeFor[map[string]netip.Addr]()} {
+	for _, typ := range []reflect.Type{reflect.TypeFor[string](), reflect.TypeFor[net.IP](), reflect.TypeFor[[4]byte](), reflect.TypeFor[[]map[string]int](), reflect.TypeFor[wallClock](), reflect.TypeFor[map[string]netip.Addr]()} {
 		if got, ok := NativeColumnType(sqlgen.Postgres, typ); ok {
 			t.Errorf("%v: %q, want none", typ, got)
 		}

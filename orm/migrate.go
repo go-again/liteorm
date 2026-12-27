@@ -460,6 +460,9 @@ func planSchema(ctx context.Context, sess liteorm.Session, s *Schema, cfg migrat
 	if err != nil {
 		return plan, err
 	}
+	if err := checkColumnTypes(s, d, existing); err != nil {
+		return plan, err
+	}
 	creating := len(existing) == 0
 	fks, err := foreignKeysFor(s, cfg)
 	if err != nil {
@@ -533,6 +536,19 @@ func checkNameLengths(s *Schema, d dialect.Dialect) error {
 		if err := cmp.Or(check("join table", rel.JoinTable, remedy), check("join column", rel.OwnerFK, remedy), check("join column", rel.TargetFK, remedy)); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// checkColumnTypes refuses a field whose column is not among existing and that can only have
+// one of a type that the model doesn't name: no value would go into any other.
+func checkColumnTypes(s *Schema, d dialect.Dialect, existing []ColumnInfo) error {
+	for _, f := range s.Fields {
+		if f.NoMigrate || f.Codec != "" || !scan.NeedsColumnType(d, f.goType) || declaredType(f, d) != "" ||
+			slices.ContainsFunc(existing, func(c ColumnInfo) bool { return strings.EqualFold(c.Name, f.Column) }) {
+			continue
+		}
+		return fmt.Errorf("orm: model %s: field %s: %s has no column type for a %s: name one with type:, or store it through a codec, such as codec:json", s.Type.Name(), f.GoName, d.Name(), f.goType)
 	}
 	return nil
 }

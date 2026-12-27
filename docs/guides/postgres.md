@@ -140,7 +140,7 @@ The `jsonb` key-existence operators `?`, `?|` and `?&` have no typed form. In a 
 
 ### Array operators
 
-`query.Array[E]` names a Postgres array column of element type `E`. All its operators are Postgres-only. A model field for such a column is a plain slice of the element type, such as `[]string`, which the driver binds and scans as an array; a `type:` tag (`orm:"tags,type:text[]"`) gives `AutoMigrate` the column type. A fixed-size array such as `[3]int64` works the same way for a column whose arrays all have that length. Postgres is the only backend that stores a slice or fixed-size array field without a [codec](field-codecs.md); on the others such a model is refused.
+`query.Array[E]` names a Postgres array column of element type `E`. All its operators are Postgres-only. A model field for such a column is a plain slice of the element type, such as `[]string`, which the driver binds and scans as an array, and `AutoMigrate` gives it an array column of the elements' type, `TEXT[]` here. A `type:` tag (`orm:"tags,type:varchar(20)[]"`) names another type. A fixed-size array such as `[3]int64` works the same way for a column whose arrays all have that length. Postgres is the only backend that stores a slice or fixed-size array field without a [codec](field-codecs.md); on the others such a model is refused.
 
 `E` must fit the elements of the field's slice as a column token's value type [fits its field](query-reading.md#the-value-type), so `query.Array[int64]` on a `[]string` field is a build error, and so is `query.Array` on a field that is no array, such as an `int64`. A `string` field holds the array as Postgres's text and fits any `E`. `Unvalidated` waives the check.
 

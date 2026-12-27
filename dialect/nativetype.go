@@ -10,8 +10,9 @@ import "reflect"
 //
 // liteorm asks about the types of model fields that hold a netip.Addr, a
 // netip.Prefix or a net.IPNet, themselves or through any number of pointers,
-// slices and arrays. Every other type is stored, or refused, by the same rules on
-// every dialect, and is never asked about.
+// slices and arrays, and about slices, other than one of bytes, and arrays of any
+// type, for a dialect with [FeatArray]. Every other type is stored, or refused, by
+// the same rules on every dialect, and is never asked about.
 //
 // The zero netip.Addr and netip.Prefix are not valid addresses and stand for
 // NULL: the driver of a dialect that maps them binds one as NULL and scans NULL

@@ -27,7 +27,7 @@ orm.AutoMigrate[Document](ctx, db) // `meta` provisioned as TEXT
 orm.NewRepo[Document](db).Create(ctx, &Document{Meta: map[string]any{"k": "v"}})
 ```
 
-A map field needs a codec everywhere; a slice (other than `[]byte` or structs) or fixed-size array (`[16]byte` included) needs one everywhere but Postgres, where it maps to a native array column (`type:text[]`) or, for `[16]byte`, a `uuid` column (`type:uuid`). A `netip.Addr`, `netip.Prefix` or `net.IPNet` also needs one (`codec:text`) everywhere but Postgres (`inet`/`cidr`). Without one every use of the model errors, naming the field, before any SQL runs.
+A map field needs a codec everywhere; a slice (other than `[]byte` or structs) or fixed-size array (`[16]byte` included) needs one everywhere but Postgres, where it maps to a native array column (`[]string` → `TEXT[]`) or, for `[16]byte`, a `UUID` column; other byte arrays need a `type:` or a codec there too. A `netip.Addr`, `netip.Prefix` or `net.IPNet` also needs one (`codec:text`) everywhere but Postgres (`inet`/`cidr`). Without one every use of the model errors, naming the field, before any SQL runs.
 
 The migrated column type follows the codec's storage (TEXT/BLOB/INTEGER), not the Go type — `AutoMigrate` handles it. On MySQL and SQL Server a text codec is `LONGTEXT`/`NVARCHAR(MAX)`; in a key, an index or a foreign key it is 255 characters of the encoded value unless `size:n`. An existing `VARCHAR(255)` stays (reported by `Diff` on MySQL). An explicit `type:` override wins.
 

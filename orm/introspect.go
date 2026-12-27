@@ -661,6 +661,9 @@ func GenerateMigration[T any](ctx context.Context, sess liteorm.Session) (up, do
 	if len(live) == 0 {
 		return "", "", fmt.Errorf("orm: there is no table %q to change: GenerateMigration writes the difference between a table and its model; create the table with AutoMigrate, or with a CREATE TABLE of your own", s.Table)
 	}
+	if err := checkColumnTypes(s, d, live); err != nil {
+		return "", "", err
+	}
 	ch, plan, err := diffSchema(ctx, sess, s)
 	if err != nil {
 		return "", "", err
