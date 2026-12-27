@@ -537,7 +537,7 @@ func beginLocal(ctx context.Context, src sqladapter.TxBeginner, cfg sqladapter.C
 	case *sql.DB:
 		sc, err := s.Conn(ctx)
 		if err != nil {
-			return nil, normalizeError(err)
+			return nil, cfg.Normalize(err)
 		}
 		return beginReadOnly(ctx, sc, cfg, opts, true)
 	default:

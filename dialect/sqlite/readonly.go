@@ -9,6 +9,7 @@ import (
 
 	liteorm "liteorm.org"
 	"liteorm.org/internal/sqladapter"
+	"liteorm.org/internal/unsupported"
 )
 
 // beginReadOnly begins a read-only transaction on sc. It turns on PRAGMA
@@ -21,18 +22,21 @@ import (
 //
 // A connection whose query_only setting cannot be restored is discarded
 // rather than returned to the pool, so the pool never hands out a connection
-// that refuses writes.
+// that refuses writes. One whose setting doesn't hold, as it may be with the driver of a
+// wrapped pool, begins no transaction.
 func beginReadOnly(ctx context.Context, sc *sql.Conn, cfg sqladapter.Config, opts liteorm.TxOptions, release bool) (liteorm.Tx, error) {
 	t := &readOnlyTx{sc: sc, release: release, ctx: ctx}
-	var on int
-	if err := sc.QueryRowContext(ctx, "PRAGMA query_only").Scan(&on); err != nil {
-		return nil, errors.Join(normalizeError(err), t.restoreConn())
-	}
-	t.restore = on == 0
-	if t.restore {
-		if _, err := sc.ExecContext(ctx, "PRAGMA query_only = 1"); err != nil {
-			return nil, errors.Join(normalizeError(err), t.restoreConn())
+	on, err := queryOnly(ctx, sc)
+	if t.restore = err == nil && !on; t.restore {
+		if _, err = sc.ExecContext(ctx, "PRAGMA query_only = 1"); err == nil {
+			on, err = queryOnly(ctx, sc)
 		}
+	}
+	if err == nil && !on {
+		err = errNotQueryOnly
+	}
+	if err != nil {
+		return nil, errors.Join(cfg.Normalize(err), t.restoreConn())
 	}
 	tx, err := sqladapter.BeginTx(ctx, sc, cfg, opts)
 	if err != nil {
@@ -43,6 +47,14 @@ func beginReadOnly(ctx context.Context, sc *sql.Conn, cfg sqladapter.Config, opt
 	defer t.mu.Unlock()
 	t.stop = context.AfterFunc(ctx, func() { _ = t.Rollback(ctx) })
 	return t, nil
+}
+
+var errNotQueryOnly = unsupported.Mark(errors.New("sqlite: no read-only transaction: PRAGMA query_only has no effect on this connection"))
+
+// queryOnly reports whether sc refuses writes.
+func queryOnly(ctx context.Context, sc *sql.Conn) (on bool, err error) {
+	err = sc.QueryRowContext(ctx, "PRAGMA query_only").Scan(&on)
+	return on, err
 }
 
 // readOnlyTx is a read-only transaction on one connection, which it makes

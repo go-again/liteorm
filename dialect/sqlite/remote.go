@@ -46,7 +46,8 @@ import (
 //
 // A remote session has no read-only transactions: BeginTx with
 // TxOptions.ReadOnly returns an error (see errRemoteReadOnly). Restrict writes
-// with the server's grants instead.
+// with the server's grants instead. On a *sql.DB whose database is in this process
+// they work as on one that Open opened.
 //
 // WrapDB does not connect: the first statement reaches the server. The
 // returned liteorm.DB owns db: its Close closes the connection pool.
@@ -62,16 +63,19 @@ func WrapDB(db *sql.DB, opts ...liteorm.Option) *liteorm.DB {
 var errRemoteReadOnly = unsupported.Mark(errors.New("sqlite: read-only transactions are not supported on a remote session"))
 
 // remoteConfig returns how to talk to a session of WrapDB or WrapConn: its transactions begin
-// as database/sql ones, after checkRemoteTx, and arguments are stored as on a local database.
+// as database/sql ones, but for read-only ones, and arguments are stored as on a local database.
 func remoteConfig() sqladapter.Config {
 	r := new(remoteSession)
-	cfg := sqladapter.Config{Dialect: sqlgen.SQLite, Normalize: normalizeRemote, Check: checkRemoteTx, Refuse: r.refuse, Args: r.bind, HoldsTime: holdsTime, HoldsText: r.holdsText, TextTime: textZone{}.read, Native: sqladapter.KeepMarks, Ended: remoteTxEnded, Unanswered: unanswered, Volatile: inMemory}
+	cfg := sqladapter.Config{Dialect: sqlgen.SQLite, Normalize: normalizeRemote, Refuse: r.refuse, Args: r.bind, HoldsTime: holdsTime, HoldsText: r.holdsText, TextTime: textZone{}.read, Native: sqladapter.KeepMarks, Ended: remoteTxEnded, Unanswered: unanswered, Volatile: inMemory}
 	begin := cfg
 	cfg.Begin = func(ctx context.Context, src sqladapter.TxBeginner, opts liteorm.TxOptions) (liteorm.Tx, error) {
 		if err := r.learn(ctx, src); err != nil { // a transaction can't be asked
 			return nil, normalizeRemote(err)
 		}
-		return sqladapter.BeginTx(ctx, src, begin, opts)
+		if opts.ReadOnly && r.server() {
+			return nil, errRemoteReadOnly
+		}
+		return beginLocal(ctx, src, begin, opts)
 	}
 	return cfg
 }
@@ -212,14 +216,6 @@ func remoteTxEnded(ctx context.Context, tx *sql.Tx) bool {
 	}
 	_, _ = tx.ExecContext(ctx, "ROLLBACK")
 	return true
-}
-
-// checkRemoteTx refuses transaction options a remote session cannot honor.
-func checkRemoteTx(o liteorm.TxOptions) error {
-	if o.ReadOnly {
-		return errRemoteReadOnly
-	}
-	return nil
 }
 
 // SQLDB returns the *sql.DB behind a liteorm.Session opened by this package,
