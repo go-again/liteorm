@@ -5,7 +5,7 @@
 // database opened by liteorm.org/dialect/sqlite, a transaction or pinned
 // connection on it, or a remote quicSQL handle — and the low-level constructors
 // need the database opened in-process. Both return
-// [sqlite.ErrUnsupportedBackend] for a session on any other dialect. Every
+// [sqlite.ErrUnsupportedSession] for a session on any other dialect. Every
 // search takes a result count k, which must be positive.
 //
 // Indexes are keyed by your model's primary key — the canonical recipe is "your
@@ -85,7 +85,7 @@ type Vector struct {
 func NewVector(ctx context.Context, sess liteorm.Session, name string, dim int, metric Metric) (*Vector, error) {
 	g, ok := sqlite.Native(sess)
 	if !ok {
-		return nil, sqlite.ErrUnsupportedBackend
+		return nil, sqlite.ErrUnsupportedSession
 	}
 	vm, err := vecMetric(metric)
 	if err != nil {
@@ -140,10 +140,10 @@ func execInTx(ctx context.Context, db *sql.DB, stmts []dialect.SearchStmt) (err 
 	return tx.Commit()
 }
 
-// Search returns the k nearest model keys to the query embedding, nearest first.
+// Search returns the k nearest model keys to embedding, nearest first.
 // k must be positive.
-func (v *Vector) Search(ctx context.Context, query []float32, k int) ([]int64, error) {
-	scored, err := v.SearchScored(ctx, query, k)
+func (v *Vector) Search(ctx context.Context, embedding []float32, k int) ([]int64, error) {
+	scored, err := v.SearchScored(ctx, embedding, k)
 	if err != nil {
 		return nil, err
 	}
@@ -152,11 +152,11 @@ func (v *Vector) Search(ctx context.Context, query []float32, k int) ([]int64, e
 
 // SearchScored is Search but also reports each neighbor's raw distance (smaller
 // is nearer).
-func (v *Vector) SearchScored(ctx context.Context, query []float32, k int) ([]Scored, error) {
+func (v *Vector) SearchScored(ctx context.Context, embedding []float32, k int) ([]Scored, error) {
 	if err := checkK(k); err != nil {
 		return nil, err
 	}
-	ns, err := v.tbl.KNNSlice(ctx, query, k)
+	ns, err := v.tbl.KNNSlice(ctx, embedding, k)
 	if err != nil {
 		return nil, err
 	}
@@ -178,7 +178,7 @@ type FullText struct {
 func NewFullText(ctx context.Context, sess liteorm.Session, name string) (*FullText, error) {
 	g, ok := sqlite.Native(sess)
 	if !ok {
-		return nil, sqlite.ErrUnsupportedBackend
+		return nil, sqlite.ErrUnsupportedSession
 	}
 	idx, err := fts.New[int64, string](ctx, g.DB, name, fts.Options{})
 	if err != nil {
@@ -254,14 +254,14 @@ func rankedKeys(items []scoredKey) []any {
 	return out
 }
 
-// FusionOption tunes reciprocal rank fusion (WithK, WithWeights).
+// FusionOption tunes reciprocal rank fusion (WithFusionK, WithFusionWeights).
 type FusionOption = fusion.Option
 
-// WithK overrides the RRF damping constant (default 60).
-func WithK(k float64) FusionOption { return fusion.WithK(k) }
+// WithFusionK overrides the RRF damping constant (default 60).
+func WithFusionK(k float64) FusionOption { return fusion.WithK(k) }
 
-// WithWeights weights the vector and full-text rankings, in that order.
-func WithWeights(weights ...float64) FusionOption { return fusion.WithWeights(weights...) }
+// WithFusionWeights weights the vector and full-text rankings, in that order.
+func WithFusionWeights(weights ...float64) FusionOption { return fusion.WithWeights(weights...) }
 
 // Fetch fetches model rows of type T by primary key, preserving the ranked order
 // of the supplied keys. Missing keys are skipped. T must be a model the query

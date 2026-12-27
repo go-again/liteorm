@@ -95,7 +95,7 @@ import (
 var migFS embed.FS
 
 migs, _ := migrate.Load(migFS)        // reads an fs.FS subtree
-m := migrate.New(sess)                // also migrate.WithTable("name")
+m := migrate.New(sess)                // also migrate.WithLedgerTable("name")
 n, err := m.Up(ctx, migs)             // apply all pending, in version order
 ```
 

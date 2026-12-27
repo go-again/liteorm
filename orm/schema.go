@@ -790,9 +790,9 @@ func validateCodecs(s *Schema) error {
 // dialect maps to a column type, so a codec'd column migrates as TEXT/BLOB/INTEGER.
 func codecGoType(k codec.StorageKind) string {
 	switch k {
-	case codec.StoreBlob:
+	case codec.StorageBlob:
 		return "[]byte"
-	case codec.StoreInteger:
+	case codec.StorageInteger:
 		return "int64"
 	default:
 		return "string"

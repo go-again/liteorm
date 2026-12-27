@@ -97,7 +97,7 @@ func TestLOB_EndToEnd(t *testing.T) {
 	if sz, _ := lob.Size(ctx, db, &got, "Content"); sz != 40 {
 		t.Fatalf("size = %d, want 40", sz)
 	}
-	r, err := lob.Read(ctx, db, &got, "Content")
+	r, err := lob.OpenReader(ctx, db, &got, "Content")
 	if err != nil {
 		t.Fatalf("read: %v", err)
 	}
@@ -165,7 +165,7 @@ func TestLOB_Compressed(t *testing.T) {
 	if sz, _ := lob.Size(ctx, db, &got, "Content"); sz != int64(len(want)) {
 		t.Fatalf("size = %d, want %d (logical, not compressed)", sz, len(want))
 	}
-	r, err := lob.Read(ctx, db, &got, "Content")
+	r, err := lob.OpenReader(ctx, db, &got, "Content")
 	if err != nil {
 		t.Fatalf("read: %v", err)
 	}
@@ -320,7 +320,7 @@ func TestLOB_ReadUnallocated(t *testing.T) {
 	if err := orm.NewRepo[doc](db).Create(ctx, d); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := lob.Read(ctx, db, d, "Content"); !errors.Is(err, lob.ErrNotAllocated) {
+	if _, err := lob.OpenReader(ctx, db, d, "Content"); !errors.Is(err, lob.ErrNotAllocated) {
 		t.Fatalf("read unallocated = %v, want ErrNotAllocated", err)
 	}
 	if sz, _ := lob.Size(ctx, db, d, "Content"); sz != 0 {

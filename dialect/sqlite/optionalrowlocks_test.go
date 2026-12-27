@@ -9,9 +9,9 @@ import (
 	"liteorm.org/dialect/sqlite"
 )
 
-// TestPin_InheritsOptionalRowLocks: a handle from Pin or PinConn has the
+// TestPinNative_InheritsOptionalRowLocks: a handle from PinNative or PinConn has the
 // WithOptionalRowLocks setting of the DB it is pinned from.
-func TestPin_InheritsOptionalRowLocks(t *testing.T) {
+func TestPinNative_InheritsOptionalRowLocks(t *testing.T) {
 	ctx := context.Background()
 	for _, v := range []bool{true, false} {
 		db, err := sqlite.Open(ctx, filepath.Join(t.TempDir(), "pin.db"), liteorm.WithOptionalRowLocks(v))

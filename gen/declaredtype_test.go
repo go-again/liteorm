@@ -22,7 +22,7 @@ func declaredModel(t *testing.T, d dialect.Dialect) Model {
 	t.Helper()
 	m := Model{GoName: "Row", Table: "rows"}
 	for _, c := range declaredColumns {
-		m.Fields = append(m.Fields, Field{GoName: GoName(c[0]), Column: c[0], GoType: SQLToGo(c[1], CoarseTypes)})
+		m.Fields = append(m.Fields, Field{GoName: GoName(c[0]), Column: c[0], GoType: GoType(c[1], CoarseTypes)})
 		if typ := declaredType(d, c[1]); typ != "" {
 			if m.sqlTypes == nil {
 				m.sqlTypes = map[string]string{}

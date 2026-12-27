@@ -24,14 +24,14 @@ type explainStmt interface {
 // sqlite3_stmt_explain: it prepares the statement once, flips it to EXPLAIN QUERY
 // PLAN mode, and steps it — no "EXPLAIN QUERY PLAN" SQL text and no second
 // prepare. It requires a local SQLite session opened by this package (any other
-// session returns an error wrapping ErrUnsupportedBackend) and SQLite 3.46 or
+// session returns an error wrapping ErrUnsupportedSession) and SQLite 3.46 or
 // newer. For a remote/quicSQL session, or a portable path that runs the
 // plan as ordinary SQL on any backend, use [liteorm.ExplainPlan]. args are bound
 // before stepping (they rarely change the plan; an unconvertible arg errors).
 func ExplainPlanNative(ctx context.Context, sess liteorm.Session, query string, args ...any) (*liteorm.Plan, error) {
 	g, ok := Native(sess)
 	if !ok {
-		return nil, fmt.Errorf("%w: ExplainPlanNative requires a local *liteorm.DB opened by dialect/sqlite; use liteorm.ExplainPlan for remote sessions", ErrUnsupportedBackend)
+		return nil, fmt.Errorf("%w: ExplainPlanNative requires a local *liteorm.DB opened by dialect/sqlite; use liteorm.ExplainPlan for remote sessions", ErrUnsupportedSession)
 	}
 	sc, err := g.Conn(ctx)
 	if err != nil {

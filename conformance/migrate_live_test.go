@@ -121,7 +121,7 @@ func TestMigrateConcurrentRunnersServer(t *testing.T) {
 						<-start
 						// One attempt only: a retry would hide a lock ordering
 						// that deadlocks or times out.
-						m := migrate.New(db, migrate.WithTable("mr_ledger"), migrate.WithRetryPolicy(liteorm.RetryPolicy{MaxAttempts: 1}))
+						m := migrate.New(db, migrate.WithLedgerTable("mr_ledger"), migrate.WithRetryPolicy(liteorm.RetryPolicy{MaxAttempts: 1}))
 						counts[i], errs[i] = m.Up(context.Background(), slices.Clone(migs))
 					})
 				}
@@ -151,7 +151,7 @@ func TestMigrateConcurrentRunnersServer(t *testing.T) {
 				if out[0].N != versions || out[0].Distinct != versions {
 					t.Fatalf("iteration %d: applied log has %d rows (%d distinct), want %d", it, out[0].N, out[0].Distinct, versions)
 				}
-				wantVersion(t, migrate.New(admin, migrate.WithTable("mr_ledger")), versions, false)
+				wantVersion(t, migrate.New(admin, migrate.WithLedgerTable("mr_ledger")), versions, false)
 			}
 		})
 	}
@@ -174,7 +174,7 @@ func TestMigrateStepRollsBackServer(t *testing.T) {
 				_ = db.Close()
 			})
 
-			m := migrate.New(db, migrate.WithTable("mr_ledger"))
+			m := migrate.New(db, migrate.WithLedgerTable("mr_ledger"))
 			bad := []migrate.Migration{{Version: 1, Name: "bad", Up: "CREATE TABLE mr_rb (a INT);\nINSERT INTO mr_missing (a) VALUES (1);"}}
 			if n, err := m.Up(ctx, bad); err == nil || n != 0 {
 				t.Fatalf("Up = %d, %v; want 0 and an error", n, err)
@@ -216,7 +216,7 @@ func TestMigrateNoTxStepPinnedServer(t *testing.T) {
 
 			tmp := temp[srv.id]
 			step := tmp.create + ";\nINSERT INTO " + tmp.name + " (a) VALUES (7);\nINSERT INTO mr_pin (a) SELECT a FROM " + tmp.name + ";\nDROP TABLE " + tmp.name + ";"
-			m := migrate.New(db, migrate.WithTable("mr_ledger"))
+			m := migrate.New(db, migrate.WithLedgerTable("mr_ledger"))
 			if _, err := m.Up(ctx, []migrate.Migration{{Version: 1, Name: "pin", Up: step, UpNoTx: true}}); err != nil {
 				t.Fatalf("no-transaction step: %v", err)
 			}

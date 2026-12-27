@@ -42,7 +42,7 @@ func (c *countStatements) AfterQuery(context.Context, *liteorm.QueryEvent) { c.n
 
 // TestSQLiteOnlyFeaturesRefuseOtherBackends: search and large objects are
 // SQLite-only. On a live Postgres, MySQL, MariaDB or SQL Server session every entry point
-// returns sqlite.ErrUnsupportedBackend without sending a statement.
+// returns sqlite.ErrUnsupportedSession without sending a statement.
 func TestSQLiteOnlyFeaturesRefuseOtherBackends(t *testing.T) {
 	ctx := context.Background()
 	type server struct {
@@ -92,8 +92,8 @@ func TestSQLiteOnlyFeaturesRefuseOtherBackends(t *testing.T) {
 				},
 				"search.NewFullText": func() error { _, err := search.NewFullText(ctx, db, "so_fts"); return err },
 			} {
-				if err := call(); !errors.Is(err, sqlite.ErrUnsupportedBackend) {
-					t.Errorf("%s: err = %v, want sqlite.ErrUnsupportedBackend", name, err)
+				if err := call(); !errors.Is(err, sqlite.ErrUnsupportedSession) {
+					t.Errorf("%s: err = %v, want sqlite.ErrUnsupportedSession", name, err)
 				}
 			}
 			for name, call := range map[string]func() error{
@@ -107,8 +107,8 @@ func TestSQLiteOnlyFeaturesRefuseOtherBackends(t *testing.T) {
 				"lob.OpenWriter": func() error { _, err := lob.OpenWriter(ctx, db, doc, "Content"); return err },
 				"lob.InTx":       func() error { return lob.InTx(ctx, db, func(*lob.Tx) error { return nil }) },
 			} {
-				if err := call(); !errors.Is(err, sqlite.ErrUnsupportedBackend) {
-					t.Errorf("%s: err = %v, want sqlite.ErrUnsupportedBackend", name, err)
+				if err := call(); !errors.Is(err, sqlite.ErrUnsupportedSession) {
+					t.Errorf("%s: err = %v, want sqlite.ErrUnsupportedSession", name, err)
 				}
 			}
 			if n := counter.n.Load(); n != 0 {

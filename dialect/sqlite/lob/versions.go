@@ -10,8 +10,8 @@ import (
 	"liteorm.org/dialect/sqlite"
 )
 
-// Policy is a large object's version-retention policy.
-type Policy struct {
+// RetentionPolicy is a large object's version-retention policy.
+type RetentionPolicy struct {
 	KeepVersions int           // keep only the N most recent versions (0 = unlimited)
 	MaxAge       time.Duration // delete versions older than this (0 = no age bound)
 }
@@ -34,7 +34,7 @@ func WithLabel(label string) VersionOption {
 	return func(o *versionOpts) { o.label = label }
 }
 
-func toBlobstorePolicy(p Policy) blobstore.Policy {
+func toBlobstorePolicy(p RetentionPolicy) blobstore.Policy {
 	return blobstore.Policy{KeepVersions: p.KeepVersions, MaxAge: p.MaxAge}
 }
 
@@ -43,7 +43,7 @@ func toBlobstorePolicy(p Policy) blobstore.Policy {
 func objectStore[T any](sess liteorm.Session, row *T, field string) (*blobstore.Store, int64, error) {
 	l, ok := localOf(sess)
 	if !ok {
-		return nil, 0, sqlite.ErrUnsupportedBackend
+		return nil, 0, sqlite.ErrUnsupportedSession
 	}
 	b, err := bind[T](field)
 	if err != nil {
@@ -62,7 +62,7 @@ func objectStore[T any](sess liteorm.Session, row *T, field string) (*blobstore.
 
 // NewVersion snapshots the row's current content as a new immutable version and
 // returns its version number. The live content continues to evolve from there;
-// retention (see SetRetention or WithVersioning) may prune old versions.
+// retention (see SetRetention or WithRetention) may prune old versions.
 func NewVersion[T any](ctx context.Context, sess liteorm.Session, row *T, field string, opts ...VersionOption) (int64, error) {
 	st, id, err := objectStore(sess, row, field)
 	if err != nil {
@@ -96,8 +96,8 @@ func ListVersions[T any](ctx context.Context, sess liteorm.Session, row *T, fiel
 	return out, nil
 }
 
-// ReadVersion returns an io.ReaderAt+io.Closer over a past version's content.
-func ReadVersion[T any](ctx context.Context, sess liteorm.Session, row *T, field string, versionNo int64) (*blobstore.Reader, error) {
+// OpenVersion returns an io.ReaderAt+io.Closer over a past version's content.
+func OpenVersion[T any](ctx context.Context, sess liteorm.Session, row *T, field string, versionNo int64) (*blobstore.Reader, error) {
 	st, id, err := objectStore(sess, row, field)
 	if err != nil {
 		return nil, err
@@ -107,7 +107,7 @@ func ReadVersion[T any](ctx context.Context, sess liteorm.Session, row *T, field
 
 // SetRetention sets the row object's version-retention policy and prunes
 // immediately to enforce it.
-func SetRetention[T any](ctx context.Context, sess liteorm.Session, row *T, field string, p Policy) error {
+func SetRetention[T any](ctx context.Context, sess liteorm.Session, row *T, field string, p RetentionPolicy) error {
 	st, id, err := objectStore(sess, row, field)
 	if err != nil {
 		return err

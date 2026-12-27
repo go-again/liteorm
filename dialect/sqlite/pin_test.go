@@ -31,10 +31,10 @@ func (h *recHandler) Handle(_ context.Context, r slog.Record) error {
 func (h *recHandler) WithAttrs([]slog.Attr) slog.Handler { return h }
 func (h *recHandler) WithGroup(string) slog.Handler      { return h }
 
-// TestPin_InheritsLogging proves a pinned session logs through the source DB's
+// TestPinNative_InheritsLogging proves a pinned session logs through the source DB's
 // configured logger and honors its WithLogArgs setting — not slog.Default() with
-// values exposed (the bug where Pin built its handle without the DB's options).
-func TestPin_InheritsLogging(t *testing.T) {
+// values exposed (the bug where PinNative built its handle without the DB's options).
+func TestPinNative_InheritsLogging(t *testing.T) {
 	ctx := context.Background()
 	rec := &recHandler{}
 	db, err := sqlite.Open(
@@ -48,7 +48,7 @@ func TestPin_InheritsLogging(t *testing.T) {
 	}
 	defer db.Close()
 
-	bound, _, release, err := sqlite.Pin(ctx, db)
+	bound, _, release, err := sqlite.PinNative(ctx, db)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,10 +92,10 @@ func TestPin_InheritsLogging(t *testing.T) {
 	}
 }
 
-// TestPin_InheritsLogArgValues is the positive counterpart: with WithLogArgs(true)
+// TestPinNative_InheritsLogArgValues is the positive counterpart: with WithLogArgs(true)
 // the pinned session must log the actual arg value, proving the setting is
 // inherited rather than hard-coded.
-func TestPin_InheritsLogArgValues(t *testing.T) {
+func TestPinNative_InheritsLogArgValues(t *testing.T) {
 	ctx := context.Background()
 	rec := &recHandler{}
 	db, err := sqlite.Open(
@@ -109,7 +109,7 @@ func TestPin_InheritsLogArgValues(t *testing.T) {
 	}
 	defer db.Close()
 
-	bound, _, release, err := sqlite.Pin(ctx, db)
+	bound, _, release, err := sqlite.PinNative(ctx, db)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,9 +142,9 @@ func TestPin_InheritsLogArgValues(t *testing.T) {
 	}
 }
 
-// TestPin_RejectsTransaction confirms Pin requires a *liteorm.DB and rejects a
+// TestPinNative_RejectsTransaction confirms PinNative requires a *liteorm.DB and rejects a
 // transaction handle (a *Tx is not pinnable to a single connection).
-func TestPin_RejectsTransaction(t *testing.T) {
+func TestPinNative_RejectsTransaction(t *testing.T) {
 	ctx := context.Background()
 	db, err := sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "pin3.db"))
 	if err != nil {
@@ -158,8 +158,8 @@ func TestPin_RejectsTransaction(t *testing.T) {
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	if _, _, _, err := sqlite.Pin(ctx, tx); err == nil {
-		t.Fatal("Pin of a transaction should return an error")
+	if _, _, _, err := sqlite.PinNative(ctx, tx); err == nil {
+		t.Fatal("PinNative of a transaction should return an error")
 	}
 }
 
@@ -185,9 +185,9 @@ func (r *sqlRecorder) saw(sql string) bool {
 	return slices.Contains(r.sql, sql)
 }
 
-// TestPin_InheritsObservers proves statements run on a handle from Pin or PinConn
+// TestPinNative_InheritsObservers proves statements run on a handle from PinNative or PinConn
 // pass through the observers registered on the source DB.
-func TestPin_InheritsObservers(t *testing.T) {
+func TestPinNative_InheritsObservers(t *testing.T) {
 	ctx := context.Background()
 	rec := &sqlRecorder{}
 	db, err := sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "pinobs.db"), liteorm.WithObserver(rec))
@@ -196,7 +196,7 @@ func TestPin_InheritsObservers(t *testing.T) {
 	}
 	defer db.Close()
 
-	bound, _, release, err := sqlite.Pin(ctx, db)
+	bound, _, release, err := sqlite.PinNative(ctx, db)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -206,7 +206,7 @@ func TestPin_InheritsObservers(t *testing.T) {
 	}
 	_ = release()
 	if !rec.saw(viaPin) {
-		t.Error("observer did not see a statement run on the Pin handle")
+		t.Error("observer did not see a statement run on the PinNative handle")
 	}
 
 	bound, _, release, err = sqlite.PinConn(ctx, db)
@@ -225,8 +225,8 @@ func TestPin_InheritsObservers(t *testing.T) {
 
 // pinners are the two functions that hand out a pinned handle.
 var pinners = map[string]func(context.Context, liteorm.Session) (*liteorm.DB, func() error, error){
-	"Pin": func(ctx context.Context, sess liteorm.Session) (*liteorm.DB, func() error, error) {
-		bound, _, release, err := sqlite.Pin(ctx, sess)
+	"PinNative": func(ctx context.Context, sess liteorm.Session) (*liteorm.DB, func() error, error) {
+		bound, _, release, err := sqlite.PinNative(ctx, sess)
 		return bound, release, err
 	},
 	"PinConn": func(ctx context.Context, sess liteorm.Session) (*liteorm.DB, func() error, error) {
@@ -235,11 +235,11 @@ var pinners = map[string]func(context.Context, liteorm.Session) (*liteorm.DB, fu
 	},
 }
 
-// TestPin_ReleaseEndsWhatIsOpen: release returns at once whatever the pinned
+// TestPinNative_ReleaseEndsWhatIsOpen: release returns at once whatever the pinned
 // handle left open. It closes rows, rolls back a transaction and reports only
 // the transaction, also when the context is done, and a one-connection pool is
 // usable afterward.
-func TestPin_ReleaseEndsWhatIsOpen(t *testing.T) {
+func TestPinNative_ReleaseEndsWhatIsOpen(t *testing.T) {
 	insert := func(ctx context.Context, s liteorm.Session) error {
 		_, err := s.Exec(ctx, "INSERT INTO t (v) VALUES ('left open')")
 		return err
@@ -334,9 +334,9 @@ func releaseWithin(t *testing.T, release func() error) error {
 	}
 }
 
-// TestPin_ReleaseWithDoneContext: a done context ends the transaction begun with
+// TestPinNative_ReleaseWithDoneContext: a done context ends the transaction begun with
 // it, and does not keep release from ending one begun with another.
-func TestPin_ReleaseWithDoneContext(t *testing.T) {
+func TestPinNative_ReleaseWithDoneContext(t *testing.T) {
 	for pinner, pin := range pinners {
 		t.Run(pinner, func(t *testing.T) {
 			db, err := sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "pin.db"))
@@ -360,9 +360,9 @@ func TestPin_ReleaseWithDoneContext(t *testing.T) {
 	}
 }
 
-// TestPin_UseAfterRelease: every use of the pinned handle after release is an
+// TestPinNative_UseAfterRelease: every use of the pinned handle after release is an
 // error wrapping sql.ErrConnDone, and so is a second release.
-func TestPin_UseAfterRelease(t *testing.T) {
+func TestPinNative_UseAfterRelease(t *testing.T) {
 	ctx := context.Background()
 	for pinner, pin := range pinners {
 		t.Run(pinner, func(t *testing.T) {

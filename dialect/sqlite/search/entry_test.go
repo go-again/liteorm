@@ -173,7 +173,7 @@ func (f *fakeQuerier) Exec(context.Context, string, ...any) (liteorm.Result, err
 }
 
 // TestSearch_NonSQLiteUnsupported: a session on another dialect is refused with
-// ErrUnsupportedBackend, without sending it SQLite search SQL.
+// ErrUnsupportedSession, without sending it SQLite search SQL.
 func TestSearch_NonSQLiteUnsupported(t *testing.T) {
 	ctx := context.Background()
 	for _, d := range []struct {
@@ -192,8 +192,8 @@ func TestSearch_NonSQLiteUnsupported(t *testing.T) {
 			"Hybrid":   func() error { _, err := s.Hybrid(ctx, []float32{1, 0, 0}, search.Term("fox"), 3); return err },
 			"Rebuild":  func() error { return search.Rebuild[article](ctx, d.db) },
 		} {
-			if err := call(); !errors.Is(err, sqlite.ErrUnsupportedBackend) {
-				t.Errorf("%s %s: err = %v, want ErrUnsupportedBackend", d.name, name, err)
+			if err := call(); !errors.Is(err, sqlite.ErrUnsupportedSession) {
+				t.Errorf("%s %s: err = %v, want ErrUnsupportedSession", d.name, name, err)
 			}
 		}
 		if n := fq.n.Load(); n != 0 {
@@ -220,7 +220,7 @@ func TestSearch_TransactionAndPinnedSessions(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	bound, _, release, err := sqlite.Pin(ctx, db)
+	bound, _, release, err := sqlite.PinNative(ctx, db)
 	if err != nil {
 		t.Fatal(err)
 	}

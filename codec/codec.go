@@ -32,30 +32,30 @@ import (
 type StorageKind int
 
 const (
-	// StoreText stores the encoded value in a text column (TEXT); the default.
-	StoreText StorageKind = iota
-	// StoreBlob stores the encoded value in a binary column (BLOB).
-	StoreBlob
-	// StoreInteger stores the encoded value in an integer column (INTEGER).
-	StoreInteger
+	// StorageText stores the encoded value in a text column (TEXT); the default.
+	StorageText StorageKind = iota
+	// StorageBlob stores the encoded value in a binary column (BLOB).
+	StorageBlob
+	// StorageInteger stores the encoded value in an integer column (INTEGER).
+	StorageInteger
 )
 
 // String returns the kind's token: "text", "blob" or "integer".
 func (k StorageKind) String() string {
 	switch k {
-	case StoreText:
+	case StorageText:
 		return "text"
-	case StoreBlob:
+	case StorageBlob:
 		return "blob"
-	case StoreInteger:
+	case StorageInteger:
 		return "integer"
 	}
 	return "StorageKind(" + strconv.Itoa(int(k)) + ")"
 }
 
 // Codec encodes a Go field value to its stored column representation and back.
-// The built-ins return a string ([StoreText]), []byte ([StoreBlob]), or int64
-// ([StoreInteger]); a custom codec may return any value its driver accepts as a
+// The built-ins return a string ([StorageText]), []byte ([StorageBlob]), or int64
+// ([StorageInteger]); a custom codec may return any value its driver accepts as a
 // bind argument.
 type Codec interface {
 	// Encode converts a Go field value to the value stored in the column.
@@ -77,19 +77,19 @@ type NullDecoder interface {
 	DecodeNull(dst any) error
 }
 
-// StorageTyper is an optional Codec extension controlling the migrated column
-// type. A codec that does not implement it stores as StoreText.
-type StorageTyper interface {
+// StorageKinder is an optional Codec extension controlling the migrated column
+// type. A codec that does not implement it stores as StorageText.
+type StorageKinder interface {
 	// StorageKind returns the column type family the codec's values are stored in.
 	StorageKind() StorageKind
 }
 
-// StorageKindOf reports c's storage kind (StoreText unless c is a StorageTyper).
+// StorageKindOf reports c's storage kind (StorageText unless c is a StorageKinder).
 func StorageKindOf(c Codec) StorageKind {
-	if st, ok := c.(StorageTyper); ok {
+	if st, ok := c.(StorageKinder); ok {
 		return st.StorageKind()
 	}
-	return StoreText
+	return StorageText
 }
 
 // Deterministic is an optional Codec extension by which a codec says that Encode always
@@ -206,11 +206,11 @@ func (c funcCodec[Go, Stored]) StorageKind() StorageKind { return c.kind }
 func storageKindFor[Stored any]() StorageKind {
 	switch any(*new(Stored)).(type) {
 	case []byte:
-		return StoreBlob
+		return StorageBlob
 	case int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64:
-		return StoreInteger
+		return StorageInteger
 	default:
-		return StoreText
+		return StorageText
 	}
 }
 

@@ -9,20 +9,20 @@ Import `liteorm.org/dialect/sqlite/changeset`. A changeset is a compact binary (
 
 ## Capturing
 
-`Capture` records every mutation a function makes to the listed tables and returns the serialized changeset. **The mutations MUST run against the session `Capture` hands back (`s`), not the outer handle** — it pins a dedicated connection so the recording and the writes share one physical connection. This is the #1 mistake.
+`Capture` records every mutation a function makes to the listed tables and returns the serialized changeset. **The mutations MUST run on the handle `Capture` passes in (`pinned`), not the outer handle** — it pins a dedicated connection so the recording and the writes share one physical connection. This is the #1 mistake.
 
 ```go
 import "liteorm.org/dialect/sqlite/changeset"
 
 cs, err := changeset.Capture(ctx, db, []string{"users", "orders"},
-    func(ctx context.Context, s liteorm.Session) error {
-        _, err := s.Exec(ctx, `UPDATE users SET name = ? WHERE id = ?`, "Ada", 1)
-        return err // writes go through s, never db
+    func(pinned *liteorm.DB) error {
+        _, err := pinned.Exec(ctx, `UPDATE users SET name = ? WHERE id = ?`, "Ada", 1)
+        return err // writes go through pinned, never db
     },
 )
 ```
 
-End a transaction you begin on `s` before returning: one left open is rolled back, and `Capture` returns an error and no changeset.
+End a transaction you begin on `pinned` before returning: one left open is rolled back, and `Capture` returns an error and no changeset.
 
 Pass a nil/empty table slice to record every table that has a primary key. `cs` is a `[]byte` — store it, ship it, or apply it elsewhere.
 
@@ -65,7 +65,7 @@ combined, err := changeset.Concat(ctx, db, csA, csB) // as if csB were recorded 
 
 - Writes inside `Capture` that don't use the handed-back session are silently **not recorded**.
 - A table must have a PRIMARY KEY to be captured.
-- SQLite-only: a session on Postgres, MySQL or SQL Server returns `sqlite.ErrUnsupportedBackend` before any statement runs. For change tracking across backends, use an observer (the observability skill) or hooks.
+- SQLite-only: a session on Postgres, MySQL or SQL Server returns `sqlite.ErrUnsupportedSession` before any statement runs. For change tracking across backends, use an observer (the observability skill) or hooks.
 
 ## Deeper
 

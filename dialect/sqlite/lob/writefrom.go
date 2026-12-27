@@ -16,7 +16,7 @@ import (
 // the number of bytes written. It writes in one engine transaction. It does not
 // truncate first, so writing fewer bytes than the object already holds leaves the
 // trailing bytes — Truncate to the written length if you need an exact replace. A
-// WithCompression / WithVersioning option configures the object on first creation.
+// WithCompression / WithRetention option configures the object on first creation.
 // A first write that fails frees the object it allocated and leaves the field
 // unallocated, on the row and the struct, even when it failed because ctx ended;
 // a failed later write keeps the object. If that cleanup fails too, its error is
@@ -25,7 +25,7 @@ import (
 //
 // Over a remote (quicSQL) session, objects take the options the field's store
 // was provisioned with (its lob tag); per-call options cannot be applied there,
-// so passing any returns an error wrapping [sqlite.ErrUnsupportedBackend] that
+// so passing any returns an error wrapping [sqlite.ErrUnsupportedSession] that
 // names the option, before anything is written.
 func WriteFrom[T any](ctx context.Context, sess liteorm.Session, row *T, field string, r io.Reader, opts ...ObjectOption) (int64, error) {
 	b, err := bind[T](field)

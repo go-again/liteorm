@@ -10,13 +10,13 @@ import (
 )
 
 // goType maps a sqlc column to a Go type: the catalog type name to a base type
-// ([gen.SQLToGo] with precise types), then []T for arrays and *T for nullable
+// ([gen.GoType] with precise types), then []T for arrays and *T for nullable
 // scalars. A nullable column of an unknown type stays any, which holds nil.
 func goType(col *plugin.Column) string {
 	if col == nil {
 		return "any"
 	}
-	t := gen.SQLToGo(typeName(col), gen.PreciseTypes)
+	t := gen.GoType(typeName(col), gen.PreciseTypes)
 	if col.GetIsArray() || col.GetArrayDims() > 0 {
 		t = "[]" + t
 	}

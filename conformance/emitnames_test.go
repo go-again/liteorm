@@ -69,7 +69,7 @@ func TestEmitMigrationOddNames(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			m := migrate.New(b.db, migrate.WithTable("odd_ledger"))
+			m := migrate.New(b.db, migrate.WithLedgerTable("odd_ledger"))
 			if _, err := m.Up(ctx, migs); err != nil {
 				t.Fatalf("up: %v\n%s", err, up)
 			}

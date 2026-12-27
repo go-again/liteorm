@@ -90,7 +90,7 @@ func run() error {
 	fmt.Printf("reloaded row: content object id %d\n", got.Content.ID())
 
 	// Read a 60-byte range from the middle — no whole-object load.
-	r, err := lob.Read(ctx, db, &got, "Content")
+	r, err := lob.OpenReader(ctx, db, &got, "Content")
 	if err != nil {
 		return err
 	}
@@ -102,7 +102,7 @@ func run() error {
 	fmt.Printf("range at %d: %q\n", size/2, mid)
 
 	// Checksum by streaming the whole object in O(chunk) memory.
-	r2, err := lob.Read(ctx, db, &got, "Content")
+	r2, err := lob.OpenReader(ctx, db, &got, "Content")
 	if err != nil {
 		return err
 	}

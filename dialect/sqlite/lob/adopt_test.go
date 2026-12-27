@@ -65,7 +65,7 @@ func TestLOB_AdoptPreviousTableRefused(t *testing.T) {
 	if !slices.Equal(before, after) {
 		t.Fatalf("tables changed by a refused adoption:\nbefore %v\nafter  %v", before, after)
 	}
-	r, err := lob.Read(ctx, db, d, "Content")
+	r, err := lob.OpenReader(ctx, db, d, "Content")
 	if err != nil {
 		t.Fatal(err)
 	}

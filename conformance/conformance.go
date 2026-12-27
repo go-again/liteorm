@@ -231,7 +231,7 @@ func migrateStepRollback(t *testing.T, b Backend) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if n, err := migrate.New(tx, migrate.WithTable(migLedger)).UpTo(f.ctx, migSteps, 1); err != nil || n != 1 {
+		if n, err := migrate.New(tx, migrate.WithLedgerTable(migLedger)).UpTo(f.ctx, migSteps, 1); err != nil || n != 1 {
 			t.Fatalf("UpTo in caller tx = %d, %v; want 1", n, err)
 		}
 		if err := tx.Rollback(f.ctx); err != nil {
@@ -350,7 +350,7 @@ func newMigFixture(t *testing.T, b Backend) *migFixture {
 	return &migFixture{
 		ctx:           ctx,
 		db:            db,
-		m:             migrate.New(db, migrate.WithTable(migLedger)),
+		m:             migrate.New(db, migrate.WithLedgerTable(migLedger)),
 		transactional: db.Dialect().Features().Has(dialect.FeatTransactionalDDL),
 	}
 }
@@ -429,7 +429,7 @@ func migrateIrreversibleDown(t *testing.T, b Backend) {
 		t.Run(name, func(t *testing.T) {
 			drop(t)
 			t.Cleanup(func() { drop(t) })
-			m := migrate.New(db, migrate.WithTable(ledger))
+			m := migrate.New(db, migrate.WithLedgerTable(ledger))
 			if _, err := m.Up(ctx, migs); err != nil {
 				t.Fatal(err)
 			}

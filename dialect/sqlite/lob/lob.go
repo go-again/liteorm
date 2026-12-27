@@ -4,7 +4,7 @@
 // written out-of-band as io.ReaderAt/io.WriterAt, never materialized with the row.
 //
 // It is SQLite-specific: every helper takes the *liteorm.DB opened by
-// liteorm.org/dialect/sqlite and returns [sqlite.ErrUnsupportedBackend] for any
+// liteorm.org/dialect/sqlite and returns [sqlite.ErrUnsupportedSession] for any
 // other dialect and for a transaction handle, because content I/O runs on its
 // own pooled connection. InTx runs row and content writes in one transaction.
 // Importing this package registers the AutoMigrate provisioner for orm.LOB
@@ -33,7 +33,7 @@ import (
 	"liteorm.org/query"
 )
 
-// ErrNotAllocated is returned by Read/Size for a LOB field that has never been
+// ErrNotAllocated is returned by OpenReader/Size for a LOB field that has never been
 // written, so no content object exists yet. Treat it as empty content.
 var ErrNotAllocated = errors.New("lob: field has no content object yet")
 
@@ -52,7 +52,7 @@ func provision(ctx context.Context, sess liteorm.Session, store string, opts orm
 	}
 	l, ok := localOf(sess)
 	if !ok {
-		return sqlite.ErrUnsupportedBackend
+		return sqlite.ErrUnsupportedSession
 	}
 	_, err := l.store(store, opts.ChunkSize, opts.Compression, opts.Dedup)
 	return err
@@ -81,7 +81,7 @@ func localOf(sess liteorm.Session) (local, bool) {
 }
 
 // storeCache memoizes opened Stores per handle and store name, so repeated
-// OpenWriter/Read calls don't re-run blobstore's idempotent CREATE TABLE on every
+// OpenWriter/OpenReader calls don't re-run blobstore's idempotent CREATE TABLE on every
 // access. A Store is safe for concurrent use and doesn't own the database, so
 // caching it is sound. The cache is keyed by a weak pointer to the *liteorm.DB,
 // which no Store references, so it never keeps a handle alive: once the handle
@@ -294,7 +294,7 @@ type wholeObjectStore interface {
 
 // resolveStore returns the whole-object store backing b on sess: remote for a
 // remote SQLite session, local for a database opened in-process, and
-// sqlite.ErrUnsupportedBackend for anything else (another dialect, or a
+// sqlite.ErrUnsupportedSession for anything else (another dialect, or a
 // transaction handle). The local store is opened on first use.
 func resolveStore(sess liteorm.Session, b binding) (wholeObjectStore, error) {
 	if db, ok := remote.DB(sess); ok {
@@ -302,7 +302,7 @@ func resolveStore(sess liteorm.Session, b binding) (wholeObjectStore, error) {
 	}
 	l, ok := localOf(sess)
 	if !ok {
-		return nil, sqlite.ErrUnsupportedBackend
+		return nil, sqlite.ErrUnsupportedSession
 	}
 	return &localStore{l: l, b: b}, nil
 }
@@ -396,7 +396,7 @@ func (s *localStore) size(ctx context.Context, id int64) (int64, error) {
 func OpenWriter[T any](ctx context.Context, sess liteorm.Session, row *T, field string, opts ...ObjectOption) (*blobstore.Writer, error) {
 	l, ok := localOf(sess)
 	if !ok {
-		return nil, sqlite.ErrUnsupportedBackend
+		return nil, sqlite.ErrUnsupportedSession
 	}
 	b, err := bind[T](field)
 	if err != nil {
@@ -413,12 +413,12 @@ func OpenWriter[T any](ctx context.Context, sess liteorm.Session, row *T, field 
 	return st.Writer(ctx, id)
 }
 
-// Read returns an io.ReaderAt+io.Closer over the row's large-object content.
+// OpenReader returns an io.ReaderAt+io.Closer over the row's large-object content.
 // A field that has never been written returns ErrNotAllocated (treat as empty).
-func Read[T any](ctx context.Context, sess liteorm.Session, row *T, field string) (*blobstore.Reader, error) {
+func OpenReader[T any](ctx context.Context, sess liteorm.Session, row *T, field string) (*blobstore.Reader, error) {
 	l, ok := localOf(sess)
 	if !ok {
-		return nil, sqlite.ErrUnsupportedBackend
+		return nil, sqlite.ErrUnsupportedSession
 	}
 	b, err := bind[T](field)
 	if err != nil {
@@ -458,7 +458,7 @@ func Size[T any](ctx context.Context, sess liteorm.Session, row *T, field string
 func Truncate[T any](ctx context.Context, sess liteorm.Session, row *T, field string, size int64, opts ...ObjectOption) error {
 	l, ok := localOf(sess)
 	if !ok {
-		return sqlite.ErrUnsupportedBackend
+		return sqlite.ErrUnsupportedSession
 	}
 	b, err := bind[T](field)
 	if err != nil {

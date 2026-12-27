@@ -43,7 +43,7 @@ func (jsonCodec) Decode(src any, dst any) error {
 	return json.Unmarshal(b, dst)
 }
 
-func (jsonCodec) StorageKind() StorageKind { return StoreText }
+func (jsonCodec) StorageKind() StorageKind { return StorageText }
 
 // EncodesNothing reports whether stored, a value's JSON, is null, which a nullable column
 // stores as NULL.
@@ -71,7 +71,7 @@ func (gobCodec) Decode(src any, dst any) error {
 	return gob.NewDecoder(bytes.NewReader(b)).Decode(dst)
 }
 
-func (gobCodec) StorageKind() StorageKind { return StoreBlob }
+func (gobCodec) StorageKind() StorageKind { return StorageBlob }
 
 // unixTimeCodec stores a time.Time as a Unix-seconds integer. The zero
 // time.Time is stored as 0 and 0 reads back as the zero time.Time, so a zero
@@ -133,7 +133,7 @@ func (unixTimeCodec) Decode(src any, dst any) error {
 	return nil
 }
 
-func (unixTimeCodec) StorageKind() StorageKind { return StoreInteger }
+func (unixTimeCodec) StorageKind() StorageKind { return StorageInteger }
 
 // Deterministic is true.
 func (unixTimeCodec) Deterministic() bool { return true }

@@ -38,8 +38,8 @@ func TestJSON_RoundTrip(t *testing.T) {
 	if got != (pt{1, 2}) {
 		t.Fatalf("json round-trip = %+v, want {1 2}", got)
 	}
-	if codec.StorageKindOf(c) != codec.StoreText {
-		t.Error("json should store as StoreText")
+	if codec.StorageKindOf(c) != codec.StorageText {
+		t.Error("json should store as StorageText")
 	}
 }
 
@@ -59,8 +59,8 @@ func TestGob_RoundTrip(t *testing.T) {
 	if len(got) != 2 || got[0] != "a" || got[1] != "b" {
 		t.Fatalf("gob round-trip = %v", got)
 	}
-	if codec.StorageKindOf(c) != codec.StoreBlob {
-		t.Error("gob should store as StoreBlob")
+	if codec.StorageKindOf(c) != codec.StorageBlob {
+		t.Error("gob should store as StorageBlob")
 	}
 }
 
@@ -81,8 +81,8 @@ func TestUnixTime_RoundTrip(t *testing.T) {
 	if !got.Equal(now) {
 		t.Fatalf("unixtime round-trip = %v, want %v", got, now)
 	}
-	if codec.StorageKindOf(c) != codec.StoreInteger {
-		t.Error("unixtime should store as StoreInteger")
+	if codec.StorageKindOf(c) != codec.StorageInteger {
+		t.Error("unixtime should store as StorageInteger")
 	}
 }
 
@@ -98,8 +98,8 @@ func TestFunc_TypedEncryption(t *testing.T) {
 		return out, nil
 	}
 	c := codec.Func(xor, xor) // self-inverse
-	if codec.StorageKindOf(c) != codec.StoreBlob {
-		t.Fatal("a []byte-stored Func codec should be StoreBlob")
+	if codec.StorageKindOf(c) != codec.StorageBlob {
+		t.Fatal("a []byte-stored Func codec should be StorageBlob")
 	}
 	plain := []byte("secret value")
 	enc, err := c.Encode(plain)
@@ -135,8 +135,8 @@ func TestFunc_IntegerStored(t *testing.T) {
 		func(v int) (int32, error) { return int32(v), nil },
 		func(n int32) (int, error) { return int(n), nil },
 	)
-	if codec.StorageKindOf(c) != codec.StoreInteger {
-		t.Fatalf("int32-stored codec should be StoreInteger, got %v", codec.StorageKindOf(c))
+	if codec.StorageKindOf(c) != codec.StorageInteger {
+		t.Fatalf("int32-stored codec should be StorageInteger, got %v", codec.StorageKindOf(c))
 	}
 	if enc, err := c.Encode(7); err != nil || enc.(int32) != 7 {
 		t.Fatalf("encode = %v, %v", enc, err)
@@ -177,7 +177,7 @@ func TestFunc_WrongType(t *testing.T) {
 type nullCodec struct{ codec.Codec }
 
 func (nullCodec) DecodeNull(any) error           { return nil }
-func (nullCodec) StorageKind() codec.StorageKind { return codec.StoreBlob }
+func (nullCodec) StorageKind() codec.StorageKind { return codec.StorageBlob }
 
 func TestDeterministic(t *testing.T) {
 	plain := codec.Func(func(b []byte) ([]byte, error) { return b, nil }, func(b []byte) ([]byte, error) { return b, nil })
@@ -200,7 +200,7 @@ func TestDeterministic(t *testing.T) {
 			t.Errorf("%s: decodes NULL: %v, want %v", name, null, tt.null)
 		}
 	}
-	if k := codec.StorageKindOf(codec.MarkDeterministic(plain)); k != codec.StoreBlob {
+	if k := codec.StorageKindOf(codec.MarkDeterministic(plain)); k != codec.StorageBlob {
 		t.Errorf("a marked codec stores %v, want blob", k)
 	}
 }

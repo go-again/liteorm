@@ -5,7 +5,7 @@ description: Use when adding or querying vector (sqlite-vec), full-text (FTS5), 
 
 # SQLite search
 
-Import `liteorm.org/dialect/sqlite/search`. These features are SQLite-only and capability-gated: `search.For[T]` takes any SQLite session (the DB, a transaction, a pinned connection, a remote quicSQL handle), the low-level constructors need the DB opened in-process by `liteorm.org/dialect/sqlite`, and both return `sqlite.ErrUnsupportedBackend` for any other dialect. Every index is a sidecar table keyed by the model's primary key.
+Import `liteorm.org/dialect/sqlite/search`. These features are SQLite-only and capability-gated: `search.For[T]` takes any SQLite session (the DB, a transaction, a pinned connection, a remote quicSQL handle), the low-level constructors need the DB opened in-process by `liteorm.org/dialect/sqlite`, and both return `sqlite.ErrUnsupportedSession` for any other dialect. Every index is a sidecar table keyed by the model's primary key.
 
 ## Declarative (recommended)
 
@@ -58,7 +58,7 @@ Tag tokens: `sync=auto` (default) · `sync=triggers` · `sync=hooks` — the `or
 
 ### Indexing existing rows (`search.Rebuild`)
 
-A sidecar indexes only writes made after `AutoMigrate` provisioned it. After adding an index to a populated table (or adopting a previous table name), call `search.Rebuild[Article](ctx, db)`: FTS5 `'rebuild'` for full-text, and empty-then-copy from the stored embedding column for a trigger-synced vector. A hook-synced vector (`orm:"-"` embedding) has no stored source and is left as is — re-save the rows through the orm (to clear wrong entries first: `orm.DropSearchIndexes[T]`, then `orm.AutoMigrate`). One transaction (joins yours when passed a tx); works on a remote session; `sqlite.ErrUnsupportedBackend` on another dialect. Bulk load into a trigger-synced index: `sqlite.DropTriggers(ctx, db, "article_fts_ai", "article_fts_ad", "article_fts_au")` (sidecar name + `_ai`/`_ad`/`_au`; missing names skipped), load, then `orm.AutoMigrate` recreates the triggers and `search.Rebuild` indexes the loaded rows.
+A sidecar indexes only writes made after `AutoMigrate` provisioned it. After adding an index to a populated table (or adopting a previous table name), call `search.Rebuild[Article](ctx, db)`: FTS5 `'rebuild'` for full-text, and empty-then-copy from the stored embedding column for a trigger-synced vector. A hook-synced vector (`orm:"-"` embedding) has no stored source and is left as is — re-save the rows through the orm (to clear wrong entries first: `orm.DropSearchIndexes[T]`, then `orm.AutoMigrate`). One transaction (joins yours when passed a tx); works on a remote session; `sqlite.ErrUnsupportedSession` on another dialect. Bulk load into a trigger-synced index: `sqlite.DropTriggers(ctx, db, "article_fts_ai", "article_fts_ad", "article_fts_au")` (sidecar name + `_ai`/`_ad`/`_au`; missing names skipped), load, then `orm.AutoMigrate` recreates the triggers and `search.Rebuild` indexes the loaded rows.
 
 ## Low-level building blocks
 
@@ -78,7 +78,7 @@ fused, _ := search.Hybrid(ctx, v, f, queryEmb, search.Term("software"), 4) // []
 docs, _ := search.Fetch[Doc](ctx, db, keys)                 // or FetchScored from []Scored; preserves order
 ```
 
-Query builders (re-exported, no gosqlite import): `Term`, `Phrase`, `Prefix`, `And`, `Or`, `Not`, `Near`, `InColumn`, `RawQuery` (FTS5 syntax passed through). All but `RawQuery` match user text literally (`InColumn`'s column name too; an unknown column is an error); several words in `Prefix` are a phrase whose last word is the prefix. Metrics: `orm.Cosine` (the default via `orm.VectorIndex(...)`), `orm.L2`, `orm.L1`, `orm.Hamming`; `orm.Metric` and `search.Metric` are the same type (`dialect.VectorMetric`). Typed index options: `WithDetail(orm.FTSDetailFull|FTSDetailColumn|FTSDetailNone)`, `WithEncoding(orm.VectorEncodingFloat32|VectorEncodingInt8|VectorEncodingBit)`, `Content` = `orm.FTSContentExternal` (the only supported mode). RRF tuning (`search.FusionOption`): `search.WithK(60)`, `search.WithWeights(wVec, wText)`.
+Query builders (re-exported, no gosqlite import): `Term`, `Phrase`, `Prefix`, `And`, `Or`, `Not`, `Near`, `InColumn`, `RawQuery` (FTS5 syntax passed through). All but `RawQuery` match user text literally (`InColumn`'s column name too; an unknown column is an error); several words in `Prefix` are a phrase whose last word is the prefix. Metrics: `orm.Cosine` (the default via `orm.VectorIndex(...)`), `orm.L2`, `orm.L1`, `orm.Hamming`; `orm.Metric` and `search.Metric` are the same type (`dialect.VectorMetric`). Typed index options: `WithDetail(orm.FTSDetailFull|FTSDetailColumn|FTSDetailNone)`, `WithEncoding(orm.VectorEncodingFloat32|VectorEncodingInt8|VectorEncodingBit)`, `Content` = `orm.FTSContentExternal` (the only supported mode). RRF tuning (`search.FusionOption`): `search.WithFusionK(60)`, `search.WithFusionWeights(wVec, wText)`.
 
 ### Custom projection: `*SQL` + `query.Raw[T]`
 
@@ -149,7 +149,7 @@ On an INTEGER PRIMARY KEY table `rowid` is an alias of the PK column, so a Rowid
 - Full-text requires an `int64` primary key (FTS5 is keyed by the integer rowid; a string-PK model errors at migrate). Vector search supports both `int64` and string PKs.
 - `search.OpenVector` attaches to `float32` sidecars only; search an `int8`/`bit` index through `search.For[T]`, which uses the declared encoding. Hook sync quantizes a `[]float32` embedding into an `int8`/`bit` sidecar; a trigger copies the base column unchanged, so a trigger-mode `int8`/`bit` index expects that column to hold already-encoded vectors.
 - A declared vector index defaults to `orm.Cosine`; the low-level `NewVector`/`OpenVector` take the metric explicitly (zero value `search.L2`).
-- A search on a non-SQLite session (Postgres, MySQL, SQL Server) returns `sqlite.ErrUnsupportedBackend`; the low-level constructors also return it for a transaction or remote session.
+- A search on a non-SQLite session (Postgres, MySQL, SQL Server) returns `sqlite.ErrUnsupportedSession`; the low-level constructors also return it for a transaction or remote session.
 - **Virtual tables don't honor `ON CONFLICT`.** A vtab's `xUpdate` callback sees an INSERT but not the statement's `ON CONFLICT … DO NOTHING` clause (spellfix1, FTS5, sqlite-vec all ignore it), so an `Upsert(..., OnConflict(...).DoNothing())` against a vtab won't dedup. For idempotent inserts use `Create` and swallow the duplicate — `if err := repo.Create(ctx, &v); err != nil && !errors.Is(err, liteorm.ErrUnique) { return err }` — or, for a spellfix1 vocabulary, `search.NewSpellfix(...).Add(ctx, words...)`, whose vocabulary is a set — the spellfix1 virtual table drops duplicate words.
 
 ## Deeper

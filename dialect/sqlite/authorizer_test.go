@@ -19,7 +19,7 @@ func TestAuthorizerDenial(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = db.Close() }()
-	bound, conn, release, err := sqlite.Pin(t.Context(), db)
+	bound, conn, release, err := sqlite.PinNative(t.Context(), db)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -74,7 +74,7 @@ func TestFailedMigrationLeavesNoSetting(t *testing.T) {
 			}
 
 			steps := []migrate.Migration{{Version: 1, Name: "broken", UpNoTx: true, Up: set + ";\nCREATE TABLE fm_parents (id INTEGER);\nINSERT INTO fm_nowhere (id) VALUES (1);"}}
-			_, err := migrate.New(b.db, migrate.WithTable("fm_ledger")).Up(ctx, steps)
+			_, err := migrate.New(b.db, migrate.WithLedgerTable("fm_ledger")).Up(ctx, steps)
 			if err == nil {
 				t.Fatal("the broken step succeeded")
 			}

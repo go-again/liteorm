@@ -44,7 +44,7 @@ func TestSearch_LocalAndSQLPathsAgree(t *testing.T) {
 			return s.Hybrid(ctx, []float32{0, 1, 0}, search.Term("fox"), 3)
 		},
 		"Hybrid tuned": func(s *search.Searcher[article]) ([]search.Hit[article], error) {
-			return s.Hybrid(ctx, []float32{0, 1, 0}, search.Term("fox"), 2, search.WithK(10), search.WithWeights(1, 3))
+			return s.Hybrid(ctx, []float32{0, 1, 0}, search.Term("fox"), 2, search.WithFusionK(10), search.WithFusionWeights(1, 3))
 		},
 	}
 	for name, run := range runs {
@@ -86,11 +86,11 @@ func TestHybrid_HandlesMatchTyped(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	scored, err := search.Hybrid(ctx, v, f, []float32{0, 1, 0}, search.Term("fox"), 3, search.WithK(10))
+	scored, err := search.Hybrid(ctx, v, f, []float32{0, 1, 0}, search.Term("fox"), 3, search.WithFusionK(10))
 	if err != nil {
 		t.Fatal(err)
 	}
-	hits, err := search.For[article](db).Hybrid(ctx, []float32{0, 1, 0}, search.Term("fox"), 3, search.WithK(10))
+	hits, err := search.For[article](db).Hybrid(ctx, []float32{0, 1, 0}, search.Term("fox"), 3, search.WithFusionK(10))
 	if err != nil {
 		t.Fatal(err)
 	}

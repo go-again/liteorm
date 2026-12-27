@@ -2,19 +2,19 @@
 
 The `liteorm.org/dialect/sqlite/changeset` package exposes SQLite's SESSION extension through LiteORM. A changeset is a compact binary diff of the rows a set of statements touched. You can capture one on a database, invert it, concatenate it with another, and apply it to a different database with a Go conflict handler. The classic uses are audit logs, one-way replication, and undo.
 
-Like the search package, this is SQLite-only and capability-gated: every function takes a `liteorm.Session` opened by `liteorm.org/dialect/sqlite`, or a remote SQLite session. A session on Postgres, MySQL or SQL Server is refused with `sqlite.ErrUnsupportedBackend` before any statement runs.
+Like the search package, this is SQLite-only and capability-gated: every function takes a `liteorm.Session` opened by `liteorm.org/dialect/sqlite`, or a remote SQLite session. A session on Postgres, MySQL or SQL Server is refused with `sqlite.ErrUnsupportedSession` before any statement runs.
 
 ## Capturing changes
 
-`changeset.Capture` records every mutation a function makes to the listed tables and returns the serialized changeset. It pins a dedicated connection so the recording session and the mutations share one physical connection — so the mutations inside the function **must run against the session `Capture` hands back**, not the original handle.
+`changeset.Capture` records every mutation a function makes to the listed tables and returns the serialized changeset. It pins a dedicated connection so the recording session and the mutations share one physical connection — so the mutations inside the function **must run on the handle `Capture` passes in**, not the original handle.
 
 ```go
 import "liteorm.org/dialect/sqlite/changeset"
 
 cs, err := changeset.Capture(ctx, db, []string{"users", "orders"},
-	func(ctx context.Context, s liteorm.Session) error {
-		// Mutations MUST use s — the pinned session — to be recorded.
-		_, err := s.Exec(ctx, `UPDATE users SET name = ? WHERE id = ?`, "Ada", 1)
+	func(pinned *liteorm.DB) error {
+		// Mutations MUST use pinned to be recorded.
+		_, err := pinned.Exec(ctx, `UPDATE users SET name = ? WHERE id = ?`, "Ada", 1)
 		return err
 	},
 )

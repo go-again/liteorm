@@ -85,7 +85,7 @@ type QueryEvent struct {
 //
 // Register observers with WithObserver. They fire for statements on a *DB, on
 // any transaction started from it, and on any handle pinned to one of its
-// connections (DB.RunPinned, and a backend's pinning accessors such as sqlite.Pin).
+// connections (DB.RunPinned, and a backend's pinning accessors such as sqlite.PinNative).
 type Observer interface {
 	// BeforeQuery runs before the statement; the context it returns is passed
 	// on to the statement and to AfterQuery.

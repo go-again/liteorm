@@ -29,7 +29,7 @@ type Info struct {
 func Stat[T any](ctx context.Context, sess liteorm.Session, row *T, field string) (Info, error) {
 	l, ok := localOf(sess)
 	if !ok {
-		return Info{}, sqlite.ErrUnsupportedBackend
+		return Info{}, sqlite.ErrUnsupportedSession
 	}
 	b, err := bind[T](field)
 	if err != nil {
@@ -62,7 +62,7 @@ func Stat[T any](ctx context.Context, sess liteorm.Session, row *T, field string
 func Clone[T any](ctx context.Context, sess liteorm.Session, dst, src *T, field string) error {
 	l, ok := localOf(sess)
 	if !ok {
-		return sqlite.ErrUnsupportedBackend
+		return sqlite.ErrUnsupportedSession
 	}
 	b, err := bind[T](field)
 	if err != nil {

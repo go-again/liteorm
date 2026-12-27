@@ -336,7 +336,7 @@ func (l lateCodec) StorageKind() codec.StorageKind {
 	if c, ok := codec.Get(l.name); ok {
 		return codec.StorageKindOf(c)
 	}
-	return codec.StoreText
+	return codec.StorageText
 }
 
 // Deterministic reports whether the registered codec says it is deterministic.

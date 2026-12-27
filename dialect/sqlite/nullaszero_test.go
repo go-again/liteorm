@@ -9,9 +9,9 @@ import (
 	"liteorm.org/dialect/sqlite"
 )
 
-// TestPin_InheritsNullAsZero: a handle from Pin or PinConn has the
+// TestPinNative_InheritsNullAsZero: a handle from PinNative or PinConn has the
 // WithNullAsZero setting of the DB it is pinned from.
-func TestPin_InheritsNullAsZero(t *testing.T) {
+func TestPinNative_InheritsNullAsZero(t *testing.T) {
 	ctx := context.Background()
 	for _, v := range []bool{true, false} {
 		db, err := sqlite.Open(ctx, filepath.Join(t.TempDir(), "pin.db"), liteorm.WithNullAsZero(v))

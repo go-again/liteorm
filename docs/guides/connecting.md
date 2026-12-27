@@ -62,7 +62,7 @@ The other SQLite entry points return the same `*liteorm.DB`:
 | --- | --- |
 | `sqlite.OpenEncrypted(ctx, path, key)` / `sqlite.OpenEncryptedConfig(ctx, cfg, copts)` | a database encrypted at rest, with a 32-byte key or full cipher options; see [Encryption](encryption.md) |
 | `vault.Open(ctx, path)` / `vault.OpenConfig(ctx, cfg, vopts)` | a compressed and/or encrypted single-file container, from `liteorm.org/dialect/sqlite/vault`; see [Vault](vault.md) |
-| `sqlite.Wrap(g)` | a `*gosqlite.DB` you opened yourself, typically through a VFS package; returns no error |
+| `sqlite.WrapNative(g)` | a `*gosqlite.DB` you opened yourself, typically through a VFS package; returns no error |
 | `sqlite.WrapDB(db)` | a `*sql.DB` on a remote quicSQL server, for mTLS or keyring auth; returns no error (see below) |
 
 ### In-memory databases

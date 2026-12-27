@@ -53,7 +53,7 @@ func (c ColumnField) Updatable() bool { return c.f.access.Update }
 // it has none.
 func (c ColumnField) CodecStorage() (kind codec.StorageKind, ok bool) {
 	if c.f.codec == nil {
-		return codec.StoreText, false
+		return codec.StorageText, false
 	}
 	return codec.StorageKindOf(c.f.codec), true
 }
@@ -131,7 +131,7 @@ func (c ColumnField) NotJSON() string {
 		return ""
 	}
 	if kind, ok := c.CodecStorage(); ok {
-		if kind == codec.StoreText {
+		if kind == codec.StorageText {
 			return ""
 		}
 		return "its field is stored through a codec as " + kind.String()

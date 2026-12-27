@@ -52,7 +52,7 @@ func (s *Searcher[T]) Field(name string) *Searcher[T] { c := *s; c.field = name;
 // then reads further down the index, so it returns k hits whenever the index
 // ranks at least k live models within its first 4096 entries (the deepest a
 // vec0 KNN query reads; a k above that is an error from vec0).
-func (s *Searcher[T]) Vector(ctx context.Context, query []float32, k int) ([]Hit[T], error) {
+func (s *Searcher[T]) Vector(ctx context.Context, embedding []float32, k int) ([]Hit[T], error) {
 	if err := checkK(k); err != nil {
 		return nil, err
 	}
@@ -65,7 +65,7 @@ func (s *Searcher[T]) Vector(ctx context.Context, query []float32, k int) ([]Hit
 		return nil, err
 	}
 	return liveHits[T](ctx, s.sess, k, func(n int) ([]scoredKey, bool, error) {
-		return vectorDepth(ctx, sc, spec, query, n, k)
+		return vectorDepth(ctx, sc, spec, embedding, n, k)
 	})
 }
 
@@ -94,12 +94,12 @@ func (s *Searcher[T]) FullText(ctx context.Context, q Query, k int) ([]Hit[T], e
 // rankings with reciprocal rank fusion (larger score is better). It returns up
 // to k live models as Vector does: when entries are dropped after fusion, both
 // rankings are read deeper and fused again.
-// The RRF tuning options (WithK, WithWeights) pass via fuse.
+// The RRF tuning options (WithFusionK, WithFusionWeights) pass via fuse.
 //
 // Field picks the index of each kind that covers the named field. When the field
 // is covered by an index of one kind only, the other kind uses its index if T
 // declares exactly one of that kind; more than one is ambiguous and an error.
-func (s *Searcher[T]) Hybrid(ctx context.Context, query []float32, q Query, k int, fuse ...FusionOption) ([]Hit[T], error) {
+func (s *Searcher[T]) Hybrid(ctx context.Context, embedding []float32, q Query, k int, fuse ...FusionOption) ([]Hit[T], error) {
 	if err := checkK(k); err != nil {
 		return nil, err
 	}
@@ -112,7 +112,7 @@ func (s *Searcher[T]) Hybrid(ctx context.Context, query []float32, q Query, k in
 		return nil, err
 	}
 	return liveHits[T](ctx, s.sess, k, func(n int) ([]scoredKey, bool, error) {
-		vItems, vMore, err := vectorDepth(ctx, sc, vspec, query, n, k)
+		vItems, vMore, err := vectorDepth(ctx, sc, vspec, embedding, n, k)
 		if err != nil {
 			return nil, false, err
 		}
@@ -132,10 +132,10 @@ const vecKNNLimit = 4096
 // vectorDepth reads the n nearest entries of a vector index for a search of k
 // hits, and reports whether a deeper read could return more. A read deeper than
 // k stops at vecKNNLimit; the first read, n = k, is passed through as asked.
-func vectorDepth(ctx context.Context, sc scorer, spec dialect.SearchSpec, query []float32, n, k int) ([]scoredKey, bool, error) {
+func vectorDepth(ctx context.Context, sc scorer, spec dialect.SearchSpec, embedding []float32, n, k int) ([]scoredKey, bool, error) {
 	limit := max(k, vecKNNLimit)
 	n = min(n, limit)
-	items, err := sc.vector(ctx, spec, query, n)
+	items, err := sc.vector(ctx, spec, embedding, n)
 	return items, len(items) == n && n < limit, err
 }
 
@@ -166,7 +166,7 @@ func liveHits[T any](ctx context.Context, sess liteorm.Session, k int, fetch fun
 // pairs in rank order: a vector KNN by distance, a full-text MATCH by BM25 rank.
 // Each search picks one with scorerFor.
 type scorer interface {
-	vector(ctx context.Context, spec dialect.SearchSpec, query []float32, k int) ([]scoredKey, error)
+	vector(ctx context.Context, spec dialect.SearchSpec, embedding []float32, k int) ([]scoredKey, error)
 	fullText(ctx context.Context, spec dialect.SearchSpec, q Query, k int) ([]scoredKey, error)
 }
 
@@ -174,13 +174,13 @@ type scorer interface {
 // dialect/sqlite uses the native vec/fts handles. Any other SQLite session — a
 // remote quicSQL handle, a transaction, a pinned connection — runs the searches
 // as SQL through the session. A session on another dialect has no vec0/fts5
-// sidecars and returns sqlite.ErrUnsupportedBackend.
+// sidecars and returns sqlite.ErrUnsupportedSession.
 func scorerFor(sess liteorm.Session) (scorer, error) {
 	if g, ok := sqlite.Native(sess); ok {
 		return localScorer{db: g.DB}, nil
 	}
 	if sess.Dialect() != sqlgen.SQLite {
-		return nil, sqlite.ErrUnsupportedBackend
+		return nil, sqlite.ErrUnsupportedSession
 	}
 	return sqlScorer{sess: sess}, nil
 }
@@ -193,7 +193,7 @@ type localScorer struct{ db *sql.DB }
 // the query vector is bound in the form the column holds. A rowid-keyed sidecar
 // yields int64 keys; one keyed by a non-integer primary key names its key
 // column after that key, as it was provisioned, and yields string keys.
-func (l localScorer) vector(ctx context.Context, spec dialect.SearchSpec, query []float32, k int) ([]scoredKey, error) {
+func (l localScorer) vector(ctx context.Context, spec dialect.SearchSpec, embedding []float32, k int) ([]scoredKey, error) {
 	opts, err := vectorOptions(spec)
 	if err != nil {
 		return nil, err
@@ -203,7 +203,7 @@ func (l localScorer) vector(ctx context.Context, spec dialect.SearchSpec, query 
 		if err != nil {
 			return nil, err
 		}
-		ns, err := tbl.KNNSlice(ctx, query, k)
+		ns, err := tbl.KNNSlice(ctx, embedding, k)
 		if err != nil {
 			return nil, err
 		}
@@ -217,7 +217,7 @@ func (l localScorer) vector(ctx context.Context, spec dialect.SearchSpec, query 
 	if err != nil {
 		return nil, err
 	}
-	scored, err := (&Vector{tbl: tbl, db: l.db}).SearchScored(ctx, query, k)
+	scored, err := (&Vector{tbl: tbl, db: l.db}).SearchScored(ctx, embedding, k)
 	if err != nil {
 		return nil, err
 	}
@@ -244,7 +244,7 @@ func (l localScorer) fullText(ctx context.Context, spec dialect.SearchSpec, q Qu
 func OpenVector(sess liteorm.Session, name string, dim int, metric Metric) (*Vector, error) {
 	g, ok := sqlite.Native(sess)
 	if !ok {
-		return nil, sqlite.ErrUnsupportedBackend
+		return nil, sqlite.ErrUnsupportedSession
 	}
 	vm, err := vecMetric(metric)
 	if err != nil {
@@ -288,7 +288,7 @@ var vecEncodings = map[dialect.VectorEncoding]vec.Encoding{
 func OpenFullText(sess liteorm.Session, name string, cols ...string) (*FullText, error) {
 	g, ok := sqlite.Native(sess)
 	if !ok {
-		return nil, sqlite.ErrUnsupportedBackend
+		return nil, sqlite.ErrUnsupportedSession
 	}
 	idx, err := fts.Open[int64, string](g.DB, name, cols...)
 	if err != nil {

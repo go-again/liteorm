@@ -349,7 +349,7 @@ func FromDB(ctx context.Context, sess liteorm.Session, tables ...string) ([]Mode
 }
 
 // columnGoType returns the Go type of a field that holds every value of a column of the type
-// that d's catalog calls sqlType. It is SQLToGo's, but where the same name stands for
+// that d's catalog calls sqlType. It is GoType's, but where the same name stands for
 // something else on d, or its values don't fit.
 func columnGoType(d dialect.Dialect, sqlType string) string {
 	name, mod, _ := strings.Cut(strings.ToLower(sqlType), "(")
@@ -363,7 +363,7 @@ func columnGoType(d dialect.Dialect, sqlType string) string {
 	case name == "time" && declaredType(d, sqlType) == "":
 		return "string" // MySQL's can be negative or beyond a day, and SQLite's is text
 	}
-	return SQLToGo(sqlType, CoarseTypes)
+	return GoType(sqlType, CoarseTypes)
 }
 
 // computedColumns returns the columns of table whose value the database computes, on a

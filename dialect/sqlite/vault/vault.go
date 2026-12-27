@@ -101,7 +101,7 @@ func OpenConfig(ctx context.Context, cfg gosqlite.Config, vopts Options, opts ..
 	if err != nil {
 		return nil, err
 	}
-	return sqlite.Wrap(g, opts...), nil
+	return sqlite.WrapNative(g, opts...), nil
 }
 
 // OpenSnapshot opens a vault database at path in the snapshot model — inflated to
@@ -135,7 +135,7 @@ func OpenSnapshotConfig(ctx context.Context, cfg gosqlite.Config, vopts Options,
 	if err != nil {
 		return nil, err
 	}
-	return sqlite.Wrap(g, opts...), nil
+	return sqlite.WrapNative(g, opts...), nil
 }
 
 // checkPath returns an error for a path with the parameters of a DSN behind it, which would

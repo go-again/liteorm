@@ -611,7 +611,7 @@ func TestMigrateRefusesForeignKeysPragmaInTransaction(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pinned, _, release, err := sqlite.Pin(ctx, db)
+	pinned, _, release, err := sqlite.PinNative(ctx, db)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -682,7 +682,7 @@ func TestMigrateWaitsOutSlowStep(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = db.Close() })
-		pinned, _, release, err := sqlite.Pin(ctx, db)
+		pinned, _, release, err := sqlite.PinNative(ctx, db)
 		if err != nil {
 			t.Fatal(err)
 		}

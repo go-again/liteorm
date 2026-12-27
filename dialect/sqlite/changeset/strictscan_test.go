@@ -25,8 +25,8 @@ func TestCapture_InheritsStrictScan(t *testing.T) {
 	}
 	for name, db := range map[string]*liteorm.DB{"local": local, "remote": sqlite.WrapDB(sdb, liteorm.WithStrictScan(true))} {
 		t.Cleanup(func() { _ = db.Close() })
-		if _, err := changeset.Capture(ctx, db, nil, func(_ context.Context, s liteorm.Session) error {
-			if h, ok := s.(interface{ StrictScan() bool }); !ok || !h.StrictScan() {
+		if _, err := changeset.Capture(ctx, db, nil, func(s *liteorm.DB) error {
+			if !s.StrictScan() {
 				t.Errorf("%s: the capture handle does not scan strictly", name)
 			}
 			return nil

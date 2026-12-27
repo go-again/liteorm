@@ -48,11 +48,11 @@ func TestRemote_WriteFromRejectsOptions(t *testing.T) {
 		opt  lob.ObjectOption
 	}{
 		{"WithCompression", lob.WithCompression(orm.CompressionBest)},
-		{"WithVersioning", lob.WithVersioning(lob.Policy{KeepVersions: 2})},
+		{"WithRetention", lob.WithRetention(lob.RetentionPolicy{KeepVersions: 2})},
 	} {
 		_, err := lob.WriteFrom(ctx, db, d, "Content", strings.NewReader("x"), c.opt)
-		if !errors.Is(err, sqlite.ErrUnsupportedBackend) || !strings.Contains(err.Error(), c.name) {
-			t.Fatalf("%s: err = %v, want ErrUnsupportedBackend naming the option", c.name, err)
+		if !errors.Is(err, sqlite.ErrUnsupportedSession) || !strings.Contains(err.Error(), c.name) {
+			t.Fatalf("%s: err = %v, want ErrUnsupportedSession naming the option", c.name, err)
 		}
 	}
 	if d.Content.Allocated() || srv.Blobs("ovdocs_content") != 0 {
@@ -82,18 +82,18 @@ func TestRemote_OtherDialectUnsupported(t *testing.T) {
 	db := sqladapter.Open(sdb, sqlgen.MySQL, func(err error) error { return err })
 	defer db.Close()
 	d := &ovdoc{ID: 1}
-	if _, err := lob.WriteFrom(ctx, db, d, "Content", strings.NewReader("x")); !errors.Is(err, sqlite.ErrUnsupportedBackend) {
-		t.Errorf("WriteFrom: err = %v, want ErrUnsupportedBackend", err)
+	if _, err := lob.WriteFrom(ctx, db, d, "Content", strings.NewReader("x")); !errors.Is(err, sqlite.ErrUnsupportedSession) {
+		t.Errorf("WriteFrom: err = %v, want ErrUnsupportedSession", err)
 	}
 	d.Content = orm.LOB(7)
-	if _, err := lob.ReadAll(ctx, db, d, "Content"); !errors.Is(err, sqlite.ErrUnsupportedBackend) {
-		t.Errorf("ReadAll: err = %v, want ErrUnsupportedBackend", err)
+	if _, err := lob.ReadAll(ctx, db, d, "Content"); !errors.Is(err, sqlite.ErrUnsupportedSession) {
+		t.Errorf("ReadAll: err = %v, want ErrUnsupportedSession", err)
 	}
-	if _, err := lob.Size(ctx, db, d, "Content"); !errors.Is(err, sqlite.ErrUnsupportedBackend) {
-		t.Errorf("Size: err = %v, want ErrUnsupportedBackend", err)
+	if _, err := lob.Size(ctx, db, d, "Content"); !errors.Is(err, sqlite.ErrUnsupportedSession) {
+		t.Errorf("Size: err = %v, want ErrUnsupportedSession", err)
 	}
-	if err := lob.Drop(ctx, db, d, "Content"); !errors.Is(err, sqlite.ErrUnsupportedBackend) {
-		t.Errorf("Drop: err = %v, want ErrUnsupportedBackend", err)
+	if err := lob.Drop(ctx, db, d, "Content"); !errors.Is(err, sqlite.ErrUnsupportedSession) {
+		t.Errorf("Drop: err = %v, want ErrUnsupportedSession", err)
 	}
 	if calls := srv.Calls(); len(calls) != 0 {
 		t.Errorf("wire operations reached the server: %v", calls)

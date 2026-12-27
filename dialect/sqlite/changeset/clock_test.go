@@ -28,8 +28,8 @@ func TestCapture_InheritsClock(t *testing.T) {
 	}
 	for name, db := range map[string]*liteorm.DB{"local": local, "remote": sqlite.WrapDB(sdb, clock)} {
 		t.Cleanup(func() { _ = db.Close() })
-		if _, err := changeset.Capture(ctx, db, nil, func(_ context.Context, s liteorm.Session) error {
-			if h, ok := s.(interface{ Now() time.Time }); !ok || h.Now() != now {
+		if _, err := changeset.Capture(ctx, db, nil, func(s *liteorm.DB) error {
+			if s.Now() != now {
 				t.Errorf("%s: the capture handle does not have the clock", name)
 			}
 			return nil

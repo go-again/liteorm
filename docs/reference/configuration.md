@@ -49,7 +49,7 @@ This flag redacts the statement **log** only. An observer still receives the rea
 
 ### WithObserver
 
-An observer wraps statement execution with `BeforeQuery` / `AfterQuery`. Register one or more; they compose as an onion — `BeforeQuery` in registration order, `AfterQuery` in reverse — and fire on the `*DB`, on any transaction started from it, and on a pinned handle (`RunPinned`, `sqlite.Pin`). A context `BeforeQuery` derives covers the statement, up to `AfterQuery`; the rows are read under the caller's context.
+An observer wraps statement execution with `BeforeQuery` / `AfterQuery`. Register one or more; they compose as an onion — `BeforeQuery` in registration order, `AfterQuery` in reverse — and fire on the `*DB`, on any transaction started from it, and on a pinned handle (`RunPinned`, `sqlite.PinNative`). A context `BeforeQuery` derives covers the statement, up to `AfterQuery`; the rows are read under the caller's context.
 
 ```go
 db, err := sqlite.Open(ctx, "app.db", liteorm.WithObserver(metrics, tracing))
@@ -142,12 +142,12 @@ Options that belong to one call or one type live in the package that uses them. 
 | `orm.MigrateOption` | `orm.AutoMigrate`, `orm.AutoMigrateAll` | `WithForeignKeys` ([foreign keys](../guides/migrations.md#foreign-key-constraints-opt-in)), `WithMissingForeignKeys` ([on a table that exists](../guides/indexes-constraints.md#constraints-on-a-table-that-exists)) · `WithReplaceChangedIndexes`, `WithChangedIndexReport` ([changed indexes](../guides/migrations.md#changed-indexes)) · `WithPreviousTableNames` ([renaming a table](../guides/migrations.md#renaming-a-models-table)) · `WithLOBChunkSize`, `WithLOBCompression`, `WithLOBDedup` ([large objects](../guides/large-objects.md#per-database-overrides-operator-flags)) |
 | `orm.LoadOption` | `Repo.Preload`, `orm.Load`, `orm.LoadPath`, `Preloader.With` | `LoadWhere`, `LoadOrderBy`, `LoadIncludeDeleted` ([loading a relation](../guides/associations.md#loading-a-relation)) |
 | `orm.SearchIndex` methods | a model's `SearchIndexes()` | `WithName`, `WithSync`, `WithTokenizer`, `WithPrefix`, `WithDetail`, `WithWeights`, `WithMetric`, `WithEncoding` ([search indexes](../guides/sqlite-search.md#declaring-indexes-method-or-tags)) |
-| `migrate.Option` | `migrate.New` | `WithTable`, `WithRetryPolicy`, `WithNewerVersionAllowed` ([the migration runner](../guides/migrations.md#the-migration-runner)) |
+| `migrate.Option` | `migrate.New` | `WithLedgerTable`, `WithRetryPolicy`, `WithNewerVersionAllowed` ([the migration runner](../guides/migrations.md#the-migration-runner)) |
 | `migrate.GoOption` | `migrate.NewGoMigrator` | `WithHistoryTable`, `WithInitialSchema`, `WithUnknownNamesAllowed` ([migrations in Go](../guides/migrations.md#migrations-in-go)) |
 | `devlog.Options` | `devlog.NewHandler` | `Level`, `NoColor`, `SlowThreshold`, `AbsPath` ([logging](../guides/logging.md#colored-development-output)); the `NO_COLOR` environment variable turns color off too |
-| `lob.ObjectOption` | `lob.OpenWriter`, `lob.WriteFrom`, `lob.Truncate` and the `Tx` forms | `WithCompression`, `WithVersioning` ([large objects](../guides/large-objects.md#more-operations)) |
+| `lob.ObjectOption` | `lob.OpenWriter`, `lob.WriteFrom`, `lob.Truncate` and the `Tx` forms | `WithCompression`, `WithRetention` ([large objects](../guides/large-objects.md#more-operations)) |
 | `lob.VersionOption` | `lob.NewVersion` | `WithLabel` ([large objects](../guides/large-objects.md#more-operations)) |
-| `search.FusionOption` | `search.Hybrid`, `Searcher.Hybrid` | `WithK`, `WithWeights` ([low-level search](../guides/sqlite-search.md#low-level-building-blocks)) |
+| `search.FusionOption` | `search.Hybrid`, `Searcher.Hybrid` | `WithFusionK`, `WithFusionWeights` ([low-level search](../guides/sqlite-search.md#low-level-building-blocks)) |
 | `search.CorrectOption` | `Spellfix` corrections | `WithCorrectDistance`, `WithCorrectLimit` ([fuzzy correction](../guides/sqlite-search.md#fuzzy-correction-with-spellfix1)) |
 | `changeset.ApplyOption` | `changeset.Apply` | `WithConflictHandler`, `WithTableFilter` ([applying a changeset](../guides/sqlite-changeset.md#applying-a-changeset)) |
 | `vault.Options` | `vault.OpenConfig`, `vault.OpenSnapshotConfig` | compression level, keys, recipients, `Authenticate` ([vault](../guides/vault.md)) |

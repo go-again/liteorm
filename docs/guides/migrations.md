@@ -232,7 +232,7 @@ migs, err := migrate.Load(sub)
 Construct a `Migrator` bound to a session, then drive it:
 
 ```go
-m := migrate.New(sess) // or migrate.New(sess, migrate.WithTable("my_ledger"))
+m := migrate.New(sess) // or migrate.New(sess, migrate.WithLedgerTable("my_ledger"))
 
 n, err := m.Up(ctx, migs)            // apply every pending migration; n = how many ran
 n, err = m.UpTo(ctx, migs, 5)        // apply up to and including version 5

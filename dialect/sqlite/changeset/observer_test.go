@@ -44,7 +44,7 @@ func TestCapture_InheritsObservers(t *testing.T) {
 		if _, err := db.Exec(ctx, `CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT NOT NULL)`); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := changeset.Capture(ctx, db, nil, func(ctx context.Context, s liteorm.Session) error {
+		if _, err := changeset.Capture(ctx, db, nil, func(s *liteorm.DB) error {
 			_, err := s.Exec(ctx, insert)
 			return err
 		}); err != nil {

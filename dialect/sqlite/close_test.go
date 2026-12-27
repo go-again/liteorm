@@ -73,8 +73,8 @@ func TestClose_ThenUse(t *testing.T) {
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, _, err := sqlite.Pin(ctx, db); err == nil {
-		t.Error("Pin on a closed handle succeeded")
+	if _, _, _, err := sqlite.PinNative(ctx, db); err == nil {
+		t.Error("PinNative on a closed handle succeeded")
 	}
 	if _, _, _, err := sqlite.PinConn(ctx, db); err == nil {
 		t.Error("PinConn on a closed handle succeeded")

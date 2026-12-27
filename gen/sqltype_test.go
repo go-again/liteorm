@@ -26,8 +26,8 @@ func TestSQLToGoWholeTypeNames(t *testing.T) {
 		{"varchar(10) binary", "string"},
 	}
 	for _, c := range cases {
-		if got := SQLToGo(c.sqlType, CoarseTypes); got != c.want {
-			t.Errorf("SQLToGo(%q, CoarseTypes) = %q, want %q", c.sqlType, got, c.want)
+		if got := GoType(c.sqlType, CoarseTypes); got != c.want {
+			t.Errorf("GoType(%q, CoarseTypes) = %q, want %q", c.sqlType, got, c.want)
 		}
 	}
 }
@@ -60,11 +60,11 @@ func TestSQLToGoPolicies(t *testing.T) {
 			name = strings.ReplaceAll(name, "_", " ")
 			names[name] = true
 			for _, n := range []string{name, strings.ToUpper(name)} {
-				if got := SQLToGo(n, CoarseTypes); got != c.coarse {
-					t.Errorf("SQLToGo(%q, CoarseTypes) = %q, want %q", n, got, c.coarse)
+				if got := GoType(n, CoarseTypes); got != c.coarse {
+					t.Errorf("GoType(%q, CoarseTypes) = %q, want %q", n, got, c.coarse)
 				}
-				if got := SQLToGo(n, PreciseTypes); got != c.precise {
-					t.Errorf("SQLToGo(%q, PreciseTypes) = %q, want %q", n, got, c.precise)
+				if got := GoType(n, PreciseTypes); got != c.precise {
+					t.Errorf("GoType(%q, PreciseTypes) = %q, want %q", n, got, c.precise)
 				}
 			}
 		}
@@ -77,8 +77,8 @@ func TestSQLToGoPolicies(t *testing.T) {
 	// Apart from a trailing length or precision, the whole name must match
 	// under PreciseTypes.
 	for _, n := range []string{"int unsigned", "integer[]", "varchar(10) binary", "nvarchar(max)", "datetime2(7)", ""} {
-		if got := SQLToGo(n, PreciseTypes); got != "any" {
-			t.Errorf("SQLToGo(%q, PreciseTypes) = %q, want any", n, got)
+		if got := GoType(n, PreciseTypes); got != "any" {
+			t.Errorf("GoType(%q, PreciseTypes) = %q, want any", n, got)
 		}
 	}
 }
@@ -97,8 +97,8 @@ func TestSQLToGoPreciseModifiers(t *testing.T) {
 		"doubleprecision": "float64", "charactervarying(10)": "string", "timestampwithtimezone": "time.Time",
 		"unsignedbigint": "any", "varyingcharacter(10)": "any", "nativecharacter(70)": "any",
 	} {
-		if got := SQLToGo(n, PreciseTypes); got != want {
-			t.Errorf("SQLToGo(%q, PreciseTypes) = %q, want %q", n, got, want)
+		if got := GoType(n, PreciseTypes); got != want {
+			t.Errorf("GoType(%q, PreciseTypes) = %q, want %q", n, got, want)
 		}
 	}
 }

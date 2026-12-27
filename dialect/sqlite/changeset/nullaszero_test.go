@@ -25,8 +25,8 @@ func TestCapture_InheritsNullAsZero(t *testing.T) {
 	}
 	for name, db := range map[string]*liteorm.DB{"local": local, "remote": sqlite.WrapDB(sdb, liteorm.WithNullAsZero(true))} {
 		t.Cleanup(func() { _ = db.Close() })
-		if _, err := changeset.Capture(ctx, db, nil, func(_ context.Context, s liteorm.Session) error {
-			if h, ok := s.(interface{ NullAsZero() bool }); !ok || !h.NullAsZero() {
+		if _, err := changeset.Capture(ctx, db, nil, func(s *liteorm.DB) error {
+			if !s.NullAsZero() {
 				t.Errorf("%s: the capture handle does not read NULL as zero", name)
 			}
 			return nil

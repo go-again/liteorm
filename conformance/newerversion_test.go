@@ -34,7 +34,7 @@ func nvMigs(from, to uint64) []migrate.Migration {
 }
 
 func nvNew(sess liteorm.Session, opts ...migrate.Option) *migrate.Migrator {
-	return migrate.New(sess, append(opts, migrate.WithTable(nvLedger))...)
+	return migrate.New(sess, append(opts, migrate.WithLedgerTable(nvLedger))...)
 }
 
 func nvDrop(t *testing.T, db *liteorm.DB) {

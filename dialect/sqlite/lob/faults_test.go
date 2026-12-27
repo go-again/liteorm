@@ -96,7 +96,7 @@ func openFaulty(t *testing.T) (*liteorm.DB, *execFaults) {
 		t.Fatal(err)
 	}
 	f := &execFaults{}
-	db := sqlite.Wrap(&gosqlite.DB{DB: sql.OpenDB(faultConnector{Connector: inner, f: f})})
+	db := sqlite.WrapNative(&gosqlite.DB{DB: sql.OpenDB(faultConnector{Connector: inner, f: f})})
 	t.Cleanup(func() { _ = db.Close() })
 	return db, f
 }

@@ -85,7 +85,7 @@ func TestAddedColumnFillsDefault(t *testing.T) {
 				if err != nil {
 					return err
 				}
-				_, err = migrate.New(b.db, migrate.WithTable("column_defaults_versions")).Up(ctx, []migrate.Migration{{Version: 1, Name: "add", Up: up}})
+				_, err = migrate.New(b.db, migrate.WithLedgerTable("column_defaults_versions")).Up(ctx, []migrate.Migration{{Version: 1, Name: "add", Up: up}})
 				return err
 			},
 		} {
@@ -183,7 +183,7 @@ func testBoolDefaults[T any](t *testing.T) {
 			if err != nil {
 				return err
 			}
-			_, err = migrate.New(b.db, migrate.WithTable(ledger)).Up(ctx, []migrate.Migration{{Version: 1, Name: "add", Up: up}})
+			_, err = migrate.New(b.db, migrate.WithLedgerTable(ledger)).Up(ctx, []migrate.Migration{{Version: 1, Name: "add", Up: up}})
 			return err
 		}
 		auto := func() error { return orm.AutoMigrate[T](ctx, b.db) }

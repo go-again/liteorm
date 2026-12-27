@@ -9,9 +9,9 @@ import (
 	"liteorm.org/dialect/sqlite"
 )
 
-// TestPin_InheritsStrictScan: a handle from Pin or PinConn has the
+// TestPinNative_InheritsStrictScan: a handle from PinNative or PinConn has the
 // WithStrictScan setting of the DB it is pinned from.
-func TestPin_InheritsStrictScan(t *testing.T) {
+func TestPinNative_InheritsStrictScan(t *testing.T) {
 	ctx := context.Background()
 	for _, v := range []bool{true, false} {
 		db, err := sqlite.Open(ctx, filepath.Join(t.TempDir(), "pin.db"), liteorm.WithStrictScan(v))

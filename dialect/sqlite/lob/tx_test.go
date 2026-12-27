@@ -79,7 +79,7 @@ func TestLOB_InTx_Atomic(t *testing.T) {
 	if !got.Content.Allocated() {
 		t.Fatal("committed content id not persisted to the row")
 	}
-	r, err := lob.Read(ctx, db, &got, "Content")
+	r, err := lob.OpenReader(ctx, db, &got, "Content")
 	if err != nil {
 		t.Fatal(err)
 	}

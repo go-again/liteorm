@@ -32,11 +32,11 @@ import (
 //
 // Rebuild runs in one transaction: on a *liteorm.DB it begins and commits its
 // own, and on a transaction it joins the caller's. It takes any SQLite session,
-// including a remote one, and returns sqlite.ErrUnsupportedBackend for a session
+// including a remote one, and returns sqlite.ErrUnsupportedSession for a session
 // on another dialect. A model that declares no search index is an error.
 func Rebuild[T any](ctx context.Context, sess liteorm.Session) error {
 	if sess.Dialect() != sqlgen.SQLite {
-		return sqlite.ErrUnsupportedBackend
+		return sqlite.ErrUnsupportedSession
 	}
 	specs, err := orm.SearchSpecs[T]()
 	if err != nil {

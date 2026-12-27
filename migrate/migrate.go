@@ -242,8 +242,8 @@ const (
 	ledgerDirty        = "dirty"   // the dirty flag column
 )
 
-// WithTable overrides the ledger table name (default "schema_migrations").
-func WithTable(name string) Option { return func(m *Migrator) { m.table = name } }
+// WithLedgerTable overrides the ledger table name (default "schema_migrations").
+func WithLedgerTable(name string) Option { return func(m *Migrator) { m.table = name } }
 
 // WithRetryPolicy sets how a step transaction is retried when it fails with a
 // retryable error ([liteorm.IsRetryable]): typically a runner that waited on
@@ -289,9 +289,9 @@ func (m *Migrator) qi(name string) string {
 	return string(m.sess.Dialect().QuoteIdent(nil, name))
 }
 
-// Version returns the current applied version and whether the ledger is dirty.
+// Version returns the current applied version, 0 for none, and whether the ledger is dirty.
 // It creates the ledger table if it does not exist yet.
-func (m *Migrator) Version(ctx context.Context) (uint64, bool, error) {
+func (m *Migrator) Version(ctx context.Context) (version uint64, dirty bool, err error) {
 	if err := m.ensureLedger(ctx); err != nil {
 		return 0, false, err
 	}
@@ -299,8 +299,7 @@ func (m *Migrator) Version(ctx context.Context) (uint64, bool, error) {
 	if err != nil || !found {
 		return 0, false, err
 	}
-	dirty, err := toBool(flag)
-	if err != nil {
+	if dirty, err = toBool(flag); err != nil {
 		return 0, false, fmt.Errorf("migrate: column %q of ledger table %q: %w", ledgerDirty, m.table, err)
 	}
 	return v, dirty, nil

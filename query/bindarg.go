@@ -87,7 +87,7 @@ func bindField(f scan.ColumnField, a *colArg, table string, d dialect.Dialect) (
 	if err := checkType(f, a.col, a.typ, table); err != nil {
 		return nil, err
 	}
-	if kind, ok := f.CodecStorage(); ok && a.use == useOrder && kind != codec.StoreInteger {
+	if kind, ok := f.CodecStorage(); ok && a.use == useOrder && kind != codec.StorageInteger {
 		return nil, fmt.Errorf("query: column %q of table %q cannot be compared for order: its field is stored through a codec as %s, which does not order as its values do; use Where to compare the stored form", a.col.name, table, kind)
 	}
 	if a.use == useStore {

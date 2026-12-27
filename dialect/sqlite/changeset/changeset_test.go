@@ -52,7 +52,7 @@ func TestCaptureAndApply(t *testing.T) {
 	src := openUsers(t)
 	dst := openUsers(t)
 
-	cs, err := changeset.Capture(ctx, src, nil, func(ctx context.Context, s liteorm.Session) error {
+	cs, err := changeset.Capture(ctx, src, nil, func(s *liteorm.DB) error {
 		repo := query.NewRepo[User](s)
 		if err := repo.Insert(ctx, &User{Name: "alice"}); err != nil {
 			return err
@@ -105,7 +105,7 @@ func TestApplyConflict(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Source records an insert of id=1 'alice' (first row → rowid 1).
-	cs, err := changeset.Capture(ctx, src, nil, func(ctx context.Context, s liteorm.Session) error {
+	cs, err := changeset.Capture(ctx, src, nil, func(s *liteorm.DB) error {
 		return query.NewRepo[User](s).Insert(ctx, &User{Name: "alice"})
 	})
 	if err != nil {
@@ -143,7 +143,7 @@ func TestConcat(t *testing.T) {
 	dst := openUsers(t)
 	capture := func(name string) []byte {
 		t.Helper()
-		cs, err := changeset.Capture(ctx, src, []string{"users"}, func(ctx context.Context, s liteorm.Session) error {
+		cs, err := changeset.Capture(ctx, src, []string{"users"}, func(s *liteorm.DB) error {
 			return query.NewRepo[User](s).Insert(ctx, &User{Name: name})
 		})
 		if err != nil {
@@ -171,16 +171,16 @@ func TestConcat(t *testing.T) {
 func TestCapture_EndsWhatIsLeftOpen(t *testing.T) {
 	ctx := context.Background()
 	errOwn := errors.New("the function's own error")
-	insert := func(ctx context.Context, s liteorm.Session) error {
+	insert := func(s liteorm.Session) error {
 		_, err := s.Exec(ctx, "INSERT INTO t (v) VALUES ('captured')")
 		return err
 	}
-	begin := func(ctx context.Context, s liteorm.Session) error {
-		tx, err := s.(*liteorm.DB).Begin(ctx)
+	begin := func(s *liteorm.DB) error {
+		tx, err := s.Begin(ctx)
 		if err != nil {
 			return err
 		}
-		return insert(ctx, tx)
+		return insert(tx)
 	}
 	sessions := map[string]func(t *testing.T) (*liteorm.DB, *remotefake.Server){
 		"local": func(t *testing.T) (*liteorm.DB, *remotefake.Server) {
@@ -199,14 +199,14 @@ func TestCapture_EndsWhatIsLeftOpen(t *testing.T) {
 		},
 	}
 	for name, tc := range map[string]struct {
-		fn      func(ctx context.Context, s liteorm.Session) error
+		fn      func(s *liteorm.DB) error
 		wantErr bool
 		wantIs  error
 		rows    int64 // in t afterward, which starts with one
 	}{
-		"nothing": {fn: insert, rows: 2},
-		"rows": {fn: func(ctx context.Context, s liteorm.Session) error {
-			if err := insert(ctx, s); err != nil {
+		"nothing": {fn: func(s *liteorm.DB) error { return insert(s) }, rows: 2},
+		"rows": {fn: func(s *liteorm.DB) error {
+			if err := insert(s); err != nil {
 				return err
 			}
 			rows, err := s.Query(ctx, "SELECT v FROM t")
@@ -216,8 +216,8 @@ func TestCapture_EndsWhatIsLeftOpen(t *testing.T) {
 			return err
 		}, rows: 2},
 		"transaction": {fn: begin, wantErr: true, rows: 1},
-		"transaction and an error": {fn: func(ctx context.Context, s liteorm.Session) error {
-			return errors.Join(begin(ctx, s), errOwn)
+		"transaction and an error": {fn: func(s *liteorm.DB) error {
+			return errors.Join(begin(s), errOwn)
 		}, wantErr: true, wantIs: errOwn, rows: 1},
 	} {
 		for kind, open := range sessions {
@@ -235,9 +235,9 @@ func TestCapture_EndsWhatIsLeftOpen(t *testing.T) {
 				done := make(chan result, 1)
 				var used liteorm.Session
 				go func() {
-					cs, err := changeset.Capture(ctx, db, nil, func(ctx context.Context, s liteorm.Session) error {
+					cs, err := changeset.Capture(ctx, db, nil, func(s *liteorm.DB) error {
 						used = s
-						return tc.fn(ctx, s)
+						return tc.fn(s)
 					})
 					done <- result{cs, err}
 				}()

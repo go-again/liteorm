@@ -17,7 +17,7 @@ import (
 )
 
 // TestChangeset_OtherDialectUnsupported: a database/sql-backed session on
-// another dialect is refused with ErrUnsupportedBackend before anything reaches
+// another dialect is refused with ErrUnsupportedSession before anything reaches
 // its driver connection, even when that connection could serve the changeset
 // operations.
 func TestChangeset_OtherDialectUnsupported(t *testing.T) {
@@ -32,24 +32,24 @@ func TestChangeset_OtherDialectUnsupported(t *testing.T) {
 			defer db.Close()
 
 			ran := false
-			_, err = changeset.Capture(ctx, db, nil, func(context.Context, liteorm.Session) error {
+			_, err = changeset.Capture(ctx, db, nil, func(*liteorm.DB) error {
 				ran = true
 				return nil
 			})
-			if !errors.Is(err, sqlite.ErrUnsupportedBackend) {
-				t.Errorf("Capture: err = %v, want ErrUnsupportedBackend", err)
+			if !errors.Is(err, sqlite.ErrUnsupportedSession) {
+				t.Errorf("Capture: err = %v, want ErrUnsupportedSession", err)
 			}
 			if ran {
 				t.Error("Capture ran its callback on an unsupported backend")
 			}
-			if err := changeset.Apply(ctx, db, []byte("x")); !errors.Is(err, sqlite.ErrUnsupportedBackend) {
-				t.Errorf("Apply: err = %v, want ErrUnsupportedBackend", err)
+			if err := changeset.Apply(ctx, db, []byte("x")); !errors.Is(err, sqlite.ErrUnsupportedSession) {
+				t.Errorf("Apply: err = %v, want ErrUnsupportedSession", err)
 			}
-			if _, err := changeset.Invert(ctx, db, []byte("x")); !errors.Is(err, sqlite.ErrUnsupportedBackend) {
-				t.Errorf("Invert: err = %v, want ErrUnsupportedBackend", err)
+			if _, err := changeset.Invert(ctx, db, []byte("x")); !errors.Is(err, sqlite.ErrUnsupportedSession) {
+				t.Errorf("Invert: err = %v, want ErrUnsupportedSession", err)
 			}
-			if _, err := changeset.Concat(ctx, db, []byte("x"), []byte("y")); !errors.Is(err, sqlite.ErrUnsupportedBackend) {
-				t.Errorf("Concat: err = %v, want ErrUnsupportedBackend", err)
+			if _, err := changeset.Concat(ctx, db, []byte("x"), []byte("y")); !errors.Is(err, sqlite.ErrUnsupportedSession) {
+				t.Errorf("Concat: err = %v, want ErrUnsupportedSession", err)
 			}
 			if calls := srv.Calls(); len(calls) != 0 {
 				t.Errorf("wire operations reached the driver: %v", calls)
@@ -62,7 +62,7 @@ func TestChangeset_OtherDialectUnsupported(t *testing.T) {
 }
 
 // TestChangeset_RemoteUnsupported: a remote Apply refuses conflict handlers and
-// table filters, which would run client-side, with sqlite.ErrUnsupportedBackend
+// table filters, which would run client-side, with sqlite.ErrUnsupportedSession
 // before anything reaches the server.
 func TestChangeset_RemoteUnsupported(t *testing.T) {
 	ctx := context.Background()
@@ -74,8 +74,8 @@ func TestChangeset_RemoteUnsupported(t *testing.T) {
 	defer db.Close()
 
 	err = changeset.Apply(ctx, db, []byte("x"), changeset.WithTableFilter(func(string) bool { return true }))
-	if !errors.Is(err, sqlite.ErrUnsupportedBackend) {
-		t.Errorf("remote Apply with a table filter: err = %v, want sqlite.ErrUnsupportedBackend", err)
+	if !errors.Is(err, sqlite.ErrUnsupportedSession) {
+		t.Errorf("remote Apply with a table filter: err = %v, want sqlite.ErrUnsupportedSession", err)
 	}
 	if calls := srv.Calls(); len(calls) != 0 {
 		t.Errorf("wire operations reached the driver: %v", calls)
@@ -99,8 +99,8 @@ func TestChangeset_RemoteDriverWithoutChangesets(t *testing.T) {
 		"Concat": func() error { _, err := changeset.Concat(ctx, db, []byte("x"), []byte("y")); return err },
 	} {
 		err := call()
-		if !errors.Is(err, sqlite.ErrUnsupportedBackend) || !strings.Contains(err.Error(), "does not support changesets over the wire") {
-			t.Errorf("%s: err = %v, want ErrUnsupportedBackend naming the driver", name, err)
+		if !errors.Is(err, sqlite.ErrUnsupportedSession) || !strings.Contains(err.Error(), "does not support changesets over the wire") {
+			t.Errorf("%s: err = %v, want ErrUnsupportedSession naming the driver", name, err)
 		}
 	}
 }
@@ -128,9 +128,9 @@ func TestCapture_RemoteEndsCaptureOrDiscardsConn(t *testing.T) {
 	t.Run("canceled context", func(t *testing.T) {
 		db, srv := open(t)
 		cctx, cancel := context.WithCancel(ctx)
-		_, err := changeset.Capture(cctx, db, nil, func(ctx context.Context, s liteorm.Session) error {
+		_, err := changeset.Capture(cctx, db, nil, func(s *liteorm.DB) error {
 			cancel()
-			return ctx.Err()
+			return cctx.Err()
 		})
 		if !errors.Is(err, context.Canceled) {
 			t.Fatalf("Capture err = %v, want context.Canceled", err)
@@ -146,7 +146,7 @@ func TestCapture_RemoteEndsCaptureOrDiscardsConn(t *testing.T) {
 	t.Run("end capture fails", func(t *testing.T) {
 		db, srv := open(t)
 		srv.FailEndCapture()
-		_, err := changeset.Capture(ctx, db, nil, func(ctx context.Context, s liteorm.Session) error {
+		_, err := changeset.Capture(ctx, db, nil, func(s *liteorm.DB) error {
 			_, err := s.Exec(ctx, `INSERT INTO users (name) VALUES ('a')`)
 			return err
 		})

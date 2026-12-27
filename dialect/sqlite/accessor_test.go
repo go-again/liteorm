@@ -57,12 +57,12 @@ func TestAccessors_SessionKinds(t *testing.T) {
 		}
 	}
 
-	bound, _, release, err := sqlite.Pin(ctx, local)
+	bound, _, release, err := sqlite.PinNative(ctx, local)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = release() }()
-	check("Pin", bound, false, false)
+	check("PinNative", bound, false, false)
 
 	other, err := sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "other.db"))
 	if err != nil {

@@ -22,9 +22,9 @@ func (otherConn) Exec(context.Context, string, ...any) (liteorm.Result, error) {
 	return nil, errors.New("sqlite: unexpected exec on another dialect")
 }
 
-// TestUnsupportedBackend: Pin, PinConn and ExplainPlanNative need the database
+// TestUnsupportedBackend: PinNative, PinConn and ExplainPlanNative need the database
 // opened in-process by this package; a transaction on it, or a session on
-// another dialect, is refused with ErrUnsupportedBackend, which matches
+// another dialect, is refused with ErrUnsupportedSession, which matches
 // liteorm.ErrUnsupported.
 func TestUnsupportedBackend(t *testing.T) {
 	ctx := context.Background()
@@ -43,17 +43,17 @@ func TestUnsupportedBackend(t *testing.T) {
 		"a transaction":                tx,
 		"a session on another dialect": liteorm.New(otherConn{}, sqlgen.Postgres),
 	} {
-		if _, _, _, err := sqlite.Pin(ctx, sess); !errors.Is(err, sqlite.ErrUnsupportedBackend) {
-			t.Errorf("Pin on %s: err = %v, want ErrUnsupportedBackend", name, err)
+		if _, _, _, err := sqlite.PinNative(ctx, sess); !errors.Is(err, sqlite.ErrUnsupportedSession) {
+			t.Errorf("PinNative on %s: err = %v, want ErrUnsupportedSession", name, err)
 		}
-		if _, _, _, err := sqlite.PinConn(ctx, sess); !errors.Is(err, sqlite.ErrUnsupportedBackend) {
-			t.Errorf("PinConn on %s: err = %v, want ErrUnsupportedBackend", name, err)
+		if _, _, _, err := sqlite.PinConn(ctx, sess); !errors.Is(err, sqlite.ErrUnsupportedSession) {
+			t.Errorf("PinConn on %s: err = %v, want ErrUnsupportedSession", name, err)
 		}
-		if _, err := sqlite.ExplainPlanNative(ctx, sess, "SELECT 1"); !errors.Is(err, sqlite.ErrUnsupportedBackend) {
-			t.Errorf("ExplainPlanNative on %s: err = %v, want ErrUnsupportedBackend", name, err)
+		if _, err := sqlite.ExplainPlanNative(ctx, sess, "SELECT 1"); !errors.Is(err, sqlite.ErrUnsupportedSession) {
+			t.Errorf("ExplainPlanNative on %s: err = %v, want ErrUnsupportedSession", name, err)
 		}
-		if _, _, _, err := sqlite.Pin(ctx, sess); !errors.Is(err, liteorm.ErrUnsupported) {
-			t.Errorf("Pin on %s: err = %v, want it to match liteorm.ErrUnsupported", name, err)
+		if _, _, _, err := sqlite.PinNative(ctx, sess); !errors.Is(err, liteorm.ErrUnsupported) {
+			t.Errorf("PinNative on %s: err = %v, want it to match liteorm.ErrUnsupported", name, err)
 		}
 	}
 }

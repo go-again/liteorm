@@ -330,18 +330,18 @@ func OpenEncryptedConfig(ctx context.Context, cfg gosqlite.Config, copts crypto.
 	return liteorm.New(newConn(g, zoneOf(cfg.URIParams)), sqlgen.SQLite, opts...), nil
 }
 
-// Wrap adapts a *gosqlite.DB that was opened by an external means — typically a
+// WrapNative adapts a *gosqlite.DB that was opened by an external means — typically a
 // VFS package such as gosqlite.org/vfs/vault (compressed/encrypted containers) —
 // into a liteorm.DB on the SQLite dialect. It is the seam the dialect's own
 // subpackages use to adopt a DB whose opening they own; ordinary callers use
 // Open / OpenEncrypted / a vault entry point instead. The returned liteorm.DB
 // owns g: its Close drains the pool and runs any VFS teardown g carries.
-func Wrap(g *gosqlite.DB, opts ...liteorm.Option) *liteorm.DB {
+func WrapNative(g *gosqlite.DB, opts ...liteorm.Option) *liteorm.DB {
 	return liteorm.New(newConn(g, textZone{}), sqlgen.SQLite, opts...)
 }
 
 // Native returns the *gosqlite.DB under a session this package opened
-// in-process (Open on a path or file: URI, OpenConfig, OpenEncrypted, Wrap, a
+// in-process (Open on a path or file: URI, OpenConfig, OpenEncrypted, WrapNative, a
 // vault), for gosqlite's own surface: vec, FTS5, sessions, the blobstore engine
 // and VFS maintenance such as a vault checkpoint. The second result is false for
 // a session of another backend, a remote session (see SQLDB) and a transaction
@@ -358,21 +358,21 @@ func Native(sess liteorm.Session) (*gosqlite.DB, bool) {
 	return c.gdb, true
 }
 
-// ErrUnsupportedBackend is returned, before any statement runs, when a session
+// ErrUnsupportedSession is returned, before any statement runs, when a session
 // cannot carry a SQLite-specific operation of this package or of its search, lob
 // and changeset subpackages: a session on another dialect, a transaction or
 // remote handle where the operation needs the database opened in-process by this
 // package, or a remote handle that cannot run the operation over the wire. Each
 // operation's documentation says which sessions it takes; an error that names
 // the operation or option wraps this sentinel. It matches liteorm.ErrUnsupported.
-var ErrUnsupportedBackend = unsupported.Mark(errors.New("sqlite: session does not support this operation"))
+var ErrUnsupportedSession = unsupported.Mark(errors.New("sqlite: session does not support this operation"))
 
 var (
-	errNoPin     = fmt.Errorf("%w: Pin requires a *liteorm.DB opened by dialect/sqlite", ErrUnsupportedBackend)
-	errNoPinConn = fmt.Errorf("%w: PinConn requires a *liteorm.DB opened by dialect/sqlite", ErrUnsupportedBackend)
+	errNoPin     = fmt.Errorf("%w: PinNative requires a *liteorm.DB opened by dialect/sqlite", ErrUnsupportedSession)
+	errNoPinConn = fmt.Errorf("%w: PinConn requires a *liteorm.DB opened by dialect/sqlite", ErrUnsupportedSession)
 )
 
-// Pin acquires a single dedicated connection from sess's pool and returns it
+// PinNative acquires a single dedicated connection from sess's pool and returns it
 // both as a liteorm.Session (so liteorm repos and raw exec run on exactly this
 // physical connection) and as the gosqlite *Conn — the receiver for connection-
 // scoped features such as the SESSION/changeset extension. Call release when
@@ -384,9 +384,9 @@ var (
 // wrapping sql.ErrConnDone.
 //
 // sess must be a *liteorm.DB opened by this package (not a transaction); any
-// other session returns an error wrapping ErrUnsupportedBackend. The bound DB
+// other session returns an error wrapping ErrUnsupportedSession. The bound DB
 // inherits sess's logger, WithLogArgs and observers.
-func Pin(ctx context.Context, sess liteorm.Session) (bound *liteorm.DB, gc *gosqlite.Conn, release func() error, err error) {
+func PinNative(ctx context.Context, sess liteorm.Session) (bound *liteorm.DB, gc *gosqlite.Conn, release func() error, err error) {
 	parent, ok := sess.(*liteorm.DB)
 	if !ok {
 		return nil, nil, nil, errNoPin
@@ -437,12 +437,12 @@ func inheritOptions(parent *liteorm.DB) []liteorm.Option {
 // writes can join a transaction the caller drives on this connection (it is how
 // liteorm.org/dialect/sqlite/lob's InTx makes content writes atomic with the row).
 // Call release to return the connection to the pool; it ends the rows and the
-// transaction bound left open, and reports the transaction, as Pin's does. A
+// transaction bound left open, and reports the transaction, as PinNative's does. A
 // transaction or rows opened on sc itself are the caller's to end first: release
 // waits for them.
 //
 // sess must be a *liteorm.DB opened by this package; any other session returns
-// an error wrapping ErrUnsupportedBackend. The bound DB inherits sess's logger,
+// an error wrapping ErrUnsupportedSession. The bound DB inherits sess's logger,
 // WithLogArgs and observers.
 func PinConn(ctx context.Context, sess liteorm.Session) (bound *liteorm.DB, sc *sql.Conn, release func() error, err error) {
 	parent, ok := sess.(*liteorm.DB)

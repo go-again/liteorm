@@ -21,7 +21,7 @@ func TestConflictTypesAndActions(t *testing.T) {
 		}
 	}
 	// One change of each kind: an insert of id 3, an update of id 1, a delete of id 2.
-	cs, err := changeset.Capture(ctx, src, nil, func(ctx context.Context, s liteorm.Session) error {
+	cs, err := changeset.Capture(ctx, src, nil, func(s *liteorm.DB) error {
 		for _, q := range []string{
 			`INSERT INTO users (id, name) VALUES (3, 'c')`,
 			`UPDATE users SET name = 'a2' WHERE id = 1`,

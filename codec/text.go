@@ -93,7 +93,7 @@ func (c textCodec) Decode(src any, dst any) error {
 	return nil
 }
 
-func (textCodec) StorageKind() StorageKind { return StoreText }
+func (textCodec) StorageKind() StorageKind { return StorageText }
 
 // Deterministic is true: a type has one text form for a value.
 func (textCodec) Deterministic() bool { return true }

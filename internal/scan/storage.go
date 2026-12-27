@@ -27,9 +27,9 @@ func StorageTypeOf(d dialect.Dialect, t reflect.Type, col string) (goType, sqlTy
 // storageGoType maps a codec storage kind to the Go type of its stored values.
 func storageGoType(k codec.StorageKind) reflect.Type {
 	switch k {
-	case codec.StoreBlob:
+	case codec.StorageBlob:
 		return reflect.TypeFor[[]byte]()
-	case codec.StoreInteger:
+	case codec.StorageInteger:
 		return reflect.TypeFor[int64]()
 	default:
 		return reflect.TypeFor[string]()

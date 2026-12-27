@@ -51,7 +51,7 @@ func TestLOBNoMigrateColumn(t *testing.T) {
 	if !got.Content.Allocated() || got.Content.ID() != d.Content.ID() {
 		t.Fatalf("reloaded Content = %d, want %d", got.Content.ID(), d.Content.ID())
 	}
-	r, err := lob.Read(ctx, db, &got, "Content")
+	r, err := lob.OpenReader(ctx, db, &got, "Content")
 	if err != nil {
 		t.Fatalf("read: %v", err)
 	}

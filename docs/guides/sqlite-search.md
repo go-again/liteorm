@@ -1,6 +1,6 @@
 # SQLite search
 
-The `liteorm.org/dialect/sqlite/search` package adds vector nearest-neighbor, full-text, and hybrid search to LiteORM's SQLite backend. These features are SQLite-only and capability-gated. The typed searches (`search.For[T]`) take any SQLite session — the database opened by `liteorm.org/dialect/sqlite`, a transaction or pinned connection on it, or a remote [quicSQL](quicsql.md) handle — and return `sqlite.ErrUnsupportedBackend` for a session on any other dialect. The low-level constructors need the database opened in-process by `liteorm.org/dialect/sqlite` and return the same error otherwise.
+The `liteorm.org/dialect/sqlite/search` package adds vector nearest-neighbor, full-text, and hybrid search to LiteORM's SQLite backend. These features are SQLite-only and capability-gated. The typed searches (`search.For[T]`) take any SQLite session — the database opened by `liteorm.org/dialect/sqlite`, a transaction or pinned connection on it, or a remote [quicSQL](quicsql.md) handle — and return `sqlite.ErrUnsupportedSession` for a session on any other dialect. The low-level constructors need the database opened in-process by `liteorm.org/dialect/sqlite` and return the same error otherwise.
 
 Every index is a *sidecar*: your table owns the rows, an FTS5 or vec0 table owns the terms or embeddings, and your model's primary key ties them together. A full-text index needs an integer primary key (FTS5 is keyed by the rowid); a vector index also accepts a single-column non-integer key, such as a string. There are two ways to drive that sidecar. The **declarative** layer (recommended) declares the index on the model and lets `AutoMigrate` provision it and keep it in sync; the **low-level** layer drives the sidecar by hand for callers that own its lifecycle.
 
@@ -127,7 +127,7 @@ f.Add(ctx, doc.ID, doc.Title+" "+doc.Body)
 keys, _ = f.Search(ctx, search.Term("rocket"), 5)
 ```
 
-`SearchScored` reports each vector neighbor's raw distance (smaller is nearer), and `search.Hybrid` fuses an explicit `Vector` and `FullText` with reciprocal rank fusion — the same fusion the searcher's `.Hybrid` runs, on handles you hold yourself. `Hybrid` takes optional `search.FusionOption` knobs: `search.WithK` (the RRF damping constant) and `search.WithWeights` (weighting the vector and full-text rankings, in that order).
+`SearchScored` reports each vector neighbor's raw distance (smaller is nearer), and `search.Hybrid` fuses an explicit `Vector` and `FullText` with reciprocal rank fusion — the same fusion the searcher's `.Hybrid` runs, on handles you hold yourself. `Hybrid` takes optional `search.FusionOption` knobs: `search.WithFusionK` (the RRF damping constant) and `search.WithFusionWeights` (weighting the vector and full-text rankings, in that order).
 
 `OpenVector` and `OpenFullText` attach to an already-provisioned sidecar (the shape `AutoMigrate` creates) without re-creating it — the read-path counterparts to the `New*` constructors. `OpenVector` reads `float32` sidecars only; search an `int8` or `bit` index through `search.For[T]`, which uses each declared index's own encoding.
 

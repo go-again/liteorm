@@ -6,7 +6,7 @@ import (
 	"strings"
 )
 
-// TypePolicy selects how [SQLToGo] maps a SQL type name to a Go type.
+// TypePolicy selects how [GoType] maps a SQL type name to a Go type.
 type TypePolicy uint8
 
 const (
@@ -39,12 +39,12 @@ func (p TypePolicy) String() string {
 	return "TypePolicy(" + strconv.Itoa(int(p)) + ")"
 }
 
-// SQLToGo returns the Go type for a SQL type name, matched case-insensitively
+// GoType returns the Go type for a SQL type name, matched case-insensitively
 // under policy p. Under both policies the exact decimals numeric, decimal and
 // money map to string, since a float64 would round them; re-type the generated
 // field to use a decimal type. MySQL reports its bool as tinyint, which maps to
 // an integer.
-func SQLToGo(sqlType string, p TypePolicy) string {
+func GoType(sqlType string, p TypePolicy) string {
 	if p == PreciseTypes {
 		if t := preciseGoType(strings.ToLower(strings.TrimSpace(sqlType))); t != "" {
 			return t

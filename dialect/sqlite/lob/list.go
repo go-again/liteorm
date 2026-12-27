@@ -12,7 +12,7 @@ import (
 
 // Object is a stored large object as reported by the enumeration functions: its
 // id, creation time, and logical (uncompressed) size in bytes. It is a listing
-// record, not a handle — open the object with [Read] / [OpenWriter] to access its
+// record, not a handle — open the object with [OpenReader] / [OpenWriter] to access its
 // bytes. CreatedAt is zero for objects written before the store tracked creation
 // times.
 type Object struct {
@@ -23,7 +23,7 @@ type Object struct {
 
 // enumStore resolves the blobstore backing T's LOB field on a local SQLite
 // session opened by liteorm.org/dialect/sqlite; a remote (quicSQL) session
-// yields sqlite.ErrUnsupportedBackend, since blob enumeration is not exposed
+// yields sqlite.ErrUnsupportedSession, since blob enumeration is not exposed
 // over the wire.
 func enumStore[T any](sess liteorm.Session, field string) (*blobstore.Store, error) {
 	b, err := bind[T](field)
@@ -32,7 +32,7 @@ func enumStore[T any](sess liteorm.Session, field string) (*blobstore.Store, err
 	}
 	l, ok := localOf(sess)
 	if !ok {
-		return nil, sqlite.ErrUnsupportedBackend
+		return nil, sqlite.ErrUnsupportedSession
 	}
 	return l.storeForField(b)
 }

@@ -99,7 +99,7 @@ type Secret struct {
 
 Now application code reads and writes `Secret.Value` as plaintext bytes, the encryption boundary lives entirely in the persistence layer, and a read through *either* front-end returns plaintext — there is no path that hands back ciphertext by mistake. The same shape fits compression, a domain encoding, or any reversible transform.
 
-A codec written as its own type implements `codec.Codec`, and `codec.StorageTyper` to choose its column type: `StorageKind()` returns `codec.StoreText` (the default), `codec.StoreBlob` or `codec.StoreInteger`. Implement `codec.NullDecoder` as well when `NULL` has a meaning of its own, such as a default: `DecodeNull(dst)` then sets the field for a `NULL` column, whatever the field's type.
+A codec written as its own type implements `codec.Codec`, and `codec.StorageKinder` to choose its column type: `StorageKind()` returns `codec.StorageText` (the default), `codec.StorageBlob` or `codec.StorageInteger`. Implement `codec.NullDecoder` as well when `NULL` has a meaning of its own, such as a default: `DecodeNull(dst)` then sets the field for a `NULL` column, whatever the field's type.
 
 ## Codecs on keys
 

@@ -135,12 +135,12 @@ CRUD, with the defaults and keys of the tags as in `orm`: `query.NewRepo[T](sess
 | Feature | Surface |
 | --- | --- |
 | [Search](../guides/sqlite-search.md) | declare `vec:"dim=384"` / `fts:""` tags or a `SearchIndexes()` method; `search.For[T](sess)` → `Vector(ctx, vec, k)` · `FullText(ctx, search.Term("go"), k)` · `Hybrid(ctx, vec, q, k)`, each returning `[]search.Hit[T]` · `search.Rebuild[T](ctx, sess)` · `sqlite.Regexp(col, re)` · `sqlite.Rowid()` |
-| [Large objects](../guides/large-objects.md) | an `orm.LOB` field; `lob.OpenWriter` · `lob.WriteFrom` · `lob.Read` · `lob.Drop` · `lob.InTx` · `lob.NewVersion` |
+| [Large objects](../guides/large-objects.md) | an `orm.LOB` field; `lob.OpenWriter` · `lob.WriteFrom` · `lob.OpenReader` · `lob.Drop` · `lob.InTx` · `lob.NewVersion` |
 | [Changesets](../guides/sqlite-changeset.md) | `changeset.Capture` · `Apply` · `Invert` · `Concat` |
 | [Encryption](../guides/encryption.md) | `sqlite.OpenEncrypted(ctx, path, key)` |
 | [Vault](../guides/vault.md) | `vault.Open(ctx, path)` · `vault.OpenConfig(ctx, cfg, vault.Options{…})`: a compressed and/or encrypted file |
 | [Remote](../guides/quicsql.md) | `sqlite.Open(ctx, "quicsql://…")` · `sqlite.WrapDB(sqlDB)` |
-| Driver access | `sqlite.Native(db)` · `sqlite.SQLDB(db)` · `sqlite.Pin(ctx, db)` / `sqlite.PinConn(ctx, db)`, which hand you one connection until you call `release` |
+| Driver access | `sqlite.Native(db)` · `sqlite.SQLDB(db)` · `sqlite.PinNative(ctx, db)` / `sqlite.PinConn(ctx, db)`, which hand you one connection until you call `release` |
 
 On Postgres: `postgres.Listen`, `postgres.Notify`, `postgres.Pool` (see [Postgres features](../guides/postgres.md)).
 
@@ -154,7 +154,7 @@ On Postgres: `postgres.Listen`, `postgres.Notify`, `postgres.Pool` (see [Postgre
 | `liteorm.ErrReadOnly` · `ErrInvalidArgument` | a write that can't be accepted · a value the databases disagree on |
 | `liteorm.ErrPermission` · `ErrAuthentication` | the user may not do that · the server refused the login |
 | `liteorm.ErrManagedTransaction` | `Commit` or `Rollback` inside a `Transaction` function, or on a transaction made by `WrapTx` |
-| `liteorm.ErrUnsupported` | something the backend lacks; `ErrNoTransactions`, `ErrNoConnPinning`, `ErrNoPing` and `sqlite.ErrUnsupportedBackend` match it too |
+| `liteorm.ErrUnsupported` | something the backend lacks; `ErrNoTransactions`, `ErrNoConnPinning`, `ErrNoPing` and `sqlite.ErrUnsupportedSession` match it too |
 | `sql.ErrTxDone` · `sql.ErrConnDone` | a finished transaction · a released pinned handle |
 | `query.ErrUnfilteredWrite` | an `Update` or `Delete` builder, or `DeleteMatching`, with no filter |
 | `orm.ErrAdoptionContended` | `WithPreviousTableNames` while other sessions keep changing the tables |

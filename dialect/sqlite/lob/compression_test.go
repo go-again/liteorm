@@ -95,7 +95,7 @@ func TestLOB_SetCompression(t *testing.T) {
 	if codec := scalarInt(t, db, fmt.Sprintf("SELECT codec FROM ovdocs_content_objects WHERE id=%d", id)); codec == 0 {
 		t.Fatal("SetCompression(Best) did not compress the object")
 	}
-	r, err := lob.Read(ctx, db, &got, "Content")
+	r, err := lob.OpenReader(ctx, db, &got, "Content")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +145,7 @@ func TestLOB_Clone(t *testing.T) {
 		t.Fatalf("clone id = %d, src id = %d; want allocated and distinct", dst.Content.ID(), gsrc.Content.ID())
 	}
 
-	r, err := lob.Read(ctx, db, dst, "Content")
+	r, err := lob.OpenReader(ctx, db, dst, "Content")
 	if err != nil {
 		t.Fatal(err)
 	}

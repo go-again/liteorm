@@ -130,7 +130,7 @@ return sqlite.WrapConn(sc).RunPinned(ctx, func(db *liteorm.DB) error {
 
 ## Remote feature scope
 
-This is the one statement of what the SQLite subpackages do over a remote handle; the other guides link here. Everything not listed as remote returns `sqlite.ErrUnsupportedBackend` on a remote session.
+This is the one statement of what the SQLite subpackages do over a remote handle; the other guides link here. Everything not listed as remote returns `sqlite.ErrUnsupportedSession` on a remote session.
 
 | Package | Works remotely | Local only |
 | --- | --- | --- |

@@ -57,7 +57,7 @@ func TestGeneratedDropColumn(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			m := migrate.New(b.db, migrate.WithTable(versions))
+			m := migrate.New(b.db, migrate.WithLedgerTable(versions))
 			step := []migrate.Migration{{Version: 1, Name: "add", Up: up, Down: down}}
 			if _, err := m.Up(ctx, step); err != nil {
 				t.Fatalf("up: %v\n%s", err, up)

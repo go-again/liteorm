@@ -145,7 +145,7 @@ func TestBackslashEscapedMigration(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			m := migrate.New(s.db, migrate.WithTable("escaped_ledger"))
+			m := migrate.New(s.db, migrate.WithLedgerTable("escaped_ledger"))
 			if n, err := m.Up(ctx, migs); err != nil || n != 1 {
 				t.Fatalf("Up = %d, %v; want 1 step\n%s", n, err, file)
 			}

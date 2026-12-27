@@ -32,7 +32,7 @@ func pin(ctx context.Context, sc *sql.Conn, parent *liteorm.DB) (bound *liteorm.
 	return liteorm.New(c, sqlgen.SQLite, inheritOptions(parent)...), release
 }
 
-// pinnedConn is a connection from Pin or PinConn. Its scope tracks the rows and
+// pinnedConn is a connection from PinNative or PinConn. Its scope tracks the rows and
 // transactions open on it, for release to end.
 type pinnedConn struct {
 	*sqladapter.Conn

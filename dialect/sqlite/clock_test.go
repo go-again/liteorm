@@ -10,9 +10,9 @@ import (
 	"liteorm.org/dialect/sqlite"
 )
 
-// TestPin_InheritsClock: a handle from Pin or PinConn has the clock of the DB it is
+// TestPinNative_InheritsClock: a handle from PinNative or PinConn has the clock of the DB it is
 // pinned from.
-func TestPin_InheritsClock(t *testing.T) {
+func TestPinNative_InheritsClock(t *testing.T) {
 	ctx := context.Background()
 	now := time.Date(2031, 2, 3, 4, 5, 6, 0, time.UTC)
 	db, err := sqlite.Open(ctx, filepath.Join(t.TempDir(), "pin.db"), liteorm.WithClock(func() time.Time { return now }))

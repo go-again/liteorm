@@ -61,7 +61,7 @@ func TestMigrateDialectScriptSyntax(t *testing.T) {
 				want = append(want, 6, 7)
 			}
 
-			m := migrate.New(b.db, migrate.WithTable("script_ledger"))
+			m := migrate.New(b.db, migrate.WithLedgerTable("script_ledger"))
 			if n, err := m.Up(ctx, []migrate.Migration{{Version: 1, Name: "syntax", Up: up}}); err != nil || n != 1 {
 				t.Fatalf("Up = %d, %v; want 1 step\n%s", n, err, up)
 			}

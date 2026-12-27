@@ -6,7 +6,7 @@
 //
 // It is SQLite-specific and capability-gated: every function takes a liteorm
 // session opened by liteorm.org/dialect/sqlite, or a remote SQLite session; a
-// session on another dialect returns [sqlite.ErrUnsupportedBackend]. Capture
+// session on another dialect returns [sqlite.ErrUnsupportedSession]. Capture
 // pins a dedicated connection so the recording session and the mutations share
 // one physical connection — the mutations passed to Capture MUST run against
 // the session it hands back, not the original handle.
@@ -115,16 +115,15 @@ func (a ConflictAction) driverAction() gosqlite.ConflictAction {
 
 // Capture records every change fn makes to the listed tables and returns the
 // serialized changeset. Pass no tables to record every table that has a primary
-// key. fn's mutations must run against the session Capture provides (a pinned
-// connection); changes made through any other handle are not recorded. Use plain
-// SQL and repo writes on that session — the lob and changeset subpackage helpers
-// do not operate on the pinned capture handle (this holds for local and remote
-// sessions alike).
+// key. fn's mutations must run on pinned, a handle on one connection (see
+// liteorm.DB.RunPinned); changes made through any other handle are not recorded. Use plain
+// SQL and repo writes on it: the lob and changeset subpackage helpers do not operate on
+// it, on local and remote sessions alike.
 //
 // fn ends the transactions it begins. One it left open is rolled back, and Capture
 // then returns an error and no changeset; rows it left open are closed. Using the
-// session after fn has returned is an error wrapping sql.ErrConnDone.
-func Capture(ctx context.Context, sess liteorm.Session, tables []string, fn func(ctx context.Context, s liteorm.Session) error) (cs []byte, err error) {
+// handle after fn has returned is an error wrapping sql.ErrConnDone.
+func Capture(ctx context.Context, sess liteorm.Session, tables []string, fn func(pinned *liteorm.DB) error) (cs []byte, err error) {
 	db, remote, err := remoteOf(sess)
 	if err != nil {
 		return nil, err
@@ -132,7 +131,7 @@ func Capture(ctx context.Context, sess liteorm.Session, tables []string, fn func
 	if remote { // remote quicSQL session
 		return captureRemote(ctx, db, tables, fn, observeOptions(sess)...)
 	}
-	bound, gc, release, err := sqlite.Pin(ctx, sess)
+	bound, gc, release, err := sqlite.PinNative(ctx, sess)
 	if err != nil {
 		return nil, err
 	}
@@ -160,7 +159,7 @@ func Capture(ctx context.Context, sess liteorm.Session, tables []string, fn func
 		}
 	}
 
-	if err := fn(ctx, bound); err != nil {
+	if err := fn(bound); err != nil {
 		return nil, err
 	}
 	return s.Changeset()
@@ -191,10 +190,10 @@ func WithTableFilter(f func(table string) bool) ApplyOption {
 // remote (quicSQL) session it applies server-side; conflict handlers and table
 // filters are not supported remotely (they would run client-side against a
 // server connection), so passing opts to a remote Apply returns an error
-// wrapping [sqlite.ErrUnsupportedBackend].
+// wrapping [sqlite.ErrUnsupportedSession].
 func Apply(ctx context.Context, sess liteorm.Session, cs []byte, opts ...ApplyOption) error {
 	if _, remote, err := remoteOf(sess); err == nil && remote && len(opts) > 0 {
-		return fmt.Errorf("%w: remote Apply does not support conflict handlers or table filters", sqlite.ErrUnsupportedBackend)
+		return fmt.Errorf("%w: remote Apply does not support conflict handlers or table filters", sqlite.ErrUnsupportedSession)
 	}
 	_, err := onChangeset(ctx, sess,
 		func(rc changesetConn) (struct{}, error) { return struct{}{}, rc.ApplyChangeset(ctx, cs) },
@@ -235,7 +234,7 @@ func onChangeset[R any](ctx context.Context, sess liteorm.Session, remote func(c
 		})
 		return out, err
 	}
-	_, gc, release, err := sqlite.Pin(ctx, sess)
+	_, gc, release, err := sqlite.PinNative(ctx, sess)
 	if err != nil {
 		return out, err
 	}
@@ -263,15 +262,15 @@ type captureConn interface {
 
 // errRemoteUnsupported reports a remote session whose driver cannot run
 // changesets over the wire.
-var errRemoteUnsupported = fmt.Errorf("%w: the driver does not support changesets over the wire", sqlite.ErrUnsupportedBackend)
+var errRemoteUnsupported = fmt.Errorf("%w: the driver does not support changesets over the wire", sqlite.ErrUnsupportedSession)
 
 // remoteOf selects the path for sess. A database opened in-process by
 // dialect/sqlite is local (false). Any other database/sql-backed SQLite session —
 // a remote quicSQL handle — runs the operation on the server (true). A session on
-// another dialect returns sqlite.ErrUnsupportedBackend.
+// another dialect returns sqlite.ErrUnsupportedSession.
 func remoteOf(sess liteorm.Session) (*sql.DB, bool, error) {
 	if sess.Dialect() != sqlgen.SQLite {
-		return nil, false, sqlite.ErrUnsupportedBackend
+		return nil, false, sqlite.ErrUnsupportedSession
 	}
 	db, ok := remote.DB(sess)
 	return db, ok, nil
@@ -286,7 +285,7 @@ func withRemote(ctx context.Context, db *sql.DB, fn func(changesetConn) error) e
 // observeOptions carries the session's logger, observers, clock, WithLogArgs,
 // WithStrictScan, WithNullAsZero and WithOptionalRowLocks settings onto the
 // WrapConn-bound capture handle, so statements fn runs during a remote capture are
-// logged, observed and scanned the same way as on the source DB (matching how Pin
+// logged, observed and scanned the same way as on the source DB (matching how PinNative
 // propagates them on the local path).
 func observeOptions(sess liteorm.Session) []liteorm.Option {
 	db, ok := sess.(*liteorm.DB)
@@ -315,7 +314,7 @@ const endCaptureTimeout = 5 * time.Second
 // ride the pinned stream the SESSION records), then fetches the changeset. What fn
 // left open is ended before that, because the changeset must not hold the changes
 // of a transaction that was rolled back, and conn.Close waits for open work.
-func captureRemote(ctx context.Context, db *sql.DB, tables []string, fn func(ctx context.Context, s liteorm.Session) error, opts ...liteorm.Option) (cs []byte, err error) {
+func captureRemote(ctx context.Context, db *sql.DB, tables []string, fn func(pinned *liteorm.DB) error, opts ...liteorm.Option) (cs []byte, err error) {
 	conn, err := db.Conn(ctx)
 	if err != nil {
 		return nil, err
@@ -353,7 +352,7 @@ func captureRemote(ctx context.Context, db *sql.DB, tables []string, fn func(ctx
 
 	var ferr error
 	left := sqlite.WrapConn(conn, opts...).RunPinned(ctx, func(s *liteorm.DB) error {
-		ferr = fn(ctx, s)
+		ferr = fn(s)
 		return nil
 	})
 	if ferr != nil {

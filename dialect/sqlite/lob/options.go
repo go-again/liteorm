@@ -19,7 +19,7 @@ type ObjectOption func(*objOptions)
 type objOptions struct {
 	compression    orm.Compression
 	hasCompression bool
-	versioning     *Policy
+	retention      *RetentionPolicy
 }
 
 // WithCompression sets the compression level for the content object allocated by
@@ -30,11 +30,11 @@ func WithCompression(c orm.Compression) ObjectOption {
 	return func(o *objOptions) { o.compression, o.hasCompression = c, true }
 }
 
-// WithVersioning sets the version-retention policy for the content object
+// WithRetention sets the version-retention policy for the content object
 // allocated by this OpenWriter/Truncate call (see NewVersion). Applies only on first
 // creation; change an existing object's policy with SetRetention.
-func WithVersioning(p Policy) ObjectOption {
-	return func(o *objOptions) { o.versioning = &p }
+func WithRetention(p RetentionPolicy) ObjectOption {
+	return func(o *objOptions) { o.retention = &p }
 }
 
 func collect(opts []ObjectOption) objOptions {
@@ -51,8 +51,8 @@ func (o objOptions) names() []string {
 	if o.hasCompression {
 		out = append(out, "WithCompression")
 	}
-	if o.versioning != nil {
-		out = append(out, "WithVersioning")
+	if o.retention != nil {
+		out = append(out, "WithRetention")
 	}
 	return out
 }
@@ -62,8 +62,8 @@ func (o objOptions) createOpts() []blobstore.CreateOption {
 	if o.hasCompression {
 		out = append(out, blobstore.WithObjectCompression(toBlobstoreCompression(o.compression)))
 	}
-	if o.versioning != nil {
-		out = append(out, blobstore.WithObjectVersioning(toBlobstorePolicy(*o.versioning)))
+	if o.retention != nil {
+		out = append(out, blobstore.WithObjectVersioning(toBlobstorePolicy(*o.retention)))
 	}
 	return out
 }
@@ -76,7 +76,7 @@ func (o objOptions) createOpts() []blobstore.CreateOption {
 func SetCompression[T any](ctx context.Context, sess liteorm.Session, row *T, field string, c orm.Compression) error {
 	l, ok := localOf(sess)
 	if !ok {
-		return sqlite.ErrUnsupportedBackend
+		return sqlite.ErrUnsupportedSession
 	}
 	b, err := bind[T](field)
 	if err != nil {

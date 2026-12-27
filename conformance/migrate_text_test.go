@@ -78,7 +78,7 @@ func TestMigrateScriptText(t *testing.T) {
 					t.Errorf("%s: Load: %v", c.name, err)
 					continue
 				}
-				if _, err := migrate.New(b.db, migrate.WithTable("script_mig")).Up(ctx, migs); err != nil {
+				if _, err := migrate.New(b.db, migrate.WithLedgerTable("script_mig")).Up(ctx, migs); err != nil {
 					t.Errorf("%s: Up: %v", c.name, err)
 					continue
 				}

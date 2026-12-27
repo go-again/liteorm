@@ -31,7 +31,7 @@ func TestLOB_WriteFrom(t *testing.T) {
 		t.Fatalf("wrote %d bytes, want %d", n, len(want))
 	}
 	got, _ := repo.Get(ctx, d.ID)
-	r, err := lob.Read(ctx, db, &got, "Content")
+	r, err := lob.OpenReader(ctx, db, &got, "Content")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,7 +102,7 @@ func TestLOB_Versioning(t *testing.T) {
 		t.Fatal(err)
 	}
 	v1 := bytes.Repeat([]byte("version-one\n"), 100)
-	if _, err := lob.WriteFrom(ctx, db, d, "Content", bytes.NewReader(v1), lob.WithVersioning(lob.Policy{KeepVersions: 5})); err != nil {
+	if _, err := lob.WriteFrom(ctx, db, d, "Content", bytes.NewReader(v1), lob.WithRetention(lob.RetentionPolicy{KeepVersions: 5})); err != nil {
 		t.Fatalf("write v1: %v", err)
 	}
 	got, _ := repo.Get(ctx, d.ID)
@@ -133,16 +133,16 @@ func TestLOB_Versioning(t *testing.T) {
 	}
 
 	// The saved version reads back v1; the live content reads back v2.
-	rv, err := lob.ReadVersion(ctx, db, &got, "Content", 1)
+	rv, err := lob.OpenVersion(ctx, db, &got, "Content", 1)
 	if err != nil {
 		t.Fatal(err)
 	}
 	oldContent, _ := io.ReadAll(io.NewSectionReader(rv, 0, int64(len(v1))))
 	_ = rv.Close()
 	if !bytes.Equal(oldContent, v1) {
-		t.Fatal("ReadVersion(1) did not return v1 content")
+		t.Fatal("OpenVersion(1) did not return v1 content")
 	}
-	rc, err := lob.Read(ctx, db, &got, "Content")
+	rc, err := lob.OpenReader(ctx, db, &got, "Content")
 	if err != nil {
 		t.Fatal(err)
 	}
