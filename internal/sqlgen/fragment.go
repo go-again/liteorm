@@ -212,6 +212,30 @@ func OpaqueLen(text string, i int, feats dialect.Feature) int {
 	return 0
 }
 
+// StripComments returns expr, an expression, without its comments, read as OpaqueLen reads
+// them: a space stands for each, as in SQL. An expression that is a comment alone stays.
+func StripComments(expr string, feats dialect.Feature) string {
+	var b strings.Builder
+	from := 0 // expr[from:] is still to be copied
+	for i := 0; i < len(expr); {
+		n := OpaqueLen(expr, i, feats)
+		if n > 0 && strings.IndexByte("-/#", expr[i]) >= 0 {
+			b.WriteString(expr[from:i])
+			b.WriteByte(' ')
+			from = i + n
+		}
+		i += max(1, n)
+	}
+	if from == 0 {
+		return expr
+	}
+	b.WriteString(expr[from:])
+	if out := strings.TrimSpace(b.String()); out != "" {
+		return out
+	}
+	return expr
+}
+
 // commentLen returns the length of the comment s starts with, 0 when it starts
 // with none: from -- (under FeatHashComment also from #, but from -- only before
 // whitespace) to the end of the line, or from

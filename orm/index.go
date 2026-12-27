@@ -655,6 +655,8 @@ func liveRowsScoped(d dialect.Dialect) bool {
 func modelIndexSpecs(s *Schema, d dialect.Dialect) ([]indexSpec, error) {
 	out := make([]indexSpec, 0, len(s.Indexes))
 	for _, ix := range s.Indexes {
+		// A comment at the end of the predicate would take in what follows it.
+		ix.Where = sqlgen.StripComments(ix.Where, d.Features())
 		where := ix.Where
 		and := func(cond string) {
 			if where == "" {

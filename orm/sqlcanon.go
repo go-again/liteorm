@@ -24,13 +24,25 @@ const (
 	// next character, so the literal is compared by its value
 	// (dialect.FeatBackslashEscapes).
 	backslashEscapes
+	// nestedComments and hashComments read comments as dialect.FeatNestedComment and
+	// dialect.FeatHashComment say, and bracketQuotes reads [x] as a quoted identifier when
+	// it looks for them (dialect.FeatBracketQuote).
+	nestedComments
+	hashComments
+	bracketQuotes
 	// foldUnquoted, a syntax without foldAll, folds an unquoted identifier to lower
 	// case and keeps a quoted one as it is: "Name" and name are different columns
 	// (dialect.SchemaRules.FoldsUnquotedIdentifiers).
 	foldUnquoted sqlSyntax = 0
 )
 
-// foldingOf returns how d reads an expression.
+// syntaxFeatures are the flags of a dialect that are a syntax too.
+var syntaxFeatures = map[sqlSyntax]dialect.Feature{
+	backslashEscapes: dialect.FeatBackslashEscapes, nestedComments: dialect.FeatNestedComment,
+	hashComments: dialect.FeatHashComment, bracketQuotes: dialect.FeatBracketQuote,
+}
+
+// syntaxOf returns how d reads an expression.
 func syntaxOf(d dialect.Dialect) sqlSyntax {
 	syn := foldAll
 	if sqlgen.SchemaRules(d).FoldsUnquotedIdentifiers {
@@ -39,16 +51,29 @@ func syntaxOf(d dialect.Dialect) sqlSyntax {
 	if sqlgen.SchemaRules(d).EscapeString {
 		syn |= escapeStrings
 	}
-	if d.Features().Has(dialect.FeatBackslashEscapes) {
-		syn |= backslashEscapes
+	for s, feat := range syntaxFeatures {
+		if d.Features().Has(feat) {
+			syn |= s
+		}
 	}
 	return syn
+}
+
+// features returns the flags of syn that sqlgen reads a fragment by.
+func (syn sqlSyntax) features() (feats dialect.Feature) {
+	for s, feat := range syntaxFeatures {
+		if syn&s != 0 {
+			feats |= feat
+		}
+	}
+	return feats
 }
 
 // canonicalSQL renders a boolean SQL expression (an index predicate or key
 // expression) in a canonical form, so the text a model renders and the text a
 // catalog reports for the same expression compare equal. It:
 //
+//   - leaves out comments;
 //   - lowercases keywords and unquoted identifiers, and drops the quoting ("x",
 //     `x`, [x]) of an identifier that reads the same without it. Any other
 //     quoted identifier (one with a space, one that is a keyword, one whose
@@ -156,6 +181,7 @@ func lowerASCII(s string) string {
 }
 
 func tokenizeSQL(s string, syn sqlSyntax) []sqlTok {
+	s = sqlgen.StripComments(s, syn.features())
 	var out []sqlTok
 	quoted := func(i int, closeCh byte) (string, int) {
 		var b strings.Builder
