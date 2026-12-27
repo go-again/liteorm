@@ -61,9 +61,10 @@ type insertFromCore struct {
 // none, and never the zero value of Go. The omitzero and default: of a field say what an
 // insert of a T does with a zero field, and here there is none, so a default: counts as far
 // as the table has it, which AutoMigrate sees to. A value that is named is stored, a zero
-// one also where such a field would leave it to the database. Neither an autocreatetime nor
-// an autoupdatetime column is stamped, as in Update: name it, with To(time.Now()) or an
-// expression.
+// one also where such a field would leave it to the database. Only MySQL and MariaDB take a 0
+// for an auto-increment column as the next number, from an expression too. Neither an
+// autocreatetime nor an autoupdatetime column is stamped, as in Update: name it, with
+// To(time.Now()) or an expression.
 //
 // source is any SelectBuilder, with its filters, joins, groups, order, limit, common table
 // expressions and set operations, or a FromSubquery. It is built when the statement runs, for
