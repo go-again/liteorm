@@ -294,10 +294,10 @@ const (
 	// instead, so without this flag a model that declares the action is an error when its
 	// table is created.
 	FeatForeignKeySetDefault
-	// FeatSelectItemShadowsColumn: next to a derived table that reads the table it is joined
-	// with, an ORDER BY, GROUP BY or OVER with a column of that table goes by an item of the
-	// select list with the same name instead, a bug of MySQL that MariaDB doesn't have. The
-	// query builder then gives the item an alias.
+	// FeatSelectItemShadowsColumn: next to a derived table or view that reads the table it is
+	// joined with, an ORDER BY, GROUP BY or OVER with a column of that table goes by an item
+	// of the select list with the same name instead, a bug of MySQL that MariaDB doesn't
+	// have. The query builder then gives the item an alias.
 	FeatSelectItemShadowsColumn
 	// FeatNullablePrimaryKey: the column of a primary key holds NULL, in any number of rows,
 	// unless it is declared NOT NULL or is the row id, INTEGER PRIMARY KEY (SQLite).

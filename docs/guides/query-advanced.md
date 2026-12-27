@@ -84,7 +84,7 @@ rows, err := query.Into[User, WithCount](ctx,
 
 ## Set operations
 
-Combine two compatible selects (same column shape). `Union` removes duplicate rows; `UnionAll` keeps them. The receiver's `ORDER BY`, `LIMIT`, `OFFSET` and `WITH` apply to the whole compound:
+Combine two compatible selects (same column shape). `Union` removes duplicate rows; `UnionAll` keeps them. The receiver's `ORDER BY`, `LIMIT`, `OFFSET`, `DISTINCT` and `WITH` apply to the whole compound:
 
 ```go
 cheapElectronics := query.Select[Product](db).Filter(query.And(
@@ -105,7 +105,9 @@ only, _ := a.Except(b).All(ctx)     // + ExceptAll
 
 `INTERSECT` / `EXCEPT` are supported on SQLite, Postgres, and SQL Server; on MySQL they raise a clear build error, since the MySQL dialect doesn't enable them. An arm contributes only its `SELECT … WHERE … GROUP BY … HAVING`: an arm that carries its own `ORDER BY`, `LIMIT`, `OFFSET`, row lock or `WITH` is a build error rather than having it silently dropped. Apply them to the receiver, which applies them to the whole compound (a CTE declared on the receiver is visible to every arm). An arm that is itself a compound is a build error too: chain the arms on the receiver, `a.Union(b).Union(c)`, or select from the inner compound with `FromSubquery`. A row lock on the whole compound works on MySQL only; see [pessimistic locking](concurrency.md#pessimistic-locking).
 
-`Into`, `Pluck` and `PluckExpr` on a compound read their expressions of the rows of the whole compound: `query.Pluck(ctx, a.Union(b), name)` returns the name of each row that `a.Union(b)` finds. `Distinct` and `DistinctOn` then choose among those values: `query.Pluck(ctx, a.UnionAll(b).Distinct(), name)` returns each name once, whichever arm it comes from. With `All` they are part of the receiver's own arm, as its filters are; `Union` is what removes the duplicates of whole rows. When an arm has a select list of its own, from `Project`, the expressions replace the receiver's list only, so both lists have to match, and `Distinct` is the receiver's alone.
+`Into`, `Pluck` and `PluckExpr` on a compound read their expressions of the rows of the whole compound: `query.Pluck(ctx, a.Union(b), name)` returns the name of each row that `a.Union(b)` finds. `Distinct` and `DistinctOn` then choose among those values: `query.Pluck(ctx, a.UnionAll(b).Distinct(), name)` returns each name once, whichever arm it comes from. When an arm has a select list of its own, from `Project`, the expressions replace the receiver's list only, so both lists have to match.
+
+With `All`, `First`, `Iter` and `Count`, `Distinct` covers whole rows: `a.UnionAll(b).Distinct()` returns each row once, as `a.Union(b)` does. Like `OrderBy` it applies to the compound wherever it stands in the chain, so `a.Distinct().UnionAll(b)` is the same query. To remove only the duplicates of `a`, make it a further arm, `b.UnionAll(a.Distinct())`, or a derived table, `query.FromSubquery[Product](db, "a", a.Distinct()).UnionAll(b)`.
 
 ## DISTINCT ON (Postgres)
 

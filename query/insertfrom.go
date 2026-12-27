@@ -291,20 +291,11 @@ func (b *selectCore) rowSource(sess liteorm.Session) (*rowSource, error) {
 		d = scopeDialect{Dialect: d, scopes: []scope{q.scope()}}
 	}
 	if len(b.sel.Union) > 0 {
-		arms := *b
-		arms.sess, arms.orderTerms, arms.sel.OrderBy = sess, nil, nil
-		arms.sel.HasLimit, arms.sel.HasOffset = false, false
-		arms.sel.Distinct, arms.distinctOn = false, nil
-		sel, err := arms.resolvedOn(d)
+		whole, err := q.overArms(d)
 		if err != nil {
 			return nil, err
 		}
-		with := sel.With
-		sel.With = nil
-		q = selectCore{model: b.model, sess: sess, orderTerms: q.orderTerms, distinctOn: b.distinctOn, sel: sqlgen.Select{
-			With: with, Distinct: b.sel.Distinct, FromSubquery: &sel, FromAlias: name, OrderBy: b.sel.OrderBy,
-			Limit: b.sel.Limit, HasLimit: b.sel.HasLimit, Offset: b.sel.Offset, HasOffset: b.sel.HasOffset,
-		}}
+		q = *whole
 	}
 	sel, err := q.resolvedOn(d)
 	if err != nil {

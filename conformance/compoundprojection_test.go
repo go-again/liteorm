@@ -64,6 +64,88 @@ func TestProjectedCompound(t *testing.T) {
 	}
 }
 
+// TestDistinctCompound: Distinct on a set operation returns and counts each row of the whole of
+// it once, in every way to read it.
+func TestDistinctCompound(t *testing.T) {
+	ctx := t.Context()
+	id, score := query.Col[int64]("id"), query.Col[int64]("score")
+	for _, b := range liveBackends(t) {
+		t.Run(string(b.id), func(t *testing.T) {
+			dropTables(t, b.db, "cp_items")
+			t.Cleanup(func() { dropTables(t, b.db, "cp_items") })
+			execAll(t, b.db, "CREATE TABLE cp_items (id integer, score integer)", "INSERT INTO cp_items VALUES (1, 10), (1, 10), (2, 20), (3, 30)")
+			feats := b.db.Dialect().Features()
+			all := func() *query.SelectBuilder[cpItem] { return query.Select[cpItem](b.db) }
+			upTo := func(n int64) *query.SelectBuilder[cpItem] { return all().Filter(id.Le(n)) }
+			one, two, three := cpItem{1, 10}, cpItem{2, 20}, cpItem{3, 30}
+			byID := func(q *query.SelectBuilder[cpItem]) *query.SelectBuilder[cpItem] { return q.OrderBy(query.Desc(id)) }
+			type compound struct {
+				name string
+				q    func() *query.SelectBuilder[cpItem]
+				want []cpItem
+			}
+			cases := []compound{
+				{"union all", func() *query.SelectBuilder[cpItem] { return upTo(2).UnionAll(all()).Distinct() }, []cpItem{three, two, one}},
+				{"distinct first", func() *query.SelectBuilder[cpItem] { return upTo(1).Distinct().UnionAll(upTo(2)).UnionAll(upTo(1)) }, []cpItem{two, one}},
+				{"one arm's own", func() *query.SelectBuilder[cpItem] {
+					return query.FromSubquery[cpItem](b.db, "d", upTo(1).Distinct()).UnionAll(upTo(1))
+				}, []cpItem{one, one, one}},
+				{"in a derived table", func() *query.SelectBuilder[cpItem] {
+					return query.FromSubquery[cpItem](b.db, "d", upTo(1).UnionAll(upTo(2)).Distinct())
+				}, []cpItem{two, one}},
+				{"in a common table expression", func() *query.SelectBuilder[cpItem] {
+					return all().WithCTE("d", upTo(1).UnionAll(upTo(2)).Distinct()).From("d")
+				}, []cpItem{two, one}},
+			}
+			if feats.Has(dialect.FeatIntersectExcept) {
+				cases = append(cases,
+					compound{"except", func() *query.SelectBuilder[cpItem] { return all().UnionAll(all()).Except(upTo(1)).Distinct() }, []cpItem{three, two}},
+					compound{"intersect", func() *query.SelectBuilder[cpItem] { return all().Intersect(upTo(2)).Distinct() }, []cpItem{two, one}})
+			}
+			if feats.Has(dialect.FeatDistinctOn) {
+				cases = append(cases,
+					compound{"except all", func() *query.SelectBuilder[cpItem] { return all().UnionAll(all()).ExceptAll(all()).Distinct() }, []cpItem{three, two, one}},
+					compound{"distinct on", func() *query.SelectBuilder[cpItem] { return all().UnionAll(all()).DistinctOn(id.Expr()) }, []cpItem{three, two, one}})
+			}
+			for _, c := range cases {
+				rows, err := byID(c.q()).All(ctx)
+				if err != nil || !slices.Equal(rows, c.want) {
+					t.Errorf("%s: All = %v, %v; want %v", c.name, rows, err, c.want)
+				}
+				if n, err := byID(c.q()).Count(ctx); err != nil || n != int64(len(c.want)) {
+					t.Errorf("%s: Count = %d, %v; want %d", c.name, n, err, len(c.want))
+				}
+				second, err := byID(c.q()).Offset(1).First(ctx)
+				if err != nil || second != c.want[1] {
+					t.Errorf("%s: the second row = %v, %v; want %v", c.name, second, err, c.want[1])
+				}
+				if found, err := c.q().Exists(ctx); err != nil || !found {
+					t.Errorf("%s: Exists = %v, %v", c.name, found, err)
+				}
+				var each []cpItem
+				for r, err := range byID(c.q()).Iter(ctx) {
+					if err != nil {
+						t.Fatal(err)
+					}
+					each = append(each, r)
+				}
+				if !slices.Equal(each, c.want) {
+					t.Errorf("%s: Iter = %v, want %v", c.name, each, c.want)
+				}
+			}
+			// Select lists of the arms' own, and a condition.
+			scores, err := query.Pluck(ctx, upTo(1).UnionAll(upTo(2).Project("score")).Distinct().OrderBy(query.Asc(score)), score)
+			if err != nil || !slices.Equal(scores, []int64{10, 20}) {
+				t.Errorf("Pluck with a projected arm = %v, %v; want [10 20]", scores, err)
+			}
+			n, err := all().Filter(id.InQuery(upTo(1).Project("id").UnionAll(upTo(2).Project("id")).Distinct())).Count(ctx)
+			if err != nil || n != 3 {
+				t.Errorf("rows in the compound = %d, %v; want 3", n, err)
+			}
+		})
+	}
+}
+
 // TestNestedCTE: a common table expression of a derived table, or of another common table
 // expression, is part of the statement around it.
 func TestNestedCTE(t *testing.T) {

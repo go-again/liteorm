@@ -57,7 +57,7 @@ func (b *selectCore) compound(other *selectCore, op sqlgen.SetOp, all bool) {
 		armErr = fmt.Errorf("query: a %s arm cannot carry its own ORDER BY, LIMIT or OFFSET — apply them to the whole compound", op)
 	case len(sel.With) > 0:
 		armErr = fmt.Errorf("query: a %s arm cannot carry its own WITH — declare the common table expression on the receiver", op)
-	case len(sel.Union) > 0:
+	case len(other.sel.Union) > 0: // sel may have it in a derived table
 		armErr = fmt.Errorf("query: a %s arm cannot itself be a compound — chain the arms on the receiver (a.Union(b).Union(c)), or select from the inner compound with FromSubquery", op)
 	}
 	if armErr != nil {
@@ -71,9 +71,50 @@ func (b *selectCore) compound(other *selectCore, op sqlgen.SetOp, all bool) {
 	b.sel.Union = append(slices.Clip(b.sel.Union), sqlgen.CompoundTerm{Op: op, All: all, Select: sel})
 }
 
+// distinctWhole returns b, a set operation with a Distinct or DistinctOn, as a query whose
+// SQL applies that to the rows of all arms, where a DISTINCT in the first one would be that
+// arm's. d is what b resolves for.
+func (b *selectCore) distinctWhole(d dialect.Dialect) (*selectCore, error) {
+	last := len(b.sel.Union) - 1
+	if op := b.sel.Union[last]; len(b.distinctOn) == 0 && (op.Op == sqlgen.SetUnion || op.Op == sqlgen.SetExcept && !op.All) {
+		// The last of these operators applies to the result of all others, and without ALL
+		// leaves no row twice. An INTERSECT may bind to the arm before it alone.
+		q := *b
+		q.sel.Distinct, q.sel.Union = false, slices.Clone(b.sel.Union)
+		q.sel.Union[last].All = false
+		return &q, nil
+	}
+	q, err := b.overArms(d)
+	if err == nil && len(b.sel.Projection)+len(b.sel.ProjectionExprs) == 0 {
+		q.sel.Columns = columnsOf(b.model, b.source())
+	}
+	return q, err
+}
+
+// overArms returns b, a set operation, as a query of its rows, from a derived table with the
+// name of b's source. What applies to it as a whole, the order, limit and DISTINCT, goes on
+// that query, whose select list is every column. d is what b resolves for.
+func (b *selectCore) overArms(d dialect.Dialect) (*selectCore, error) {
+	arms := *b
+	arms.orderTerms, arms.sel.OrderBy = nil, nil
+	arms.sel.HasLimit, arms.sel.HasOffset = false, false
+	arms.sel.Distinct, arms.distinctOn = false, nil
+	sel, err := arms.resolvedOn(d)
+	if err != nil {
+		return nil, err
+	}
+	with := sel.With
+	sel.With = nil
+	return &selectCore{model: b.model, sess: b.sess, orderTerms: b.orderTerms, distinctOn: b.distinctOn, outerJoined: b.outerJoined, sel: sqlgen.Select{
+		With: with, Distinct: b.sel.Distinct, FromSubquery: &sel, FromAlias: b.source(), OrderBy: b.sel.OrderBy,
+		Limit: b.sel.Limit, HasLimit: b.sel.HasLimit, Offset: b.sel.Offset, HasOffset: b.sel.HasOffset,
+	}}, nil
+}
+
 // DistinctOn adds SELECT DISTINCT ON (cols) — keep the first row of each distinct
 // combination of the given typed columns (validated + quoted). Postgres-only
-// (gated by FeatDistinctOn); pair it with an OrderBy whose leading terms match.
+// (gated by FeatDistinctOn); pair it with an OrderBy whose leading terms match. On a set
+// operation it applies to the rows of the whole of it, as Distinct does.
 func (b *SelectBuilder[T]) DistinctOn(cols ...Expr) *SelectBuilder[T] {
 	appendAll(&b.core.distinctOn, cols)
 	b.core.requiredFeat |= dialect.FeatDistinctOn

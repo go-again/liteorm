@@ -45,6 +45,7 @@ func TestJoinWithItsOwnRows(t *testing.T) {
 	mine, theirRank := rank.Of("sc_runners"), rank.Of("other").Unvalidated()
 	for _, b := range liveBackends(t) {
 		t.Run(string(b.id), func(t *testing.T) {
+			execAll(t, b.db, "DROP VIEW IF EXISTS sc_runners_view")
 			dropTables(t, b.db, "sc_runners", "sc_places")
 			t.Cleanup(func() { dropTables(t, b.db, "sc_runners", "sc_places") })
 			if err := orm.AutoMigrate[scRunner](ctx, b.db); err != nil {
@@ -56,6 +57,8 @@ func TestJoinWithItsOwnRows(t *testing.T) {
 			if err := query.NewRepo[scRunner](b.db).InsertMany(ctx, runners); err != nil {
 				t.Fatal(err)
 			}
+			execAll(t, b.db, "CREATE VIEW sc_runners_view AS SELECT * FROM sc_runners")
+			t.Cleanup(func() { execAll(t, b.db, "DROP VIEW sc_runners_view") })
 			all := func() *query.SelectBuilder[scRunner] { return query.Select[scRunner](b.db) }
 			const on = "other.id = sc_runners.next_id"
 			joined := func() *query.SelectBuilder[scRunner] { return all().JoinSub(query.InnerJoin, "other", all(), on) }
@@ -75,6 +78,19 @@ func TestJoinWithItsOwnRows(t *testing.T) {
 			check("PluckExpr, with a comment and parentheses", ranks, err, nextRanks(3))
 			ranks, err = query.Pluck(ctx, all().WithCTE("other", all()).InnerJoin("other", on).OrderBy(query.Asc(mine)).Limit(3), theirRank)
 			check("Pluck, a common table expression", ranks, err, nextRanks(3))
+
+			// A view of the table, with an alias, without one, and first.
+			ranks, err = query.Pluck(ctx, all().JoinAs(query.InnerJoin, "other", "sc_runners_view", on).OrderBy(query.Asc(mine)).Limit(3), theirRank)
+			check("Pluck, a view with an alias", ranks, err, nextRanks(3))
+			theirs := rank.Of("sc_runners_view").Unvalidated()
+			ranks, err = query.Pluck(ctx, all().InnerJoin("sc_runners_view", "sc_runners_view.id = sc_runners.next_id").OrderBy(query.Asc(mine)).Limit(3), theirs)
+			check("Pluck, a view", ranks, err, nextRanks(3))
+			viewed, err := all().From("sc_runners_view").InnerJoin("sc_runners", "sc_runners_view.id = sc_runners.next_id").OrderBy(query.Asc(mine)).Limit(3).All(ctx)
+			var viewedRanks []int64
+			for _, r := range viewed {
+				viewedRanks = append(viewedRanks, r.Rank)
+			}
+			check("All of a view", viewedRanks, err, nextRanks(3))
 
 			type pair struct{ ID, Rank int64 }
 			var pairs []pair
@@ -135,8 +151,8 @@ func TestJoinWithItsOwnRows(t *testing.T) {
 			}
 			order := func(a, b group) int { return cmp.Or(cmp.Compare(a.Team, b.Team), cmp.Compare(a.N, b.N)) }
 			slices.SortFunc(groups, order)
-			theirs := team.Of("other").Unvalidated()
-			byTeams, err := query.Into[scRunner, group](ctx, joined().GroupBy(team.Of("sc_runners").Expr(), theirs.Expr()), theirs.Expr(), query.CountAs(rank.Of("sc_runners"), "n"))
+			theirTeam := team.Of("other").Unvalidated()
+			byTeams, err := query.Into[scRunner, group](ctx, joined().GroupBy(team.Of("sc_runners").Expr(), theirTeam.Expr()), theirTeam.Expr(), query.CountAs(rank.Of("sc_runners"), "n"))
 			slices.SortFunc(byTeams, order)
 			check("groups", byTeams, err, groups)
 

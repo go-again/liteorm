@@ -133,9 +133,11 @@ type op struct {
 	col     int // the column of an aggregate or Pluck
 	col2    int // the column a group is made by
 	setKind string
-	arms    [][]clause // the other sides of a set operation
-	body    []*op      // of a transaction
-	fail    bool       // the callback of the transaction returns an error at its end
+	// distinct is a Distinct on the set operation, counted that of its Count instead of All.
+	distinct, counted bool
+	arms              [][]clause // the other sides of a set operation
+	body              []*op      // of a transaction
+	fail              bool       // the callback of the transaction returns an error at its end
 
 	cancel      int           // the context ends at this statement, 0 for never
 	cancelAfter bool          // after the statement, not before it
@@ -800,6 +802,14 @@ func (m modelOf[T]) runSelect(ctx context.Context, sess liteorm.Session, o *op, 
 		for _, arm := range o.arms {
 			other, t := m.builder(sess, o, arm, false)
 			b, out.code = combine(b, other, o.setKind), out.code+"."+o.setKind+"("+t+")"
+		}
+		if o.distinct {
+			b, out.code = b.Distinct(), out.code+".Distinct()"
+		}
+		if o.counted {
+			out.code += ".Count(ctx)"
+			out.n, out.err = b.Count(ctx)
+			return
 		}
 		out.code += ".All(ctx)"
 		list(b.All(ctx))

@@ -630,6 +630,7 @@ func (g *generator) op(depth int) *op {
 		if o.setKind == "Intersect" || o.setKind == "Except" {
 			o.arms = o.arms[:1]
 		}
+		o.distinct, o.counted = g.chance(40), g.chance(25)
 		paging(70)
 		for i := range o.order {
 			o.order[i].nulls = 0

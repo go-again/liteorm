@@ -50,6 +50,7 @@ func TestAliasShadowing(t *testing.T) {
 			s.FromSubquery, s.FromAlias, s.Joins = &Select{Table: "t"}, "other", items("INNER JOIN `t` ON other.id = t.next")
 		}), []string{aliased}, map[string]string{"_c1": "rank"}},
 
+		{"a table, which may be a view", base(func(s *Select) { s.Joins = items("INNER JOIN `t2` AS `other` ON other.id = t.next") }), []string{aliased}, map[string]string{"_c1": "rank"}},
 		{"parentheses and comments", base(func(s *Select) {
 			s.ProjectionExprs = items("/* why? */ (other . rank) -- theirs\n", "/**/`other`.`rank` /* a */ AS /* b */ rank")
 		}), []string{"/* why? */ (other . rank) -- theirs\n AS `_c1`", "`other`.`rank` AS `_c2`"}, map[string]string{"_c1": "rank", "_c2": "rank"}},
@@ -59,7 +60,6 @@ func TestAliasShadowing(t *testing.T) {
 
 		{"a comment that is SQL", base(func(s *Select) { s.ProjectionExprs = items("other.rank /*! + 1 */") }), nil, nil},
 		{"two words after the column", base(func(s *Select) { s.ProjectionExprs = items("other.rank IS NULL") }), nil, nil},
-		{"a table join", base(func(s *Select) { s.Joins = items("INNER JOIN `t2` AS `other` ON other.id = t.next") }), nil, nil},
 		{"no join", base(func(s *Select) { s.FromSubquery, s.FromAlias, s.Joins = &Select{Table: "t"}, "other", nil }), nil, nil},
 		{"no order", base(func(s *Select) { s.OrderBy = nil }), nil, nil},
 		{"order by the item", base(func(s *Select) { s.OrderBy = []string{"`other`.`rank`"} }), nil, nil},

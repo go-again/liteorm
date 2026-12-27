@@ -205,6 +205,49 @@ func TestScalarAggRejectsGrouping(t *testing.T) {
 	}
 }
 
+// TestDistinctCompound: a Distinct on a set operation is that of all its rows, before or after
+// the arms, and so is DistinctOn; one of a further arm stays there.
+func TestDistinctCompound(t *testing.T) {
+	arm := func(d dialect.Dialect, n int) *SelectBuilder[tuser] {
+		return Select[tuser](mockSession{d: d}).Project("id").Where("age = ?", n)
+	}
+	pg, my := func(n int) *SelectBuilder[tuser] { return arm(sqlgen.Postgres, n) }, func(n int) *SelectBuilder[tuser] { return arm(sqlgen.MySQL, n) }
+	id := Col[int64]("id")
+	const a, b, c = `SELECT id FROM "users" WHERE age = $1`, `SELECT id FROM "users" WHERE age = $2`, `SELECT id FROM "users" WHERE age = $3`
+	for _, tc := range []struct {
+		b    *SelectBuilder[tuser]
+		want string
+	}{
+		{pg(1).UnionAll(pg(2)).Distinct(), a + " UNION " + b},
+		{pg(1).Distinct().UnionAll(pg(2)).UnionAll(pg(3)).OrderBy(Asc(id)).Limit(2), a + " UNION ALL " + b + " UNION " + c + ` ORDER BY "id" ASC LIMIT 2`},
+		{pg(1).UnionAll(pg(2).Distinct()), a + ` UNION ALL SELECT DISTINCT id FROM "users" WHERE age = $2`},
+		{pg(1).UnionAll(pg(2)).Except(pg(3)).Distinct(), a + " UNION ALL " + b + " EXCEPT " + c},
+		{pg(1).ExceptAll(pg(2)).Distinct().Limit(2), `SELECT DISTINCT * FROM (` + a + " EXCEPT ALL " + b + `) AS "users" LIMIT 2`},
+		{pg(1).UnionAll(pg(2)).Intersect(pg(3)).Distinct(), `SELECT DISTINCT * FROM (` + a + " UNION ALL " + b + " INTERSECT " + c + `) AS "users"`},
+		{pg(1).UnionAll(pg(2)).DistinctOn(id.Expr()).OrderBy(Asc(id)), `SELECT DISTINCT ON ("id") * FROM (` + a + " UNION ALL " + b + `) AS "users" ORDER BY "id" ASC`},
+		{my(1).UnionAll(my(2)).Distinct().ForUpdate(), "(SELECT id FROM `users` WHERE age = ? FOR UPDATE) UNION (SELECT id FROM `users` WHERE age = ? FOR UPDATE)"},
+	} {
+		before := len(tc.b.core.sel.Union)
+		for range 2 { // building changes nothing
+			if q, _, err := tc.b.buildSQL(); err != nil || q != tc.want {
+				t.Errorf("got  %s, %v\nwant %s", q, err, tc.want)
+			}
+		}
+		if len(tc.b.core.sel.Union) != before {
+			t.Error("the builder changed")
+		}
+	}
+	twice := pg(1).UnionAll(pg(2)).Distinct()
+	if _, _, err := pg(3).Union(twice).buildSQL(); err == nil {
+		t.Error("a compound with a Distinct was taken as an arm")
+	}
+	for _, q := range []*SelectBuilder[tuser]{twice, pg(1).ExceptAll(pg(2)).Distinct()} {
+		if _, err := Sum(t.Context(), q, Col[int]("age")); err == nil || !strings.Contains(err.Error(), "whole-set aggregate") {
+			t.Errorf("Sum of a compound with a Distinct: %v", err)
+		}
+	}
+}
+
 func TestDistinctOn(t *testing.T) {
 	q, _, err := Select[tuser](mockSession{d: sqlgen.Postgres}).
 		DistinctOn(Col[int]("age").Expr()).

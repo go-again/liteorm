@@ -137,9 +137,10 @@ func (b *SelectBuilder[T]) Filter(preds ...Predicate) *SelectBuilder[T] {
 	return b
 }
 
-// Distinct adds SELECT DISTINCT. On a set operation (Union and its siblings) that is a part of
-// the receiver's own arm, but for Into, Pluck and PluckExpr, which apply it to the values they
-// read of the whole of it.
+// Distinct adds SELECT DISTINCT. On a set operation (Union and its siblings) it applies to the
+// whole of it, as OrderBy and Limit do, whether it is called before or after: a.UnionAll(b)
+// with it returns each row once. An arm that is passed to one can have a Distinct of its own;
+// for the receiver's own rows alone, put it in a FromSubquery.
 func (b *SelectBuilder[T]) Distinct() *SelectBuilder[T] {
 	b.core.sel.Distinct = true
 	return b
@@ -352,6 +353,13 @@ func (b *selectCore) resolved() (sqlgen.Select, error) { return b.resolvedOn(b.s
 // becomes a part of another one before that is complete takes its session's: a column with a
 // table may then be one of the other query.
 func (b *selectCore) resolvedOn(d dialect.Dialect) (sqlgen.Select, error) {
+	if len(b.sel.Union) > 0 && (b.sel.Distinct || len(b.distinctOn) > 0) {
+		whole, err := b.distinctWhole(d)
+		if err != nil {
+			return b.sel, err
+		}
+		return whole.resolvedOn(d)
+	}
 	sel := b.sel
 	if b.buildErr != nil {
 		return sel, b.buildErr

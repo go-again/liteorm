@@ -36,15 +36,15 @@ import (
 // Only a query with all of this gets an alias, so that the SQL of any other stays as it is:
 //
 //   - The dialect has dialect.FeatSelectItemShadowsColumn.
-//   - It joins something, and reads a subquery or has a WITH. A view can't be told from a
-//     table here, so a join with one is still open to the bug.
+//   - It joins something. A view has the problem as a derived table has, and can't be told
+//     from a table here, so a join of tables gets an alias too, which it doesn't need.
 //   - An ORDER BY, GROUP BY or OVER names a column of another source that is called as the
 //     item is. When the ORDER BY or GROUP BY also has that name without a table, it can mean
 //     the item, which then keeps it.
 //
 // A compound query is left alone: its ORDER BY can only name its result columns.
 func (s Select) AliasShadowing(d dialect.Dialect) (_ Select, names map[string]string) {
-	if !d.Features().Has(dialect.FeatSelectItemShadowsColumn) || len(s.Joins) == 0 || len(s.Union) > 0 || !s.readsSubquery() {
+	if !d.Features().Has(dialect.FeatSelectItemShadowsColumn) || len(s.Joins) == 0 || len(s.Union) > 0 {
 		return s, nil
 	}
 	items := s.itemTexts(d)
@@ -78,7 +78,6 @@ func (s Select) AliasShadowing(d dialect.Dialect) (_ Select, names map[string]st
 const mysqlIdent = "(?:[\\pL_$][\\pL\\pN_$]*|`(?:[^`]|``)+`)"
 
 var (
-	subselect = regexp.MustCompile(`(?i)\(\s*(?:SELECT|WITH)\b`)
 	// plainComment matches a comment that isn't SQL to MySQL, as one that begins with /*! is.
 	plainComment = regexp.MustCompile(`/\*(?:[^*!]|\*+[^*/])(?:[^*]|\*+[^*/])*\*+/|/\*\*+/|--\s[^\n]*\n|#[^\n]*\n`)
 	stringText   = regexp.MustCompile(`'(?:[^'\\]|\\.|'')*'|"(?:[^"\\]|\\.|"")*"`)
@@ -92,13 +91,6 @@ var (
 // onlyNames returns text without what can't be a name.
 func onlyNames(text string) string {
 	return stringText.ReplaceAllString(plainComment.ReplaceAllString(text, " "), " ")
-}
-
-// readsSubquery reports whether a derived table or common table expression can be among the
-// sources of s.
-func (s Select) readsSubquery() bool {
-	return s.FromSubquery != nil || len(s.With) > 0 ||
-		slices.ContainsFunc(s.Joins, func(j Expr) bool { return subselect.MatchString(j.SQL) })
 }
 
 // itemTexts returns the items of the select list of s, none for a *.

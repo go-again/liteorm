@@ -133,7 +133,7 @@ next, err := query.Pluck(ctx, query.Select[Runner](db).
 	OrderBy(query.Asc(rank.Of("runners"))).Limit(3), rank.Of("other"))
 ```
 
-MySQL sorts, groups and numbers the rows of such a query by `other.rank`, because of a bug that MariaDB doesn't have. LiteORM gives the selected column an alias there (`other.rank AS _c1`), which avoids it; `Into` and `All` still read the column by its own name. Three cases it leaves to you, with an alias of your own that is no column of the table, such as `query.PluckExpr[Runner, int64](ctx, b, "other.rank AS next_rank")` or `Project("other.rank AS next_rank")`: a join with a **view** of the same table, which the builder can't tell from a table; SQL you write yourself; and such a query as the subquery of another one, in `FromSubquery`, `JoinSub` or `WithCTE`, whose column names the outer query reads.
+MySQL sorts, groups and numbers the rows of such a query by `other.rank`, because of a bug that MariaDB doesn't have. LiteORM gives the selected column an alias there (`other.rank AS _c1`), which avoids it; `Into` and `All` still read the column by its own name. A **view** of the same table has the same problem as a subquery, and since the builder can't tell a view from a table, it adds the alias in a join of tables too, where it changes nothing. Two cases it leaves to you, with an alias of your own that is no column of the table, such as `query.PluckExpr[Runner, int64](ctx, b, "other.rank AS next_rank")` or `Project("other.rank AS next_rank")`: SQL you write yourself; and such a query as the subquery of another one, in `FromSubquery`, `JoinSub` or `WithCTE`, whose column names the outer query reads.
 
 ## See also
 

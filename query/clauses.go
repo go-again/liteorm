@@ -383,7 +383,7 @@ func (b *selectCore) renamed(name string) bool {
 // On a set operation (Union and its siblings) the expressions are over the rows of the whole
 // of it, and Distinct and DistinctOn choose among their values. Only where an arm has a
 // select list of its own, from Project, do they replace the receiver's list alone, and must
-// match the arm's; Distinct is then the receiver's too. Pluck and PluckExpr do the same.
+// match the arm's. Pluck and PluckExpr do the same.
 func Into[T any, R any](ctx context.Context, b *SelectBuilder[T], proj ...Expr) ([]R, error) {
 	rows, err := b.core.projected(ctx, proj)
 	if err != nil {
@@ -554,7 +554,7 @@ func (b *selectCore) aggregate(ctx context.Context, agg aggregate, v reflect.Typ
 	}
 	// A whole-set aggregate can't combine with grouping, DISTINCT ON, or a set
 	// operation — use Into for grouped aggregates rather than emit wrong SQL.
-	if len(sel.GroupBy) > 0 || len(sel.DistinctOn) > 0 || len(sel.Union) > 0 {
+	if len(sel.GroupBy) > 0 || len(sel.DistinctOn) > 0 || len(b.sel.Union) > 0 {
 		return nil, fmt.Errorf("query: %s is a whole-set aggregate and cannot combine with GroupBy/DistinctOn/set operations — use Into for grouped aggregates", agg.fn)
 	}
 	sel.Columns = nil

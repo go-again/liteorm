@@ -650,6 +650,18 @@ func (st *state) setOperation(o *op, all []row) expectation {
 			all = slices.DeleteFunc(all, func(r row) bool { return has(other, r) })
 		}
 	}
+	if o.distinct {
+		var once []row
+		for _, r := range all {
+			if !has(once, r) {
+				once = append(once, r)
+			}
+		}
+		all = once
+	}
+	if o.counted {
+		return expectation{outcome: outcome{n: int64(len(all))}}
+	}
 	return expectation{outcome: outcome{rows: page(st.sorted(all, o.order), o.limit, o.offset), ordered: o.totalOrder()}}
 }
 
