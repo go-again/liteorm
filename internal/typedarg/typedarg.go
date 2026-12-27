@@ -117,13 +117,14 @@ type Typer interface {
 	ArgKind(sqlType string) Kind
 }
 
-// NumberTyper is implemented by a dialect whose backend, which need not be one of a Typer,
-// binds the numbers for some column types in another way than by their Go type alone.
-type NumberTyper interface {
-	// NumberKind returns Unsigned, Bits or Single for a column declared with sqlType, a
-	// column type as written in a model's tag or reported by the catalog, or None for a
-	// type that is none of these.
-	NumberKind(sqlType string) Kind
+// DeclaredTyper is implemented by a dialect whose backend, which need not be one of a Typer,
+// binds the values for some column types in another way than by their Go type alone. Only a
+// declared type has such a kind.
+type DeclaredTyper interface {
+	// DeclaredKind returns Unsigned, Bits, Single or Date for a column declared with
+	// sqlType, a column type as written in a model's tag or reported by the catalog, or
+	// None for a type that is none of these.
+	DeclaredKind(sqlType string) Kind
 }
 
 // Arg is an argument with its marks. As a driver.Valuer it yields the value

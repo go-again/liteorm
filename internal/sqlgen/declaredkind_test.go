@@ -19,12 +19,12 @@ func TestNumberKind(t *testing.T) {
 		"float": typedarg.Single, "FLOAT UNSIGNED": typedarg.Single, "float(7,2)": typedarg.Single, "float (24)": typedarg.Single, "float4": typedarg.Single,
 		"float(25)": typedarg.None, "FLOAT(53) NOT NULL": typedarg.None, "double": typedarg.None, "float8": typedarg.None,
 	} {
-		if got := MySQL.(typedarg.NumberTyper).NumberKind(sqlType); got != want {
-			t.Errorf("NumberKind(%q) = %v, want %v", sqlType, got, want)
+		if got := MySQL.(typedarg.DeclaredTyper).DeclaredKind(sqlType); got != want {
+			t.Errorf("DeclaredKind(%q) = %v, want %v", sqlType, got, want)
 		}
 	}
 	for _, d := range []dialect.Dialect{SQLite, Postgres, MySQL, MSSQL} {
-		if _, ok := d.(typedarg.NumberTyper); ok != (d.Name() == "mysql") {
+		if _, ok := d.(typedarg.DeclaredTyper); ok != (d.Name() == "mysql") {
 			t.Errorf("%s says it has unsigned types: %v", d.Name(), ok)
 		}
 	}

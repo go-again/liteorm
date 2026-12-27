@@ -15,6 +15,16 @@ func (sqliteDialect) CanonicalColumnType(raw string) (string, bool) {
 	return canonicalColumnType(sqliteTypeCanon, raw)
 }
 
+// DeclaredKind reports a DATE, which holds the text of a date. SQLite stores what it is given
+// whatever the type, so a date with a time of day would be one that its own functions, and
+// other programs, don't take for a date.
+func (sqliteDialect) DeclaredKind(sqlType string) typedarg.Kind {
+	if strings.EqualFold(strings.TrimSpace(sqlType), "date") {
+		return typedarg.Date
+	}
+	return typedarg.None
+}
+
 // NumericHoldsInteger says that a NUMERIC column stores integers as an INTEGER one does.
 func (sqliteDialect) NumericHoldsInteger() bool { return true }
 
@@ -44,11 +54,11 @@ func (d mysqlDialect) CanonicalColumnType(raw string) (string, bool) {
 	return c + "(" + precision + ")", true
 }
 
-// NumberKind reports a BIGINT without a sign: one that is UNSIGNED or ZEROFILL, which
+// DeclaredKind reports a BIGINT without a sign: one that is UNSIGNED or ZEROFILL, which
 // implies it, or a SERIAL. It reports a BIT with a length, since the driver binds the bytes
 // it reads from one as a string, whose number is that of its digits. And it reports a FLOAT,
 // but not one with a precision that makes it a DOUBLE.
-func (mysqlDialect) NumberKind(sqlType string) typedarg.Kind {
+func (mysqlDialect) DeclaredKind(sqlType string) typedarg.Kind {
 	name, rest := cutWord(sqlType)
 	switch {
 	case strings.EqualFold(name, "serial"):

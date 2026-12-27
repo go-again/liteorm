@@ -36,9 +36,9 @@ func fieldTypeChanged(d dialect.Dialect, f *Field, live string) bool {
 // lacksUnsigned reports whether f declares a BIGINT UNSIGNED and its live column is a BIGINT
 // with a sign, which holds the lower half of its numbers.
 func lacksUnsigned(d dialect.Dialect, f *Field, live string) bool {
-	n, ok := d.(typedarg.NumberTyper)
+	n, ok := d.(typedarg.DeclaredTyper)
 	c, comparable := d.(dialect.ColumnTypeCanonicalizer)
-	if !ok || !comparable || unsigned(live) || n.NumberKind(declaredType(f, d)) != typedarg.Unsigned {
+	if !ok || !comparable || unsigned(live) || n.DeclaredKind(declaredType(f, d)) != typedarg.Unsigned {
 		return false
 	}
 	want, known := c.CanonicalColumnType(declaredType(f, d)) // not for SERIAL, which is more than a type

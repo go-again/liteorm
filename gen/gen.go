@@ -107,7 +107,7 @@ func (m Model) tag(f Field) string {
 // whose bytes the server compares with it as text, and a FLOAT column, whose 0.1 it finds
 // different from the float64.
 func declaredType(d dialect.Dialect, sqlType string) string {
-	switch numberKind(d, sqlType) {
+	switch declaredKind(d, sqlType) {
 	case typedarg.Unsigned:
 		return "bigint unsigned"
 	case typedarg.Bits:
@@ -116,6 +116,8 @@ func declaredType(d dialect.Dialect, sqlType string) string {
 		}
 	case typedarg.Single:
 		return "float" // an orm tag can't hold the comma of a FLOAT(7,2)
+	case typedarg.Date:
+		return "date"
 	}
 	if argKind(d, sqlType) == typedarg.None {
 		return ""
@@ -140,10 +142,10 @@ func argKind(d dialect.Dialect, sqlType string) typedarg.Kind {
 	return typedarg.None
 }
 
-// numberKind returns the kind of a sqlType column on a d with types of unsigned integers.
-func numberKind(d dialect.Dialect, sqlType string) typedarg.Kind {
-	if u, ok := d.(typedarg.NumberTyper); ok {
-		return u.NumberKind(sqlType)
+// declaredKind returns the kind of a sqlType column on a d that has kinds for declared types.
+func declaredKind(d dialect.Dialect, sqlType string) typedarg.Kind {
+	if u, ok := d.(typedarg.DeclaredTyper); ok {
+		return u.DeclaredKind(sqlType)
 	}
 	return typedarg.None
 }
@@ -385,7 +387,7 @@ func FromDB(ctx context.Context, sess liteorm.Session, tables ...string) ([]Mode
 func columnGoType(d dialect.Dialect, sqlType string) string {
 	name, mod, _ := strings.Cut(strings.ToLower(sqlType), "(")
 	switch name = strings.TrimSpace(name); {
-	case numberKind(d, sqlType) == typedarg.Unsigned, name == "bigint" && strings.HasSuffix(mod, "unsigned"), name == "bigint unsigned":
+	case declaredKind(d, sqlType) == typedarg.Unsigned, name == "bigint" && strings.HasSuffix(mod, "unsigned"), name == "bigint unsigned":
 		return "uint64"
 	case name == "year" && d.Features().Has(dialect.FeatOnDuplicateKey):
 		return "int64" // the year 0000 reads as 0, and MySQL takes a text of 0 for 2000

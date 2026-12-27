@@ -44,7 +44,7 @@ func (p *plan) mark(d dialect.Dialect, cols []string, vals []any) {
 // marksArgs reports whether any argument may be marked for d by the type of its column.
 func marksArgs(d dialect.Dialect) bool {
 	switch d.(type) {
-	case typedarg.Typer, typedarg.NumberTyper:
+	case typedarg.Typer, typedarg.DeclaredTyper:
 		return true
 	}
 	return false

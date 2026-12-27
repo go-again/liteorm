@@ -514,8 +514,11 @@ func txEnded(ctx context.Context, tx *sql.Tx) bool {
 }
 
 // bindTimes binds every time.Time in UTC, and a wall clock (a value of a field
-// with a tz option) as text without a zone: the driver would write one into it.
-func bindTimes(args []any) []any { return sqladapter.UTCTimes(sqladapter.WallClockText(args)) }
+// with a tz option) as text without a zone: the driver would write one into it. For a field
+// declared DATE it binds the date alone.
+func bindTimes(args []any) []any {
+	return sqladapter.UTCTimes(sqladapter.WallClockText(sqladapter.DateText(args)))
+}
 
 // holdsTime reports whether SQLite can store t as text that reads back and sorts as a time:
 // with a year of four digits.
