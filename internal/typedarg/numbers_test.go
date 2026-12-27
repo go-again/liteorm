@@ -76,3 +76,22 @@ func TestMark_Bits(t *testing.T) {
 		}
 	}
 }
+
+// TestMark_Single: a float becomes the closest one of single precision.
+func TestMark_Single(t *testing.T) {
+	type price float64
+	f := 0.1
+	for _, v := range []any{0.1, float32(0.1), &f, price(0.1), sql.NullFloat64{Float64: 0.1, Valid: true}, sql.Null[float64]{V: 0.1, Valid: true}} {
+		if got := Mark(Single, v); got != float64(float32(0.1)) {
+			t.Errorf("%#v became %#v", v, got)
+		}
+	}
+	if got := Mark(Single, 3.4028235e38); got != math.MaxFloat32 {
+		t.Errorf("the largest number became %#v", got)
+	}
+	for _, v := range []any{nil, "0.1", int64(5), 1e39, math.Inf(1), sql.NullFloat64{}, []byte("0.1"), []float64{0.1}} {
+		if got := Mark(Single, v); !reflect.DeepEqual(got, v) {
+			t.Errorf("%#v became %#v", v, got)
+		}
+	}
+}

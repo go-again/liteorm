@@ -33,6 +33,19 @@ func markBits(v any) any {
 	return Arg{Kind: Unsigned, V: n}
 }
 
+// single returns the single-precision number closest to v, a finite float, as a float64.
+func single(v any) any {
+	dv, err := driver.DefaultParameterConverter.ConvertValue(v)
+	f, ok := dv.(float64)
+	if err != nil || !ok {
+		return v
+	}
+	if n := float64(float32(f)); !math.IsInf(n, 0) && !math.IsNaN(n) {
+		return n
+	}
+	return v
+}
+
 // AboveInt64 returns the number v is, as markUnsigned reads it, when it is one above
 // math.MaxInt64.
 func AboveInt64(v any) (n uint64, ok bool) {

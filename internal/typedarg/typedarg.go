@@ -44,6 +44,9 @@ const (
 	// Bits is a column of more bits than one (BIT(12)), which a driver may read as bytes
 	// that the server then compares with the column as text.
 	Bits
+	// Single is a column of single-precision numbers (FLOAT) that the server compares with
+	// a double as it is, so 0.1 isn't the 0.1 that the column holds.
+	Single
 )
 
 // String returns the kind's token, such as "none", "datetime" or "varchar".
@@ -69,6 +72,8 @@ func (k Kind) String() string {
 		return "unsigned"
 	case Bits:
 		return "bits"
+	case Single:
+		return "single"
 	}
 	return "Kind(" + strconv.Itoa(int(k)) + ")"
 }
@@ -112,14 +117,13 @@ type Typer interface {
 	ArgKind(sqlType string) Kind
 }
 
-// UnsignedTyper is implemented by a dialect that has a type of 64-bit integers without a
-// sign. Of the arguments of such a dialect, which need not be a Typer, only the numbers are
-// marked that such a column alone can hold, and the bytes for a column of bits.
-type UnsignedTyper interface {
-	// UnsignedKind returns Unsigned for a column declared with sqlType, a column type as
-	// written in a model's tag or reported by the catalog, that is of that type, Bits for
-	// one of bits, and None for any other.
-	UnsignedKind(sqlType string) Kind
+// NumberTyper is implemented by a dialect whose backend, which need not be one of a Typer,
+// binds the numbers for some column types in another way than by their Go type alone.
+type NumberTyper interface {
+	// NumberKind returns Unsigned, Bits or Single for a column declared with sqlType, a
+	// column type as written in a model's tag or reported by the catalog, or None for a
+	// type that is none of these.
+	NumberKind(sqlType string) Kind
 }
 
 // Arg is an argument with its marks. As a driver.Valuer it yields the value
@@ -148,7 +152,8 @@ func (a Arg) Value() (driver.Value, error) {
 // (the other kinds). So is a NULL, but that of a Binary column becomes a nil []byte, which
 // needs no mark: a NULL of the column's own type. Nor do the bytes for an NVarChar column,
 // which become the string they are the text of. The bytes for a Bits column become the
-// number they are, marked Unsigned.
+// number they are, marked Unsigned, and a float for a Single one the closest number that it
+// holds, without a mark.
 func Mark(k Kind, v any) any {
 	if k == None {
 		return v
@@ -161,6 +166,8 @@ func Mark(k Kind, v any) any {
 		return markUnsigned(v)
 	case Bits:
 		return markBits(v)
+	case Single:
+		return single(v)
 	}
 	dv, err := driver.DefaultParameterConverter.ConvertValue(v)
 	if err != nil {

@@ -1,12 +1,16 @@
 package conformance_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	liteorm "liteorm.org"
+	"liteorm.org/gen"
 	"liteorm.org/orm"
 	"liteorm.org/query"
 )
@@ -23,7 +27,7 @@ func (frReading) TableName() string { return "fr_readings" }
 // query without arguments, whose result the server writes with six digits. Saving what was
 // read therefore changes nothing.
 func TestFloatReads(t *testing.T) {
-	want := []float64{16777216, 123456.79, 3.1234567e38, 0.1, -1.1754944e-38}
+	want := []float64{16777216, 123456.79, 3.4028235e38, 0.1, -1.1754944e-38}
 	eachMySQLServer(t, func(t *testing.T, dsn string) {
 		ctx := t.Context()
 		db := openMySQLServer(t, dsn)
@@ -99,6 +103,19 @@ func TestFloatReads(t *testing.T) {
 			t.Error(err)
 		}
 
+		f, null, id := query.Col[float64]("f"), query.Col[float32]("n"), query.Col[int64]("id")
+		for i, v := range want {
+			for what, p := range map[string]query.Predicate{"Eq": f.Eq(v), "In": f.In(v, 5), "Eq of a float32": null.Eq(float32(v))} {
+				ids, err := query.Pluck(ctx, query.Select[frReading](db).Filter(p), id)
+				if err != nil || !slices.Equal(ids, []int64{int64(i + 1)}) {
+					t.Errorf("%s of %v finds %v, %v; want row %d", what, v, ids, err, i+1)
+				}
+			}
+		}
+		if n, err := query.Select[frReading](db).Filter(f.Gt(0.1), f.Lt(1)).Count(ctx); err != nil || n != 0 {
+			t.Errorf("%d rows are above 0.1, %v", n, err)
+		}
+
 		all, err := orm.NewRepo[frReading](db).Find(ctx)
 		if err != nil {
 			t.Fatal(err)
@@ -110,6 +127,51 @@ func TestFloatReads(t *testing.T) {
 		}
 		if after := stored(); !slices.Equal(after, before) {
 			t.Errorf("saving what was read changed the rows:\n got %q\nwant %q", after, before)
+		}
+	})
+}
+
+// TestGeneratedFloat: the model of a table with a FLOAT column says so, and its numbers
+// compare equal to what is stored.
+func TestGeneratedFloat(t *testing.T) {
+	type row struct {
+		ID int64   `orm:"id,pk,noauto"`
+		A  float64 `orm:"a,type:float"`
+		B  float64 `orm:"b,type:float"`
+		C  float64 `orm:"c,type:float"`
+		D  float64 `db:"d"`
+	}
+	eachMySQLServer(t, func(t *testing.T, dsn string) {
+		ctx := t.Context()
+		db := openMySQLServer(t, dsn)
+		dropTables(t, db, "fr_gen")
+		t.Cleanup(func() { dropTables(t, db, "fr_gen") })
+		execAll(t, db, "CREATE TABLE fr_gen (id BIGINT PRIMARY KEY, a FLOAT NOT NULL, b FLOAT(7,2) NOT NULL, c FLOAT UNSIGNED NOT NULL, d FLOAT(53) NOT NULL)")
+		models, err := gen.FromDB(ctx, db, "fr_gen")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var src bytes.Buffer
+		if err := gen.WriteModels(&src, "models", models...); err != nil {
+			t.Fatal(err)
+		}
+		for f := range reflect.TypeFor[row]().Fields() {
+			if f.Name == "ID" {
+				continue
+			}
+			if want := f.Name + " float64 `" + string(f.Tag) + "`"; !strings.Contains(strings.Join(strings.Fields(src.String()), " "), want) {
+				t.Errorf("the model has no %s:\n%s", want, src.String())
+			}
+		}
+		execAll(t, db, "INSERT INTO fr_gen (id, a, b, c, d) VALUES (1, 0.1, 12345.67, 0.7, 0.1)")
+		read, err := query.Select[row](db).From("fr_gen").First(ctx)
+		if err != nil || read != (row{1, 0.1, 12345.67, 0.7, 0.1}) {
+			t.Fatalf("read %+v, %v", read, err)
+		}
+		for name, v := range map[string]float64{"a": read.A, "b": read.B, "c": read.C, "d": read.D} {
+			if n, err := query.Select[row](db).From("fr_gen").Filter(query.Col[float64](name).Eq(v)).Count(ctx); err != nil || n != 1 {
+				t.Errorf("%s = %v finds %d rows, %v", name, v, n, err)
+			}
 		}
 	})
 }

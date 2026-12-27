@@ -184,8 +184,8 @@ func isList(t reflect.Type) bool { return t.Kind() == reflect.Slice || t.Kind() 
 func (f *field) argKind(d dialect.Dialect) typedarg.Kind {
 	t, ok := d.(typedarg.Typer)
 	if !ok {
-		if u, ok := d.(typedarg.UnsignedTyper); ok {
-			return u.UnsignedKind(f.declaredType(d))
+		if u, ok := d.(typedarg.NumberTyper); ok {
+			return u.NumberKind(f.declaredType(d))
 		}
 		return typedarg.None
 	}

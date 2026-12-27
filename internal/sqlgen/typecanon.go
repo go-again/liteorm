@@ -1,6 +1,7 @@
 package sqlgen
 
 import (
+	"strconv"
 	"strings"
 
 	"liteorm.org/internal/typedarg"
@@ -43,16 +44,24 @@ func (d mysqlDialect) CanonicalColumnType(raw string) (string, bool) {
 	return c + "(" + precision + ")", true
 }
 
-// UnsignedKind reports a BIGINT without a sign: one that is UNSIGNED or ZEROFILL, which
-// implies it, or a SERIAL. And it reports a BIT with a length: the driver binds the bytes it
-// reads from one as a string, whose number is that of its digits.
-func (mysqlDialect) UnsignedKind(sqlType string) typedarg.Kind {
+// NumberKind reports a BIGINT without a sign: one that is UNSIGNED or ZEROFILL, which
+// implies it, or a SERIAL. It reports a BIT with a length, since the driver binds the bytes
+// it reads from one as a string, whose number is that of its digits. And it reports a FLOAT,
+// but not one with a precision that makes it a DOUBLE.
+func (mysqlDialect) NumberKind(sqlType string) typedarg.Kind {
 	name, rest := cutWord(sqlType)
 	switch {
 	case strings.EqualFold(name, "serial"):
 		return typedarg.Unsigned
 	case strings.EqualFold(name, "bit") && strings.HasPrefix(rest, "("):
 		return typedarg.Bits
+	case strings.EqualFold(name, "float"), strings.EqualFold(name, "float4"):
+		if digits, _, sized := strings.Cut(strings.TrimPrefix(rest, "("), ")"); sized && !strings.Contains(digits, ",") {
+			if n, err := strconv.Atoi(strings.TrimSpace(digits)); err != nil || n > 24 {
+				return typedarg.None
+			}
+		}
+		return typedarg.Single
 	case !strings.EqualFold(name, "bigint") && !strings.EqualFold(name, "int8"):
 		return typedarg.None
 	}
