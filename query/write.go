@@ -49,10 +49,8 @@ func Update[T any](sess liteorm.Session) *UpdateBuilder[T] {
 // The name is quoted as a whole, as that of a TableName method is. The conditions, the types
 // and the codecs are those of T, and a statement without conditions is refused as ever. A
 // typed column qualified with T's own table is one of the other table then, also in ToExpr
-// and in a subquery of a condition. A subquery still reads the table of its own model, unless
-// it has a SelectBuilder.From; one that reads T's table or the other one can't refer to the
-// row being written that way, and neither can a further arm of a Union. SQL text is sent as
-// it is written.
+// and in a subquery of a condition, by the rule of SelectBuilder.From. SQL text is sent as it
+// is written.
 func (u *UpdateBuilder[T]) Table(name string) *UpdateBuilder[T] {
 	u.core.up.Table, u.core.buildErr = writeTable(name, u.core.buildErr)
 	return u
@@ -121,18 +119,17 @@ func (u *updateCore) resolved() (sqlgen.Update, error) {
 		return up, err
 	}
 	fields := scan.FieldsOfType(u.model)
-	own := scan.TableNameOf(u.model)
+	on := writing(d, scan.TableNameOf(u.model), up.Table, up.From, u.preds)
 	up.Set = make([]sqlgen.SetClause, len(u.set))
 	for i := range u.set {
 		var err error
-		if up.Set[i], err = clause(u.set[i].moved(own, up.Table), up.Table, fields, u.sess); err != nil {
+		if up.Set[i], err = clause(u.set[i].followed(on), up.Table, fields, u.sess); err != nil {
 			return up, err
 		}
 		if err := checkUpdatable(u.set[i].col, up.Table, fields); err != nil {
 			return up, err
 		}
 	}
-	on := writing(d, own, up.Table)
 	if u.up.From != nil {
 		on = beside(on, up.Table)
 	}
@@ -243,7 +240,7 @@ func (b *deleteCore) resolved() (sqlgen.Delete, error) {
 		return del, b.buildErr
 	}
 	d := b.sess.Dialect()
-	where, err := renderPreds(b.model, b.del.Where, b.preds, b.del.Table, scan.FieldsOfType(b.model), writing(d, scan.TableNameOf(b.model), b.del.Table))
+	where, err := renderPreds(b.model, b.del.Where, b.preds, b.del.Table, scan.FieldsOfType(b.model), writing(d, scan.TableNameOf(b.model), b.del.Table, nil, b.preds))
 	if err != nil {
 		return del, err
 	}
@@ -416,7 +413,7 @@ func (b *selectCore) writeWhere(verb string, keyed bool) ([]sqlgen.Expr, error) 
 		}
 	}
 	d := b.sess.Dialect()
-	where, err := renderPreds(b.model, b.sel.Where, b.preds, b.sel.Table, scan.FieldsOfType(b.model), d)
+	where, err := renderPreds(b.model, b.sel.Where, b.preds, b.sel.Table, scan.FieldsOfType(b.model), b.scoped())
 	if err != nil || keyed {
 		return where, err
 	}

@@ -2,6 +2,7 @@ package query
 
 import (
 	"context"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -27,7 +28,7 @@ func TestEntryPointsRejectMisshapedModel(t *testing.T) {
 		t.Errorf("FromSubquery: %v", err)
 	}
 	ins := sqlgen.Insert{Table: "misshaped", Columns: []string{"name"}, Rows: [][]any{{"x"}}}
-	if err := capture.Insert(ctx, sess, ins, &misshaped{}); !isTagErr(err) {
+	if err := capture.InsertValue(ctx, sess, ins, reflect.ValueOf(&misshaped{}).Elem()); !isTagErr(err) {
 		t.Errorf("capture.Insert: %v", err)
 	}
 	if err := captureMany(ctx, sess, ins, []*misshaped{{}}); !isTagErr(err) {

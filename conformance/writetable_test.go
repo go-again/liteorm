@@ -117,3 +117,56 @@ func TestWriteTable(t *testing.T) {
 		})
 	}
 }
+
+// TestFromFollows: a column qualified with the model's own table reads the table that From
+// names, with its codec, and that of a joined own table stays apart from it.
+func TestFromFollows(t *testing.T) {
+	ctx := t.Context()
+	const old = "wt_events_2024"
+	id, n, at := query.Col[int64]("id").Of("wt_events"), query.Col[int64]("n").Of("wt_events"), query.Col[time.Time]("at").Of("wt_events")
+	when := time.Unix(1700000000, 0).UTC()
+	for _, b := range liveBackends(t) {
+		t.Run(string(b.id), func(t *testing.T) {
+			db := b.db
+			dropTables(t, db, "wt_events", old, "wt_kinds")
+			t.Cleanup(func() { dropTables(t, db, "wt_events", old, "wt_kinds") })
+			if err := orm.AutoMigrateAll(ctx, db, []any{wtEvent{}, wtArchive{}, wtKind{}}); err != nil {
+				t.Fatal(err)
+			}
+			if err := errors.Join(
+				query.NewRepo[wtEvent](db).InsertMany(ctx, []wtEvent{{ID: 1, N: 1, At: when}, {ID: 2, N: 2, At: when}}),
+				query.NewRepo[wtArchive](db).InsertMany(ctx, []wtArchive{{wtEvent{ID: 1, N: 10, At: when}}, {wtEvent{ID: 2, N: 2, At: when.Add(time.Hour)}}, {wtEvent{ID: 3, N: 30, At: when}}}),
+				query.NewRepo[wtKind](db).InsertMany(ctx, []wtKind{{1, 10}, {2, 7}}),
+			); err != nil {
+				t.Fatal(err)
+			}
+			sel := func() *query.SelectBuilder[wtEvent] { return query.Select[wtEvent](db).From(old) }
+			check := func(what string, got []int64, err error, want ...int64) {
+				t.Helper()
+				if err != nil || !slices.Equal(got, want) {
+					t.Errorf("%s: %v, %v; want %v", what, got, err, want)
+				}
+			}
+			got, err := query.Pluck(ctx, sel().Filter(at.Eq(when)).OrderBy(query.Desc(id)), n)
+			check("a filter with a codec", got, err, 30, 10)
+			times, err := query.Pluck(ctx, sel().Filter(id.Eq(2)), at)
+			if err != nil || len(times) != 1 || !times[0].Equal(when.Add(time.Hour)) {
+				t.Errorf("a plucked codec: %v, %v", times, err)
+			}
+			last, err := query.Max(ctx, sel(), at)
+			if err != nil || !last.Equal(when.Add(time.Hour)) {
+				t.Errorf("the greatest of a codec: %v, %v", last, err)
+			}
+			kinds := query.Select[wtKind](db).Project("1").Filter(query.Col[int64]("n").EqCol(n))
+			got, err = query.Pluck(ctx, sel().Filter(query.Exists(kinds)), id)
+			check("a subquery", got, err, 1)
+			// The rows that differ from their original.
+			got, err = query.Pluck(ctx, sel().InnerJoin("wt_events", "wt_events.id = "+old+".id").Filter(n.Eq(1)), n.Of(old))
+			check("a join of the own table", got, err, 10)
+			// The outer query reads the own table: the rows with an archived copy of the same n.
+			copies := query.Select[wtEvent](db).From(old).Project("1").Filter(query.Col[int64]("id").EqCol(id), query.Col[int64]("n").EqCol(n))
+			got, err = query.Pluck(ctx, query.Select[wtEvent](db).Filter(query.Exists(copies)), id)
+			check("a query around it", got, err, 2)
+		})
+	}
+}

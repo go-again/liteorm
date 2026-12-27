@@ -53,6 +53,25 @@ func TestRawConditionColumnArgs(t *testing.T) {
 		"a subquery": {func() (string, []any, error) {
 			return built(sel(pg).Filter(Exists(Select[tdoc](pg).Project("1").Where("? = ?", id, id.Of("users")))).core.buildSQL())
 		}, ` WHERE EXISTS (SELECT 1 FROM "docs" WHERE "id" = "users"."id")`, nil},
+		"having": {func() (string, []any, error) {
+			return built(sel(pg).Project("name").GroupBy(name.Expr()).Having("SUM(?) > ? AND MIN(?) = ?", age, 5, name, "a").core.buildSQL())
+		}, ` GROUP BY "name" HAVING SUM("age") > $1 AND MIN("name") = $2`, []any{5, "a"}},
+		"having, beside a join": {func() (string, []any, error) {
+			return built(sel(pg).Project("users.id").CrossJoin("orders").GroupBy(id.Of("users").Expr()).Having("MAX(?) > MIN(?)", age, id.Of("orders")).core.buildSQL())
+		}, ` HAVING MAX("users"."age") > MIN("orders"."id")`, nil},
+		"joins": {func() (string, []any, error) {
+			return built(sel(pg).Join("JOIN docs AS d ON ? = ? AND ? > ?", id.Of("d"), id, age, 3).
+				LeftJoin("orders", "? = ? AND ? IN ?", id, Col[int64]("user_id").Of("orders").Unvalidated(), id, []int{1, 2}).Where("? = ?", name, "x").core.buildSQL())
+		}, ` JOIN docs AS d ON "d"."id" = "users"."id" AND "users"."age" > $1 LEFT JOIN "orders" ON "users"."id" = "orders"."user_id" AND "users"."id" IN ($2, $3) WHERE "users"."name" = $4`, []any{3, 1, 2, "x"}},
+		"a joined subquery": {func() (string, []any, error) {
+			return built(sel(pg).JoinSub(InnerJoin, "s", sel(pg).Where("name = '?' AND ? > ?", age, 1), "? = ? AND ? IN ? AND s.name = ?", id.Of("s"), id, age, []int{7}, "x").core.buildSQL())
+		}, ` WHERE name = '?' AND "age" > $1) AS "s" ON "s"."id" = "users"."id" AND "users"."age" IN ($2) AND s.name = $3`, []any{1, 7, "x"}},
+		"a lateral join": {func() (string, []any, error) {
+			return built(sel(pg).JoinLateral(LeftJoin, "s", sel(pg).Where("? = ?", id, id.Of("users")), "? = ?", id.Of("s"), id).core.buildSQL())
+		}, ` AS "s" ON "s"."id" = "users"."id"`, nil},
+		"a join after From": {func() (string, []any, error) {
+			return built(sel(pg).InnerJoin("orders", "? = orders.user_id", id.Of("users")).From("old").core.buildSQL())
+		}, ` FROM "old" INNER JOIN "orders" ON "old"."id" = orders.user_id`, nil},
 		"an update": {func() (string, []any, error) {
 			u := Update[tuser](pg).Set(age.To(1)).Where("? = ?", name, "a").Filter(RawPredicate("? > ?", id, 2))
 			st, err := u.core.statement(pg.d, false)
@@ -86,10 +105,13 @@ func TestRawConditionColumnArgs(t *testing.T) {
 	} {
 		_, _, whereErr := sel(pg).Where(c.sql, c.args...).core.buildSQL()
 		_, _, predErr := sel(pg).Filter(RawPredicate(c.sql, c.args...)).core.buildSQL()
+		_, _, joinErr := sel(pg).LeftJoin("orders", c.sql, c.args...).core.buildSQL()
+		_, _, joinSubErr := sel(pg).JoinSub(InnerJoin, "s", sel(pg), c.sql, c.args...).core.buildSQL()
+		_, _, havingErr := sel(pg).Project("name").GroupBy(name.Expr()).Having(c.sql, c.args...).core.buildSQL()
 		_, _, subErr := sel(pg).Filter(Exists(sel(pg).Where(c.sql, c.args...))).core.buildSQL()
 		_, upErr := Update[tuser](pg).Set(age.To(1)).Where(c.sql, c.args...).core.resolved()
 		_, delErr := Delete[tuser](pg).Filter(RawPredicate(c.sql, c.args...)).core.resolved()
-		for verb, err := range map[string]error{"where": whereErr, "predicate": predErr, "subquery": subErr, "update": upErr, "delete": delErr} {
+		for verb, err := range map[string]error{"where": whereErr, "predicate": predErr, "join": joinErr, "joined subquery": joinSubErr, "having": havingErr, "subquery": subErr, "update": upErr, "delete": delErr} {
 			if err == nil || !strings.Contains(err.Error(), c.want) {
 				t.Errorf("%s, %s: %v; want %q", what, verb, err, c.want)
 			}

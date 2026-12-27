@@ -71,7 +71,7 @@ Geometric, `bit`/`varbit` and `tsvector` columns do not scan into a string: use 
 
 ## Pitfalls
 
-- **An overlap is `liteorm.ErrExclusion`, not `ErrUnique`.** So a write reports that breaks an `EXCLUDE` constraint, or a key `WITHOUT OVERLAPS`. Declare either in a migration; `liteorm.ViolationOf(err)` has its name.
+- **An overlap is `liteorm.ErrExclusion` (`liteorm.IsExclusionViolation(err)`), not `ErrUnique`.** So a write reports that breaks an `EXCLUDE` constraint, or a key `WITHOUT OVERLAPS`. Declare either in a migration; `liteorm.ViolationOf(err)` has its name.
 - `Listen` needs a `*liteorm.DB` opened by `dialect/postgres` — it returns an error otherwise.
 - Always `Close` a `Listener`: only that closes its connection. The pool keeps its size, so a pool of one connection works beside a listener, and each listener is one server connection above the pool's limit (mind `max_connections`).
 - `db.Close()` waits, without a timeout, for every connection taken from the pool: close rows and end pinned callbacks and transactions first (a transaction also ends with the context it began with; rows need their `Close`). It doesn't wait for a `Listener`, which goes on receiving until its own `Close`.

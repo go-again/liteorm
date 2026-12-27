@@ -228,7 +228,7 @@ func TestLastInsertIDZeroKeepsKey(t *testing.T) {
 	for _, id := range []int64{0, 9} {
 		s := &lastIDSession{fakeSession: fakeSession{d: sqlgen.MySQL}, id: id}
 		v := &capRow{ID: 4, Name: "a"}
-		if err := capture.Insert(ctx, s, capInsert(1), v); err != nil {
+		if err := capture.InsertValue(ctx, s, capInsert(1), reflect.ValueOf(v).Elem()); err != nil {
 			t.Fatal(err)
 		}
 		want := id

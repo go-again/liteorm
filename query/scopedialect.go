@@ -16,45 +16,119 @@ import (
 
 // scopeDialect is the dialect a condition renders for where its columns need more than
 // their names: next to other sources that may have one of the same name, in an upsert,
-// where the existing row and the proposed one are both in scope, and in a write to another
-// table than the model's.
+// where the existing row and the proposed one are both in scope, and where a statement reads
+// or writes another table than its model's, or a subquery may.
 type scopeDialect struct {
 	dialect.Dialect
+	// scopes are those of the statement and of the subqueries around the condition, the
+	// statement's first.
+	scopes []scope
 	// source, when set, qualifies a column argument of a raw condition that doesn't name a
 	// table of its own.
 	source string
-	// existing is what the row that the statement writes goes by, quoted, where that isn't
-	// table: the existing row of an upsert, or the row of another table than the model's. It
-	// is "" where there is none in scope. inner says that this is a subquery, in which a
-	// column without a table is the subquery's own.
-	table, existing string
-	inner           bool
-	// written is the table of an UPDATE or DELETE that isn't table.
-	written string
 	// proposed says that an upsert is around, which has a proposed row.
 	proposed bool
 }
 
-// names reports whether r is a column of the row that existing stands for.
-func (s scopeDialect) names(r colRef) bool {
-	return s.existing != "" && (r.tbl == s.table || r.tbl == "" && s.proposed && !s.inner)
+// scope is what a statement or a subquery reads or writes.
+type scope struct {
+	own    string        // the table of its model
+	source string        // the name its rows go by: own, another table or an alias
+	beside []sqlgen.Expr // its joins, or the FROM of an UPDATE
+	row    string        // what the existing row of an upsert goes by, quoted
+}
+
+// reads reports whether table is a name of s.
+func (s *scope) reads(table string) bool {
+	return s.source == table || slices.ContainsFunc(s.beside, func(e sqlgen.Expr) bool { return hasWord(e.SQL, table) })
+}
+
+// follow returns the name that a column of table is qualified with, and what stands for it
+// when it is one of the existing row of an upsert. A scope that has the name means it, the
+// innermost first, as in SQL. Without one, table is taken for the model's own table of a scope that
+// reads or writes another one instead. When two do, or a scope in between has the name of
+// the other one, table stays as it is, for the database to refuse: a guess could compare a
+// row with itself.
+func (s scopeDialect) follow(table string) (name, row string) {
+	for i := len(s.scopes) - 1; i >= 0; i-- {
+		if s.scopes[i].reads(table) {
+			return table, s.scopes[i].row
+		}
+	}
+	at := slices.IndexFunc(s.scopes, func(c scope) bool { return c.own == table })
+	if at < 0 {
+		return table, ""
+	}
+	to, inner := s.scopes[at].source, s.scopes[at+1:]
+	if slices.ContainsFunc(inner, func(c scope) bool { return c.own == table || c.reads(to) }) {
+		return table, ""
+	}
+	return to, ""
+}
+
+// existing returns what the existing row of an upsert goes by where a column without a table
+// is one of it: not in a subquery, whose own it is there.
+func (s scopeDialect) existing() string {
+	if len(s.scopes) != 1 {
+		return ""
+	}
+	return s.scopes[0].row
+}
+
+// followed returns r with the table it is qualified with where it renders for d.
+func (r colRef) followed(d dialect.Dialect) colRef {
+	if s, ok := d.(scopeDialect); ok && r.tbl != "" {
+		r.tbl, _ = s.follow(r.tbl)
+	}
+	return r
+}
+
+// scope returns what b reads.
+func (b *selectCore) scope() scope {
+	c := scope{source: b.source(), beside: b.sel.Joins}
+	if b.sel.FromSubquery == nil {
+		c.own = scan.TableNameOf(b.model)
+	}
+	return c
+}
+
+// scoped returns the dialect that b renders for as a statement of its own, with exprs in its
+// select list. Most queries need no scope: those that read the model's table and have no
+// subquery.
+func (b *selectCore) scoped(exprs ...Expr) dialect.Dialect {
+	d, c := b.sess.Dialect(), b.scope()
+	if (c.own == "" || c.own == c.source) && !hasParts(b.preds) && !slices.ContainsFunc(exprs, func(e Expr) bool { return len(e.parts) > 0 }) {
+		return d
+	}
+	return scopeDialect{Dialect: d, scopes: []scope{c}}
+}
+
+// hasParts reports whether one of preds has a subquery or a raw condition.
+func hasParts(preds []Predicate) bool {
+	return slices.ContainsFunc(preds, func(p Predicate) bool { return len(p.parts) > 0 })
+}
+
+// writing returns d for an UPDATE or DELETE of table with preds, for a model whose own table
+// is own. from is the FROM of an UPDATE.
+func writing(d dialect.Dialect, own, table string, from *sqlgen.Expr, preds []Predicate) dialect.Dialect {
+	if own == table && !hasParts(preds) {
+		return d
+	}
+	c := scope{own: own, source: table}
+	if from != nil {
+		c.beside = []sqlgen.Expr{*from}
+	}
+	return scopeDialect{Dialect: d, scopes: []scope{c}}
 }
 
 // within returns the dialect that b, a subquery in a condition that renders for d, renders
-// for.
+// for. Without a scope in d nothing is known of what is around b.
 func (b *selectCore) within(d dialect.Dialect) dialect.Dialect {
 	s, ok := d.(scopeDialect)
-	if !ok || !s.proposed && s.existing == "" {
+	if !ok || len(s.scopes) == 0 {
 		return b.sess.Dialect()
 	}
-	s.inner, s.source = true, ""
-	// Where b reads the table that is written itself, that name is its own row.
-	for _, name := range []string{s.table, s.written} {
-		reads := func(j sqlgen.Expr) bool { return hasWord(j.SQL, name) }
-		if name != "" && (b.source() == name || slices.ContainsFunc(b.sel.Joins, reads)) {
-			s.existing = ""
-		}
-	}
+	s.source, s.scopes = "", append(slices.Clip(s.scopes), b.scope())
 	return s
 }
 
@@ -78,15 +152,6 @@ func hasWord(text, word string) bool {
 	}
 }
 
-// writing returns d for the conditions of an UPDATE or DELETE of table, for a model whose
-// own table is another one: a column qualified with that is one of table.
-func writing(d dialect.Dialect, own, table string) dialect.Dialect {
-	if own == table {
-		return d
-	}
-	return scopeDialect{Dialect: d, table: own, written: table, existing: quoteCol(d, table)}
-}
-
 // beside returns d for conditions on source that stand next to other sources.
 func beside(d dialect.Dialect, source string) dialect.Dialect {
 	s, ok := d.(scopeDialect)
@@ -107,7 +172,7 @@ func plainDialect(d dialect.Dialect) dialect.Dialect {
 
 // argSQL renders r as an argument of a raw condition.
 func (r colRef) argSQL(d dialect.Dialect) string {
-	if s, ok := d.(scopeDialect); ok && r.tbl == "" && !r.unvalidated && !s.names(r) {
+	if s, ok := d.(scopeDialect); ok && r.tbl == "" && !r.unvalidated && s.existing() == "" {
 		r.tbl = s.source
 	}
 	return r.sql(d)

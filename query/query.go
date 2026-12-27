@@ -124,6 +124,7 @@ func (b *selectCore) fail(err error) {
 // in Where("? < now() - ?::interval", createdAt, "24 hours"): checked against the model,
 // quoted, and qualified with the query's own table when there is a join. Another table's
 // column says so with Of, and is Unvalidated when the model has none of that name.
+// Having and the joins take columns in the same way.
 func (b *SelectBuilder[T]) Where(frag string, args ...any) *SelectBuilder[T] {
 	appendRaw(&b.core.sel.Where, frag, args)
 	return b
@@ -313,9 +314,11 @@ func checkPaging(sel sqlgen.Select) error {
 // resolved returns a copy of the select with typed predicates validated against
 // T's columns and rendered into the WHERE list, and the typed ORDER BY / GROUP BY
 // terms validated and rendered into their clauses.
-func (b *selectCore) resolved() (sqlgen.Select, error) { return b.resolvedOn(b.sess.Dialect()) }
+func (b *selectCore) resolved() (sqlgen.Select, error) { return b.resolvedOn(b.scoped()) }
 
-// resolvedOn is resolved for d, the dialect of b's session or one that wraps it.
+// resolvedOn is resolved for d, the dialect of b's session or one that wraps it. A query that
+// becomes a part of another one before that is complete takes its session's: a column with a
+// table may then be one of the other query.
 func (b *selectCore) resolvedOn(d dialect.Dialect) (sqlgen.Select, error) {
 	sel := b.sel
 	if b.buildErr != nil {
@@ -332,7 +335,8 @@ func (b *selectCore) resolvedOn(d dialect.Dialect) (sqlgen.Select, error) {
 	}
 	sel.OrderBy = append([]string{}, b.sel.OrderBy...)
 	sel.GroupBy = append([]string{}, b.sel.GroupBy...)
-	if len(b.preds) == 0 && len(b.orderTerms) == 0 && len(b.groupExprs) == 0 && len(b.distinctOn) == 0 && !hasColumnArg(b.sel.Where) {
+	if len(b.preds) == 0 && len(b.orderTerms) == 0 && len(b.groupExprs) == 0 && len(b.distinctOn) == 0 &&
+		!hasColumnArg(b.sel.Where) && !hasColumnArg(b.sel.Having) && !hasColumnArg(b.sel.Joins) {
 		sel.Where = append([]sqlgen.Expr{}, b.sel.Where...)
 		return sel, nil
 	}
@@ -345,6 +349,16 @@ func (b *selectCore) resolvedOn(d dialect.Dialect) (sqlgen.Select, error) {
 		return sel, err
 	}
 	sel.Where = where
+	if hasColumnArg(b.sel.Joins) {
+		if sel.Joins, err = nameConditions(b.model, b.sel.Joins, fields, d); err != nil {
+			return sel, err
+		}
+	}
+	if hasColumnArg(b.sel.Having) {
+		if sel.Having, err = nameConditions(b.model, b.sel.Having, fields, d); err != nil {
+			return sel, err
+		}
+	}
 	if err := b.renderClauses(&sel, fields, d); err != nil {
 		return sel, err
 	}

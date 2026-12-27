@@ -62,6 +62,9 @@ type field struct {
 	access Access
 	// created: the field holds the time its row was created (see keepsCreateTime).
 	created bool
+	zero    zeroDefault // what an insert stores for the zero value
+	// untagged: the field has no db, orm or gorm tag.
+	untagged bool
 }
 
 type plan struct {
@@ -75,6 +78,7 @@ type plan struct {
 	unstorable []*UnstorableError
 	marks      bool  // some field has marks
 	counters   []int // the indexes in fields of the counters (see CountersOf)
+	zeroRules  []int // the indexes in fields of those with a rule for the zero value (see resolveZeroDefaults)
 	zoned      bool  // a field has a zone
 }
 
@@ -114,6 +118,7 @@ func buildPlan(t reflect.Type) *plan {
 		return p
 	}
 	hidden, hiddenSoft := ShadowedIn(t), HiddenSoftDeletes(t)
+	gormModel := false // a column has a gorm tag
 	var walk func(rt reflect.Type, prefix []int, colPrefix string)
 	walk = func(rt reflect.Type, prefix []int, colPrefix string) {
 		for i := range rt.NumField() {
@@ -150,8 +155,9 @@ func buildPlan(t reflect.Type) *plan {
 			p.byDB[name] = len(p.fields)
 			p.zoned = p.zoned || ci.Zone != nil
 			f := field{index: idx, typ: ft, db: name, pk: ci.PK, auto: ci.Auto, asked: ci.Asked, codec: codecFor(ci.Codec), sqlType: declaredType(sf), zone: ci.Zone, access: FieldAccess(sf), created: keepsCreateTime(sf)}
-			f.notNull = (ci.PK || schemaOptions(sf).on(OptNotNull)) && !softDeletes(sf, name, hiddenSoft)
-			f.nullDefault = IsNullDefault(schemaOptions(sf).value(OptDefault))
+			opts := schemaOptions(sf)
+			f.notNull = (ci.PK || opts.on(OptNotNull)) && !softDeletes(sf, name, hiddenSoft)
+			f.nullDefault = IsNullDefault(opts.value(OptDefault))
 			f.named = typeOption(sf) == "" && f.codec == nil && NamesColumnType(ft)
 			stored := ColumnGoType(ft)
 			f.textBytes = f.codec == nil && goclass.Of(stored) == goclass.Text && returnsBytes(ft)
@@ -160,11 +166,16 @@ func buildPlan(t reflect.Type) *plan {
 			} else if f.codec == nil {
 				f.goType = stored
 			}
+			_, db := TagDB.Lookup(sf)
+			f.untagged = !db && opts.kind == ""
+			gormModel = gormModel || opts.kind == TagGorm
+			f.zero = zeroDefaultOf(&f, sf, opts)
 			p.fields = append(p.fields, f)
 		}
 	}
 	walk(t, nil, "")
 	p.resolveCounters()
+	p.resolveZeroDefaults(gormModel)
 	p.marks = slices.ContainsFunc(p.fields, func(f field) bool { return f.marks() })
 	return p
 }
@@ -182,7 +193,7 @@ func (p *plan) resolveCounters() {
 	for i := range p.fields {
 		f := &p.fields[i]
 		if f.pk && keys > 1 && !f.asked {
-			f.auto = false
+			f.auto, f.zero = false, zeroDefault{}
 		}
 		if f.auto && (!f.pk || keys > 1) {
 			p.counters = append(p.counters, i)
@@ -220,29 +231,6 @@ func (p *plan) generatedPart() *field {
 	return nil
 }
 
-// UnsetCounters returns the counters among cols that an insert of the struct rv leaves to
-// the database, since their fields are not set. A pointer to 0 isn't either, as MySQL
-// generates a number for 0. It is an error on a dialect that generates only the primary key.
-func UnsetCounters(d dialect.Dialect, rv reflect.Value, cols []string) ([]string, error) {
-	p := planForType(rv.Type())
-	var unset []string
-	for _, i := range p.counters {
-		f := &p.fields[i]
-		if f.isSet(rv) || !slices.Contains(cols, f.db) {
-			continue
-		}
-		if !d.Features().Has(dialect.FeatIdentity) {
-			why := "it is not the primary key"
-			if f.pk {
-				why = "it is only a part of the primary key"
-			}
-			return nil, fmt.Errorf("field %s of %s is not set, and %s can't generate it, because %s: set it before the insert", p.typ.FieldByIndex(f.index).Name, p.typ.Name(), d.Name(), why)
-		}
-		unset = append(unset, f.db)
-	}
-	return unset, nil
-}
-
 // WritesAutoIncrement reports whether an insert that writes the columns cols of the model t,
 // and leaves the columns unset to the database, gives the auto-increment column of the table
 // a value.
@@ -257,10 +245,12 @@ func WritesAutoIncrement(t reflect.Type, cols, unset []string) bool {
 	return slices.ContainsFunc(counters, in(cols)) && !slices.ContainsFunc(counters, in(unset))
 }
 
-// isSet reports whether the field of the struct rv holds a number other than 0.
+// isSet reports whether the field of the struct rv holds a value other than its zero value.
+// A pointer to 0 is none for a column the database counts up, since MySQL generates a number
+// for 0 where other servers store it.
 func (f *field) isSet(rv reflect.Value) bool {
 	fv, err := rv.FieldByIndexErr(f.index)
-	return err == nil && !fv.IsZero() && !reflect.Indirect(fv).IsZero()
+	return err == nil && !fv.IsZero() && (!f.auto || !reflect.Indirect(fv).IsZero())
 }
 
 // WithoutKeptCounters returns cols, the columns of an update, without the counters that it
@@ -800,12 +790,12 @@ func ColumnsOf(t reflect.Type, skipAuto bool) []string {
 }
 
 // CreateColumnsOf returns the columns an insert of a whole t writes, in field
-// order: every column but the auto-increment key and the fields that are not
-// creatable (orm readonly, gorm -> or <-:false, update-only <-:update). The counters are
-// among them: a row that doesn't set one leaves it out (see UnsetCounters).
+// order: every column but the auto-increment key, unless the model has it written when it is
+// set, and the fields that are not creatable (orm readonly, gorm -> or <-:false, update-only
+// <-:update). A row leaves out those that it doesn't set and the server fills (see SettleZeros).
 func CreateColumnsOf(t reflect.Type) []string {
 	p := planForType(t)
-	return p.columns(func(f *field) bool { return !p.isAutoKey(f) && f.access.Create })
+	return p.columns(func(f *field) bool { return (!p.isAutoKey(f) || f.zero.rule != zeroStored) && f.access.Create })
 }
 
 // UpdateColumnsOf returns the columns an update of a whole t sets, in field
@@ -857,7 +847,10 @@ func ValuesOf(rv reflect.Value, cols []string) []any {
 // (MarkArgOf).
 // A codec error — including a named-but-unregistered codec — is returned.
 func EncodeValuesOf(d dialect.Dialect, rv reflect.Value, cols []string) ([]any, error) {
-	p := planForType(rv.Type())
+	return planForType(rv.Type()).encode(d, rv, cols)
+}
+
+func (p *plan) encode(d dialect.Dialect, rv reflect.Value, cols []string) ([]any, error) {
 	if err := p.modelErr(d); err != nil {
 		return nil, err
 	}

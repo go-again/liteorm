@@ -119,7 +119,7 @@ func TestCapturingInsertOutputTable(t *testing.T) {
 	ctx := context.Background()
 	fs := &fakeSession{d: sqlgen.MSSQL, result: func(string, []any) *fakeRows { return keyRows("id", 7) }}
 	v := &capRow{Name: "a"}
-	if err := capture.Insert(ctx, fs, capInsert(1), v); err != nil {
+	if err := capture.InsertValue(ctx, fs, capInsert(1), reflect.ValueOf(v).Elem()); err != nil {
 		t.Fatal(err)
 	}
 	if v.ID != 7 {

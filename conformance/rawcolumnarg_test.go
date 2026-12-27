@@ -1,6 +1,7 @@
 package conformance_test
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -9,6 +10,7 @@ import (
 
 	liteorm "liteorm.org"
 	"liteorm.org/conformance"
+	"liteorm.org/dialect"
 	"liteorm.org/orm"
 	"liteorm.org/query"
 )
@@ -71,6 +73,20 @@ func TestRawConditionColumnArgs(t *testing.T) {
 			check("a join", join().Where("? > ?", n, n.Of("rc_notes")), 2)
 			check("a join, and a predicate", join().Filter(query.RawPredicate("? < ?", n, n.Of("rc_notes"))), 2, 4)
 			check("an alias of the table itself", sel().Join("JOIN rc_tasks p ON p.id = rc_tasks.parent_id").Where("? + 10 = ? AND ? = ?", n.Of("p"), n, parent, 3), 4)
+			noteTask := taskID.Of("rc_notes").Unvalidated()
+			check("the condition of a join", sel().InnerJoin("rc_notes", "? = ? AND ? > ?", noteTask, id, n.Of("rc_notes"), 30), 4)
+			check("a raw join", sel().Join("JOIN rc_tasks p ON ? = ? AND ? > ?", id.Of("p"), parent, n, 30), 4)
+			check("a joined subquery", sel().JoinSub(query.InnerJoin, "s", query.Select[rcNote](db).Where("? > ?", n, 5),
+				"? = ? AND ? < ?", taskID.Of("s").Unvalidated(), id, n, 30), 2)
+			groups, err := query.PluckExpr[rcTask, int64](ctx, sel().InnerJoin("rc_notes", "? = ?", noteTask, id).
+				GroupBy(id.Of("rc_tasks").Expr()).Having("SUM(?) > ? AND MAX(?) < ?", n.Of("rc_notes"), 20, n, 40), "rc_tasks.id")
+			if err != nil || !slices.Equal(groups, []int64{2}) {
+				t.Errorf("having: %v, %v; want [2]", groups, err)
+			}
+			if db.Dialect().Features().Has(dialect.FeatLateral) {
+				check("a lateral join", sel().JoinLateral(query.InnerJoin, "s", query.Select[rcNote](db).Where("? = ?", taskID, id.Of("rc_tasks").Unvalidated()),
+					"? > ?", n.Of("s"), 30), 4)
+			}
 			check("a subquery", sel().Filter(query.Exists(query.Select[rcNote](db).Project("1").
 				Where("? = ? AND ? > ?", taskID, id.Of("rc_tasks").Unvalidated(), n, 30))), 4)
 
@@ -129,16 +145,16 @@ func TestUpsertFilterServerClock(t *testing.T) {
 		if !hasConflictFilter(b.db) {
 			continue
 		}
-		t.Run(string(b.id), func(t *testing.T) {
+		keys := orm.NewRepo[ufClock](b.db)
+		claims := func(t *testing.T, upsert func(context.Context, *ufClock, query.OnConflictSpec) error) {
 			dropTables(t, b.db, "uf_clock")
 			t.Cleanup(func() { dropTables(t, b.db, "uf_clock") })
 			if err := orm.AutoMigrate[ufClock](ctx, b.db); err != nil {
 				t.Fatal(err)
 			}
-			keys := orm.NewRepo[ufClock](b.db)
 			claim := func(hash string) error {
 				k := ufClock{Key: "k", Hash: hash}
-				err := keys.Upsert(ctx, &k, query.OnConflict("key").DoUpdate("request_hash", "created_at").Filter(older[b.id]))
+				err := upsert(ctx, &k, query.OnConflict("key").DoUpdate("request_hash", "created_at").Filter(older[b.id]))
 				if (err == nil) == k.Created.IsZero() {
 					t.Errorf("%s: %v, and the struct has the time %s", hash, err, k.Created)
 				}
@@ -170,6 +186,8 @@ func TestUpsertFilterServerClock(t *testing.T) {
 			if err := claim("again"); !errors.Is(err, liteorm.ErrNoRows) {
 				t.Errorf("after the update: %v; want ErrNoRows", err)
 			}
-		})
+		}
+		t.Run(string(b.id)+"/orm", func(t *testing.T) { claims(t, keys.Upsert) })
+		t.Run(string(b.id)+"/query", func(t *testing.T) { claims(t, query.NewRepo[ufClock](b.db).Upsert) })
 	}
 }

@@ -84,7 +84,7 @@ func claim(ctx context.Context, db *liteorm.DB, k Key) (winner Key, mine bool, e
 ```
 
 - **`created_at` has to be among the updated columns.** Without it the row stays old, the next caller meets the condition too, and every one of them gets the key.
-- **Use the `orm` repository, and leave `CreatedAt` zero.** Then the database stores its own `now()`, in a new row and in one that is taken over, and compares with the same clock, whatever the clocks of the servers in front of it say. The `query` repository stores the zero time as it is, the year 1: the row is old for good, and every caller gets the key.
+- **Leave `CreatedAt` zero.** Then the database stores its own `now()`, in a new row and in one that is taken over, and compares with the same clock, whatever the clocks of the servers in front of it say. The tag needs both `omitzero` and the default: without them the row holds the year 1, is old for good, and every caller gets the key.
 
 The condition above is Postgres's. On SQLite it is `query.RawPredicate("? < datetime('now', '-1 day')", at)` and on SQL Server `query.RawPredicate("? < DATEADD(day, -1, CURRENT_TIMESTAMP)", at)`, with `default:(CURRENT_TIMESTAMP)` in the tag. When one clock in Go is good enough, set `CreatedAt` and use `Filter(at.Lt(k.CreatedAt.Add(-24*time.Hour)))`, the same on all three.
 

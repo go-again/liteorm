@@ -3,6 +3,7 @@ package query
 import (
 	"context"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -147,7 +148,7 @@ func TestCapturingInsertStatements(t *testing.T) {
 		t.Run(d.Name(), func(t *testing.T) {
 			s := &lastIDSession{fakeSession: fakeSession{d: d, result: func(string, []any) *fakeRows { return keyRows("id", 5) }}, id: 5}
 			v := &capRow{Name: "a"}
-			if err := capture.Insert(ctx, s, capInsert(1), v); err != nil {
+			if err := capture.InsertValue(ctx, s, capInsert(1), reflect.ValueOf(v).Elem()); err != nil {
 				t.Fatal(err)
 			}
 			if v.ID != 5 {

@@ -189,7 +189,7 @@ func (st *state) prepare(o *op, r row, stampUpdate bool) (stored, after row, wro
 			zero = false
 		}
 		switch {
-		case c.auto && (!o.isOrm() || !c.omitzero || zero || !o.written(i) && o.omit != nil):
+		case c.auto && (!c.omitzero || zero || !o.written(i) && o.omit != nil):
 			stored[i], after[i] = pending{}, pending{}
 			continue
 		case !c.pk && !o.written(i), c.noCreate:
@@ -197,7 +197,7 @@ func (st *state) prepare(o *op, r row, stampUpdate bool) (stored, after row, wro
 			if c.noCreate {
 				after[i] = anything{}
 			}
-		case o.isOrm() && zero && c.hasDef && c.omitzero:
+		case zero && c.hasDef && c.omitzero:
 			stored[i], after[i] = c.def, c.def
 			wrote = append(wrote, i)
 		default:

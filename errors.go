@@ -179,6 +179,10 @@ func IsNotNullViolation(err error) bool { return errors.Is(err, ErrNotNull) }
 // IsCheckViolation reports whether err is a CHECK constraint violation.
 func IsCheckViolation(err error) bool { return errors.Is(err, ErrCheck) }
 
+// IsExclusionViolation reports whether err is an exclusion constraint violation, which only
+// Postgres has.
+func IsExclusionViolation(err error) bool { return errors.Is(err, ErrExclusion) }
+
 // IsNoRows reports whether err is the no-rows sentinel (a single-row read that
 // matched nothing).
 func IsNoRows(err error) bool { return errors.Is(err, ErrNoRows) }

@@ -132,7 +132,7 @@ _, err = query.Update[Session](tx).Set(query.Col[bool]("active").To(false)).Filt
 
 The condition is always put in parentheses, so an `OR` in it can't reach past them. Unlike in `Where`, a number of `?` other than that of the arguments is an error before the statement is sent, and so is a blank text. The rules for [question marks](#question-marks-in-a-fragment) and [lists](#a-list-after-in) are those of every fragment.
 
-A column token among the arguments of a `RawPredicate` or a `Where` is written into the SQL as its name, instead of being bound as a value. It is checked against the model and quoted, and next to a join it is qualified with the query's own table. Another table's column says so with `.Of("orders")`, and is `.Unvalidated()` too when the model has none of that name:
+A column token among the arguments of a `RawPredicate` or a `Where`, of a `Having` or of the condition of a join, is written into the SQL as its name, instead of being bound as a value. It is checked against the model and quoted, and next to a join it is qualified with the query's own table. Another table's column says so with `.Of("orders")`, and is `.Unvalidated()` too when the model has none of that name:
 
 ```go
 at := query.Col[time.Time]("created_at")
@@ -141,7 +141,7 @@ stale, err := query.Select[Session](db).
 	All(ctx)
 ```
 
-This holds for selects, updates, deletes, `Repo` views and the [`Filter` of an upsert](query-writing.md#update-the-row-only-on-a-condition), where `.Proposed()` names the row of the insert. Names in the text itself are sent as you write them. The other raw fragments, `Having`, the joins and `orm.LoadWhere`, take values only.
+This holds for selects, updates, deletes, `Repo` views and the [`Filter` of an upsert](query-writing.md#update-the-row-only-on-a-condition), where `.Proposed()` names the row of the insert. Names in the text itself are sent as you write them. The other raw fragments, `PluckExpr`, the `From` of an update and `orm.LoadWhere`, take values only.
 
 ### Question marks in a fragment
 

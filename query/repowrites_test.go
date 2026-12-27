@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	liteorm "liteorm.org"
-	"liteorm.org/internal/capture"
 	"liteorm.org/internal/sqlgen"
 )
 
@@ -20,9 +19,6 @@ func TestRepoWritesRejectNil(t *testing.T) {
 		"Insert": func() error { return r.Insert(ctx, nil) },
 		"Update": func() error { return r.Update(ctx, nil) },
 		"Upsert": func() error { return r.Upsert(ctx, nil, OnConflict("id")) },
-		"capture.Insert": func() error {
-			return capture.Insert(ctx, fs, sqlgen.Insert{Table: "pk_ones"}, (*pkOne)(nil))
-		},
 		"capture.InsertMany": func() error {
 			return captureMany(ctx, fs, sqlgen.Insert{Table: "pk_ones"}, []*pkOne{{}, nil})
 		},
@@ -36,10 +32,7 @@ func TestRepoWritesRejectNil(t *testing.T) {
 			return write()
 		}()
 		want := "query: " + verb + ": nil *query.pkOne"
-		switch verb {
-		case "capture.Insert":
-			want = "liteorm: insert: nil *query.pkOne"
-		case "capture.InsertMany":
+		if verb == "capture.InsertMany" {
 			want = "liteorm: insert: element 1 is a nil *query.pkOne"
 		}
 		if err == nil || err.Error() != want {

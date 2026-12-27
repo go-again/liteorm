@@ -177,3 +177,82 @@ func TestHasWord(t *testing.T) {
 		}
 	}
 }
+
+// TestFromFollows: a column qualified with the model's own table is one of the table that
+// From names, in every clause, unless a query around it or a join has that table itself.
+func TestFromFollows(t *testing.T) {
+	s := mockSession{d: sqlgen.Postgres}
+	id, owner, n, at := Col[int64]("id"), Col[int64]("owner_id"), Col[int]("n"), Col[time.Time]("at")
+	when := time.Unix(1700000000, 0)
+	old := func() *SelectBuilder[wtItem] { return Select[wtItem](s).From("old_items").Project("1") }
+	inner := func() *SelectBuilder[wtItem] { return Select[wtItem](s).From("other").Project("1") }
+	const eq = `"id" = "items"."owner_id"`
+	for what, c := range map[string]struct {
+		b    *SelectBuilder[wtItem]
+		want string // after SELECT 1 FROM "old_items"
+		args []any
+	}{
+		"filter and codec": {old().Filter(id.Of("items").Eq(1), at.Of("items").Eq(when)), ` WHERE "old_items"."id" = $1 AND "old_items"."at" = $2`, []any{int64(1), when.Unix()}},
+		"where":            {old().Where("? > ?", n.Of("items"), 1), ` WHERE "old_items"."n" > $1`, []any{1}},
+		"order and group": {old().GroupBy(owner.Of("items").Expr()).OrderBy(Asc(owner.Of("items"))),
+			` GROUP BY "old_items"."owner_id" ORDER BY "old_items"."owner_id" ASC`, nil},
+		"another table's": {old().Filter(id.EqCol(owner.Of("users"))), ` WHERE "id" = "users"."owner_id"`, nil},
+		"a join": {old().InnerJoin("users", "users.id = old_items.owner_id").Filter(id.Of("items").Eq(1)),
+			` INNER JOIN "users" ON users.id = old_items.owner_id WHERE "old_items"."id" = $1`, []any{int64(1)}},
+		"a join of the own table": {old().InnerJoin("items", "items.id = old_items.owner_id").Filter(id.Of("items").Eq(1)),
+			` INNER JOIN "items" ON items.id = old_items.owner_id WHERE "items"."id" = $1`, []any{int64(1)}},
+		"a subquery": {old().Filter(Exists(Select[tuser](s).Project("1").Filter(id.EqCol(owner.Of("items"))))),
+			` WHERE EXISTS (SELECT 1 FROM "users" WHERE "id" = "old_items"."owner_id")`, nil},
+		"a subquery on the own table": {old().Filter(Exists(Select[wtItem](s).Project("1").Filter(id.EqCol(owner.Of("items"))))),
+			` WHERE EXISTS (SELECT 1 FROM "items" WHERE ` + eq + `)`, nil},
+		// Either could be meant, so the server has to refuse it.
+		"a subquery with a From": {old().Filter(Exists(inner().Filter(id.EqCol(owner.Of("items"))))),
+			` WHERE EXISTS (SELECT 1 FROM "other" WHERE ` + eq + `)`, nil},
+	} {
+		q, args, err := c.b.core.buildSQL()
+		if want := `SELECT 1 FROM "old_items"` + c.want; err != nil || q != want || len(args) != len(c.args) || len(args) > 0 && !reflect.DeepEqual(args, c.args) {
+			t.Errorf("%s:\n  got  %s %v %v\n  want %s %v", what, q, args, err, want, c.args)
+		}
+	}
+	for what, c := range map[string]struct {
+		b    *SelectBuilder[wtItem]
+		want string
+	}{
+		// The query around it reads the table, so the column is one of its row, as in SQL.
+		"around it": {Select[wtItem](s).Project("1").Filter(Exists(inner().Filter(id.EqCol(owner.Of("items"))))),
+			`SELECT 1 FROM "items" WHERE EXISTS (SELECT 1 FROM "other" WHERE ` + eq + `)`},
+		"joined around it": {FromSubquery[wtItem](s, "x", Select[tuser](s).Project("1")).Project("1").InnerJoin("items", "true").Filter(Exists(inner().Filter(id.EqCol(owner.Of("items"))))),
+			`SELECT 1 FROM (SELECT 1 FROM "users") AS "x" INNER JOIN "items" ON true WHERE EXISTS (SELECT 1 FROM "other" WHERE ` + eq + `)`},
+		"in a derived table": {FromSubquery[wtItem](s, "x", inner().Filter(id.EqCol(owner.Of("items")))).Project("1"),
+			`SELECT 1 FROM (SELECT 1 FROM "other" WHERE ` + eq + `) AS "x"`},
+		"inside another model": {}, // set below
+	} {
+		if c.b == nil {
+			q, _, err := Select[tuser](s).Project("1").Filter(Exists(inner().Filter(id.EqCol(owner.Of("items"))))).core.buildSQL()
+			if want := `SELECT 1 FROM "users" WHERE EXISTS (SELECT 1 FROM "other" WHERE "id" = "other"."owner_id")`; err != nil || q != want {
+				t.Errorf("%s: %s, %v; want %s", what, q, err, want)
+			}
+			continue
+		}
+		if q, _, err := c.b.core.buildSQL(); err != nil || q != c.want {
+			t.Errorf("%s:\n  got  %s %v\n  want %s", what, q, err, c.want)
+		}
+	}
+}
+
+// TestWriteTableFrom: a write that has the model's own table in its FROM means that one.
+func TestWriteTableFrom(t *testing.T) {
+	s := mockSession{d: sqlgen.Postgres}
+	id, n := Col[int64]("id"), Col[int]("n")
+	st, err := Update[wtItem](s).Table("old_items").Set(n.ToExpr("?", n.Of("items"))).From("items").Filter(id.Of("old_items").EqCol(id.Of("items"))).core.statement(s.d, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = `UPDATE "old_items" SET "n" = "items"."n" FROM items WHERE "old_items"."id" = "items"."id"`
+	if q, _, err := st.Build(s.d); err != nil || q != want {
+		t.Errorf("%s, %v; want %s", q, err, want)
+	}
+	if _, err := Update[wtItem](s).Table("old_items").Set(n.Of("items").To(1)).From("items").Filter(id.Eq(1)).core.statement(s.d, false); err == nil {
+		t.Error("an assignment to the table of the FROM must be refused")
+	}
+}

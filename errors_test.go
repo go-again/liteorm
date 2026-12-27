@@ -21,6 +21,7 @@ func TestErrorClassifiers(t *testing.T) {
 		{"fk", IsForeignKeyViolation, ErrForeignKey, ErrUnique},
 		{"notnull", IsNotNullViolation, ErrNotNull, ErrCheck},
 		{"check", IsCheckViolation, ErrCheck, ErrNotNull},
+		{"exclusion", IsExclusionViolation, ErrExclusion, ErrUnique},
 		{"notfound", IsNoRows, ErrNoRows, ErrUnique},
 	}
 	for _, c := range cases {

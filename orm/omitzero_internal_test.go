@@ -2,7 +2,6 @@ package orm
 
 import (
 	"context"
-	"database/sql"
 	"reflect"
 	"slices"
 	"strings"
@@ -13,68 +12,8 @@ import (
 	"liteorm.org/query"
 )
 
-type ozLevel int32
-
-// Which defaults an insert writes itself, for a zero value, and which it leaves to the
-// server.
-func TestZeroDefaults(t *testing.T) {
-	for _, tc := range []struct {
-		field any // a zero value of the field's type
-		tag   string
-		kind  defaultKind
-		want  any // the field's value, for a defaultValue
-	}{
-		{false, `gorm:"default:true"`, defaultValue, true},
-		{false, `gorm:"default:'1'"`, defaultValue, true},
-		{false, `gorm:"default:on"`, defaultExpr, nil},
-		{int64(0), `gorm:"default: 18 "`, defaultValue, int64(18)},
-		{int8(0), `gorm:"default:-3"`, defaultValue, int8(-3)},
-		{int8(0), `gorm:"default:300"`, defaultExpr, nil},
-		{uint16(0), `gorm:"default:7"`, defaultValue, uint16(7)},
-		{uint16(0), `gorm:"default:-7"`, defaultExpr, nil},
-		{ozLevel(0), `gorm:"default:2"`, defaultValue, ozLevel(2)},
-		{int(0), `gorm:"default:nextval('s')"`, defaultExpr, nil},
-		{float32(0), `gorm:"default:1.5"`, defaultValue, float32(1.5)},
-		{"", `gorm:"default:active"`, defaultValue, "active"},
-		{"", `gorm:"default:'it''s'"`, defaultValue, "it's"},
-		{"", `gorm:"default:'a\\nb'"`, defaultExpr, nil}, // an escape on some servers
-		{"", `gorm:"default:'a'::text"`, defaultExpr, nil},
-		{"", `gorm:"default:'"`, defaultExpr, nil},
-		{"", `gorm:"default:(gen_random_uuid())"`, defaultExpr, nil},
-		{"", `gorm:"default:gen_random_uuid()"`, defaultExpr, nil},
-		{"", `gorm:"default:'f(x)'"`, defaultValue, "f(x)"},
-		{"", `gorm:"default:NULL"`, defaultNull, nil},
-		{"", `orm:"f,default:null,omitzero"`, defaultNull, nil},
-		{"", `gorm:"default:(null)"`, defaultNull, nil},
-		{(*string)(nil), `gorm:"default:x"`, defaultValue, new("x")},
-		{(*int)(nil), `gorm:"default:null"`, defaultNull, nil},
-		{sql.NullString{}, `gorm:"default:x"`, defaultValue, sql.NullString{String: "x", Valid: true}},
-		{sql.Null[int64]{}, `gorm:"default:4"`, defaultValue, sql.Null[int64]{V: 4, Valid: true}},
-		{time.Time{}, `gorm:"default:'2020-01-01'"`, defaultExpr, nil},
-		{[]byte(nil), `gorm:"default:'x'"`, defaultExpr, nil},
-		{"", `gorm:"default:x;serializer:json"`, defaultExpr, nil},
-		{"", `orm:"f,default:x,omitzero"`, defaultValue, "x"},
-	} {
-		s, err := SchemaOfType(reflect.StructOf([]reflect.StructField{
-			{Name: "ID", Type: reflect.TypeFor[int64]()},
-			{Name: "F", Type: reflect.TypeOf(tc.field), Tag: reflect.StructTag(tc.tag)},
-		}))
-		if err != nil {
-			t.Errorf("%T %s: %v", tc.field, tc.tag, err)
-			continue
-		}
-		f := s.Fields[1]
-		if !f.OmitZero || f.zeroDefault.kind != tc.kind {
-			t.Errorf("%T %s: OmitZero %v, kind %d; want kind %d", tc.field, tc.tag, f.OmitZero, f.zeroDefault.kind, tc.kind)
-			continue
-		}
-		if tc.kind == defaultValue {
-			got := reflect.New(f.goType).Elem()
-			if !setDefault(got, f.zeroDefault.value) || !reflect.DeepEqual(got.Interface(), tc.want) {
-				t.Errorf("%T %s: the field gets %v, want %v", tc.field, tc.tag, got, tc.want)
-			}
-		}
-	}
+// A default that the tag doesn't ask for is no rule for zero values.
+func TestOmitZeroOff(t *testing.T) {
 	for _, tag := range []string{`gorm:"default:"`, `gorm:"default:x;omitzero:false"`, `gorm:"omitzero"`, `gorm:"size:3"`, `orm:"f,default:x"`, `gorm:"default:x" orm:"f,default:x"`} {
 		s, err := SchemaOfType(permModel(tag))
 		if err != nil || s.Fields[1].OmitZero {

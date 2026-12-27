@@ -29,11 +29,15 @@ func NewRepo[T any](sess liteorm.Session) *Repo[T] {
 
 // Insert inserts v, reading the generated primary key back via RETURNING (or a
 // plain exec where the dialect lacks it). v is updated in place on RETURNING.
-// It writes every creatable column: not the key the database assigns (a single
-// integer key not tagged noauto), whatever its field holds, nor another autoincrement
-// column when it isn't set, and not a field whose
-// permissions exclude creates (orm readonly, gorm -> or <-:false, update-only
-// <-:update), which the database fills with its default.
+// It writes every creatable column: not a field whose permissions exclude creates (orm
+// readonly, gorm -> or <-:false, update-only <-:update), which the database fills with its
+// default, and not the key the database assigns (a single integer key not tagged noauto),
+// whatever its field holds. A key tagged omitzero, or of a model with gorm tags, is written
+// when it is set, and so is another autoincrement column.
+//
+// A zero field with a default: and omitzero, or with a default: in a gorm tag, stores the
+// default, as with the Create of orm: v gets a constant one before the insert, and one that
+// the server computes after it.
 func (r *Repo[T]) Insert(ctx context.Context, v *T) error {
 	return r.core.insert(ctx, v)
 }
@@ -47,14 +51,16 @@ func (r repoCore) insert(ctx context.Context, v any) error {
 	if err != nil {
 		return err
 	}
-	return capture.Insert(ctx, r.sess, ins, v)
+	return capture.InsertRow(ctx, r.sess, ins, rv)
 }
 
 // InsertMany inserts vs in bulk: the backend's BulkInserter (pgx native CopyFrom)
 // when available, else chunked multi-row VALUES. It writes the columns Insert
 // does; a T with none to write (only an auto-increment key) is inserted one row
-// of defaults at a time. It does not read primary keys back (use Insert per row
-// when you need the generated id).
+// of defaults at a time. It does not read back primary keys, nor defaults that the
+// server computes (use Insert per row when you need them); the elements of vs get the
+// constant ones. Consecutive rows that leave the same columns to the server share their
+// statements, and only when all rows do are they inserted by the BulkInserter.
 //
 // It is all or nothing on a *liteorm.DB: when the rows take more than one
 // statement, they run in one transaction, so a failing chunk leaves none of
@@ -74,8 +80,8 @@ func (r repoCore) insertMany(ctx context.Context, vs reflect.Value) error {
 	}
 	cols := scan.CreateColumnsOf(r.model)
 	table := scan.TableNameOf(r.model)
-	if len(scan.CountersOf(r.model)) > 0 {
-		return r.insertCounted(ctx, sqlgen.Insert{Table: table, Columns: cols}, vs, false)
+	if scan.HasZeroDefaults(r.model) {
+		return r.insertSettled(ctx, sqlgen.Insert{Table: table, Columns: cols}, vs, false)
 	}
 	if bi, ok := bulkInserter(r.sess); ok && len(cols) > 0 {
 		_, err := bi.CopyFrom(ctx, table, cols, &sliceRowSource{d: r.sess.Dialect(), vs: vs, cols: cols})
@@ -84,86 +90,95 @@ func (r repoCore) insertMany(ctx context.Context, vs reflect.Value) error {
 	return r.insertRows(ctx, sqlgen.Insert{Table: table, Columns: cols}, vs)
 }
 
-// row returns ins with the values of the struct rv for its row. An auto-increment column
-// that rv doesn't set, and that isn't the whole key, is left out (see leaving). named says
-// that the caller named what an upsert updates.
+// row returns ins with the values of the struct rv for its row, without the columns that the
+// server fills (see settle). named says that the caller named what an upsert updates.
 func (r repoCore) row(ins sqlgen.Insert, rv reflect.Value, named bool) (sqlgen.Insert, error) {
-	unset, err := scan.UnsetCounters(r.sess.Dialect(), rv, ins.Columns)
+	unset, err := scan.SettleZeros(r.sess.Dialect(), rv, ins.Columns, nil)
 	if err != nil {
 		return ins, fmt.Errorf("query: %w", err)
 	}
 	ins = leaving(ins, unset, named)
-	row, err := scan.EncodeValuesOf(r.sess.Dialect(), rv, ins.Columns)
+	row, err := scan.EncodeInsertOf(r.sess.Dialect(), rv, ins.Columns)
 	ins.Rows = [][]any{row}
 	return ins, err
 }
 
-// leaving returns ins for rows that leave the columns unset to the database. An upsert that
-// finds its row by one of them is a plain insert, since no row has the new value. Unless the
-// caller named the columns to update, a row it finds keeps the values it has in them.
+// leaving returns ins for rows that leave the columns unset to the server.
 func leaving(ins sqlgen.Insert, unset []string, named bool) sqlgen.Insert {
-	if len(unset) == 0 {
-		return ins
-	}
-	ins.Columns, ins.Unset = subtract(ins.Columns, unset), unset
-	if ins.OnConflict == nil {
-		return ins
-	}
-	if slices.ContainsFunc(ins.OnConflict.Columns, func(c string) bool { return slices.Contains(unset, c) }) {
-		ins.OnConflict = nil
-		return ins
-	}
-	if c := *ins.OnConflict; !named && c.Action == UpsertDoUpdate {
-		if c.Update = subtract(c.Update, unset); len(c.Update) == 0 {
-			c.Action = UpsertDoNothing
-		}
-		ins.OnConflict = &c
+	if len(unset) > 0 {
+		ins.Columns, ins.Unset = subtract(ins.Columns, unset), unset
+		ins.OnConflict = ins.OnConflict.Without(unset, named)
 	}
 	return ins
 }
 
-// insertCounted runs ins for the rows vs of a model with counters (see scan.CountersOf),
-// which the database generates for the rows that don't set them: consecutive rows that leave
-// the same ones to it share their statements. On a *liteorm.DB several statements run in one
-// transaction. named is as for row.
-func (r repoCore) insertCounted(ctx context.Context, ins sqlgen.Insert, vs reflect.Value, named bool) error {
-	d := r.sess.Dialect()
-	unset := make([][]string, vs.Len())
-	alike := true
-	for i := range unset {
-		var err error
-		if unset[i], err = scan.UnsetCounters(d, vs.Index(i), ins.Columns); err != nil {
-			return fmt.Errorf("query: row %d: %w", i, err)
+// insertRun is a run of consecutive rows that leave the same columns to the server.
+type insertRun struct {
+	end   int // the index after its last row
+	unset []string
+}
+
+// settle stores the constant defaults that an insert of the columns cols writes in the
+// fields of the rows vs that aren't set, and returns the runs of rows that leave the same
+// columns to the server (see scan.SettleZeros).
+func (r repoCore) settle(vs reflect.Value, cols []string) ([]insertRun, error) {
+	var runs []insertRun
+	var buf []string
+	for i := range vs.Len() {
+		unset, err := scan.SettleZeros(r.sess.Dialect(), vs.Index(i), cols, buf[:0])
+		if err != nil {
+			return nil, fmt.Errorf("query: row %d: %w", i, err)
 		}
-		alike = alike && slices.Equal(unset[i], unset[0])
+		buf = unset
+		if n := len(runs); n > 0 && slices.Equal(runs[n-1].unset, unset) {
+			runs[n-1].end++
+		} else {
+			runs = append(runs, insertRun{i + 1, slices.Clone(unset)})
+		}
 	}
-	cols := subtract(ins.Columns, unset[0])
-	if bi, ok := bulkInserter(r.sess); ok && ins.OnConflict == nil && alike && len(cols) > 0 {
-		_, err := bi.CopyFrom(ctx, ins.Table, cols, &sliceRowSource{d: d, vs: vs, cols: cols})
+	return runs, nil
+}
+
+// insertSettled runs ins for the rows vs of a model with columns that an insert treats by
+// what they hold (see scan.HasZeroDefaults): consecutive rows that leave the same ones to the
+// server share their statements. On a *liteorm.DB several statements run in one transaction.
+// named is as for row.
+func (r repoCore) insertSettled(ctx context.Context, ins sqlgen.Insert, vs reflect.Value, named bool) error {
+	d := r.sess.Dialect()
+	runs, err := r.settle(vs, ins.Columns)
+	if err != nil {
 		return err
 	}
-	keys := scan.PrimaryKeysOf(r.model)
+	if bi, ok := bulkInserter(r.sess); ok && ins.OnConflict == nil && len(runs) == 1 {
+		if cols := subtract(ins.Columns, runs[0].unset); len(cols) > 0 {
+			_, err := bi.CopyFrom(ctx, ins.Table, cols, &sliceRowSource{d: d, vs: vs, cols: cols})
+			return err
+		}
+	}
+	// The database reports a generated part of the key of a single row only.
+	part := scan.GeneratedPartOf(r.model)
+	each := func(run insertRun) bool {
+		return part != "" && slices.Contains(run.unset, part) && !capture.ReturnsWrittenRows(d)
+	}
 	insert := func(r repoCore) error {
-		for start, end := 0, 0; start < len(unset); start = end {
-			for end = start; end < len(unset) && slices.Equal(unset[end], unset[start]); end++ {
-			}
-			run, ins := vs.Slice(start, end), leaving(ins, unset[start], named)
+		start := 0
+		for _, run := range runs {
+			rows, ins := vs.Slice(start, run.end), leaving(ins, run.unset, named)
 			ins.WritesAutoIncrement = scan.WritesAutoIncrement(r.model, ins.Columns, ins.Unset)
-			// The database reports a part of the key of a single row only.
-			part := slices.ContainsFunc(unset[start], func(c string) bool { return slices.Contains(keys, c) })
 			var err error
-			if part && !capture.ReturnsWrittenRows(d) {
-				err = r.insertEach(ctx, ins, run)
+			if each(run) {
+				err = r.insertEach(ctx, ins, rows)
 			} else {
-				err = r.insertRows(ctx, ins, run)
+				err = r.insertRows(ctx, ins, rows)
 			}
 			if err != nil {
 				return err
 			}
+			start = run.end
 		}
 		return nil
 	}
-	if db, ok := r.sess.(*liteorm.DB); ok && vs.Len() > 1 {
+	if db, ok := r.sess.(*liteorm.DB); ok && (len(runs) > 1 || vs.Len() > 1 && each(runs[0])) {
 		return liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error { return insert(repoCore{r.model, tx}) })
 	}
 	return insert(r)
@@ -174,7 +189,7 @@ func (r repoCore) insertEach(ctx context.Context, ins sqlgen.Insert, vs reflect.
 	for i := range vs.Len() {
 		rv := reflect.New(r.model).Elem()
 		rv.Set(vs.Index(i))
-		row, err := scan.EncodeValuesOf(r.sess.Dialect(), rv, ins.Columns)
+		row, err := scan.EncodeInsertOf(r.sess.Dialect(), rv, ins.Columns)
 		if err != nil {
 			return err
 		}
@@ -209,7 +224,7 @@ func insertChunks(ctx context.Context, sess liteorm.Session, ins sqlgen.Insert, 
 		end := min(start+maxRows, vs.Len())
 		rows := make([][]any, 0, end-start)
 		for i := start; i < end; i++ {
-			row, err := scan.EncodeValuesOf(sess.Dialect(), vs.Index(i), ins.Columns)
+			row, err := scan.EncodeInsertOf(sess.Dialect(), vs.Index(i), ins.Columns)
 			if err != nil {
 				return err
 			}
@@ -247,20 +262,22 @@ type sliceRowSource struct {
 
 func (s *sliceRowSource) Next() bool { s.i++; return s.i <= s.vs.Len() }
 func (s *sliceRowSource) Values() ([]any, error) {
-	return scan.EncodeValuesOf(s.d, s.vs.Index(s.i-1), s.cols)
+	return scan.EncodeInsertOf(s.d, s.vs.Index(s.i-1), s.cols)
 }
 func (s *sliceRowSource) Err() error { return nil }
 
 // Upsert inserts v or, on conflict with oc.Columns, updates oc.Update. It
-// inserts the columns Insert writes; the default update list is every inserted
+// inserts the columns Insert writes, with the defaults of zero fields; a column that is left
+// to the server isn't updated either, unless oc.Update names it, and when it is a conflict
+// column the row is inserted. The default update list is every inserted
 // column that is neither a conflict column, nor a part of the primary key, nor
 // excluded from updates by its field's permissions (orm readonly, gorm -> or <-:false, create-only
 // <-:create), nor an autocreatetime one, so the row keeps the time it was created; name such
 // a column in DoUpdate to overwrite it. An explicit update column of a field that is not
 // both creatable and updatable is an error. It returns an error, before running anything, for
 // a shape that can't run: a conflict column the insert does not write, such as a
-// key the database assigns, which can never conflict (tag it noauto to write it,
-// or use a natural unique key); update columns with UpsertDoNothing; no columns
+// key the database assigns, which can never conflict (tag it noauto, or omitzero and set
+// it, to write it, or use a natural unique key); update columns with UpsertDoNothing; no columns
 // left to update; on SQL Server (MERGE) no conflict columns, or an update column
 // that isn't inserted; on MySQL a DoNothing with no conflict column.
 //
@@ -295,7 +312,7 @@ func (r repoCore) upsertOne(ctx context.Context, v any, oc OnConflictSpec) error
 	if ins, err = r.row(ins, rv, oc.named()); err != nil {
 		return err
 	}
-	return capture.Insert(ctx, r.sess, ins, v)
+	return capture.InsertRow(ctx, r.sess, ins, rv)
 }
 
 // InsertIfAbsent inserts v, as Insert does, unless the table has a row with the same
@@ -329,7 +346,7 @@ func (r repoCore) insertIfAbsent(ctx context.Context, v any, conflictColumns []s
 	if ins, err = r.row(ins, rv, false); err != nil {
 		return false, err
 	}
-	return capture.InsertValueIfAbsent(ctx, r.sess, ins, rv)
+	return capture.InsertRowIfAbsent(ctx, r.sess, ins, rv)
 }
 
 // UpsertMany upserts vs in bulk, each row as Upsert does, with multi-row
@@ -361,8 +378,8 @@ func (r repoCore) upsertMany(ctx context.Context, vs reflect.Value, oc OnConflic
 	if len(ins.OnConflict.Where) > 0 {
 		return fmt.Errorf("query: UpsertMany into %q takes no Filter, since it couldn't say which rows it left out: use Upsert for each row, in one transaction", ins.Table)
 	}
-	if len(scan.CountersOf(r.model)) > 0 {
-		return r.insertCounted(ctx, ins, vs, oc.named())
+	if scan.HasZeroDefaults(r.model) {
+		return r.insertSettled(ctx, ins, vs, oc.named())
 	}
 	return r.insertRows(ctx, ins, vs)
 }

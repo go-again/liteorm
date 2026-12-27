@@ -61,7 +61,7 @@ func (o OnConflictSpec) where(t reflect.Type, table string, d dialect.Dialect) (
 		return nil, err
 	}
 	fields := scan.FieldsOfType(t)
-	rows := scopeDialect{Dialect: d, table: table, existing: sqlgen.ExistingRow(d, table), proposed: true}
+	rows := scopeDialect{Dialect: d, scopes: []scope{{own: table, source: table, row: sqlgen.ExistingRow(d, table)}}, proposed: true}
 	where, err := renderPreds(t, nil, o.filter, table, fields, rows)
 	if err != nil {
 		return nil, err
