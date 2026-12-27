@@ -14,10 +14,13 @@ import (
 // changes it back, "" when the row doesn't hold the whole type. ok is false when the row
 // doesn't describe the column.
 
-// RetypeQuery asks for the column's collation, when it isn't the default of its type.
+// RetypeQuery asks for the column's collation, when it isn't the default of its type, and,
+// unless the column is generated, for the category of its type and its default.
 func (postgresDialect) RetypeQuery(table, column string) string {
-	return `SELECT CASE WHEN a.attcollation <> t.typcollation THEN quote_ident(n.nspname) || '.' || quote_ident(c.collname) END
+	return `SELECT CASE WHEN a.attcollation <> t.typcollation THEN quote_ident(n.nspname) || '.' || quote_ident(c.collname) END,
+	CASE a.attgenerated WHEN '' THEN t.typcategory::text END, CASE a.attgenerated WHEN '' THEN pg_get_expr(ad.adbin, ad.adrelid) END
 FROM pg_attribute a JOIN pg_type t ON t.oid = a.atttypid
+LEFT JOIN pg_attrdef ad ON ad.adrelid = a.attrelid AND ad.adnum = a.attnum
 LEFT JOIN pg_collation c ON c.oid = a.attcollation LEFT JOIN pg_namespace n ON n.oid = c.collnamespace
 WHERE a.attrelid = to_regclass(quote_ident(` + pgLit(table) + `)) AND lower(a.attname) = lower(` + pgLit(column) + `)
 ORDER BY a.attname <> ` + pgLit(column) + ` LIMIT 1`
@@ -25,9 +28,10 @@ ORDER BY a.attname <> ` + pgLit(column) + ` LIMIT 1`
 
 // RetypeSQL renders ALTER COLUMN … TYPE, which resets the collation alone. A serial
 // type, which only CREATE TABLE and ADD COLUMN know, is the integer type it stands for:
-// the column keeps its sequence.
+// the column keeps its sequence. Where the server doesn't convert the old type to the new one
+// by itself, a USING does, and the default is converted with it.
 func (d postgresDialect) RetypeSQL(table, column, newType string, live []sql.NullString) (stmt, undo string, ok bool) {
-	if len(live) != 1 {
+	if len(live) != 3 {
 		return "", "", false
 	}
 	switch strings.ToUpper(newType) {
@@ -38,7 +42,36 @@ func (d postgresDialect) RetypeSQL(table, column, newType string, live []sql.Nul
 	case "SMALLSERIAL":
 		newType = "SMALLINT"
 	}
-	return d.AlterColumnTypeSQL(table, column, newType+keptCollation(newType, live[0].String)), "", true
+	stmt = d.AlterColumnTypeSQL(table, column, newType+keptCollation(newType, live[0].String))
+	convert := postgresConversion(live[1].String, newType)
+	if convert == nil {
+		return stmt, "", true
+	}
+	name := string(d.QuoteIdent(nil, column))
+	stmt += " USING " + convert(name)
+	if live[2].Valid {
+		alter := "ALTER TABLE " + string(d.QuoteIdent(nil, table)) + " "
+		of := "ALTER COLUMN " + name
+		stmt = alter + of + " DROP DEFAULT, " + strings.TrimPrefix(stmt, alter) + ", " + of + " SET DEFAULT " + convert("("+live[2].String+")")
+	}
+	return stmt, "", true
+}
+
+// postgresConversion returns what makes a value of newType of an expression whose type has the
+// category given (pg_type.typcategory), or nil where the server converts it by itself: text to
+// another type than text, a number to a boolean, and a boolean to a number.
+func postgresConversion(category, newType string) func(expr string) string {
+	to := baseType(newType)
+	boolean := to == "boolean" || to == "bool"
+	switch {
+	case category == "S" && !textTypes[to] && to != "citext":
+		return func(expr string) string { return expr + "::" + newType }
+	case category == "N" && boolean:
+		return func(expr string) string { return expr + " <> 0" }
+	case category == "B" && !boolean && !textTypes[to] && to != "citext":
+		return func(expr string) string { return expr + "::integer" }
+	}
+	return nil
 }
 
 // RetypeQuery asks for whether the column is NULL and SPARSE, its collation, when it

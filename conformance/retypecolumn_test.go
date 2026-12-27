@@ -3,6 +3,7 @@ package conformance_test
 import (
 	"context"
 	"maps"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -10,6 +11,7 @@ import (
 	liteorm "liteorm.org"
 	"liteorm.org/conformance"
 	"liteorm.org/orm"
+	"liteorm.org/query"
 )
 
 // The live tables have columns whose definitions hold more than a type, and the models
@@ -258,5 +260,52 @@ func TestRetypeColumnKeepsTheRest(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// rvItem gives each column of the live table a type that Postgres doesn't convert the old one
+// to by itself.
+type rvItem struct {
+	ID    int64   `orm:"id,pk"`
+	Flag  bool    `orm:"flag"`
+	Big   bool    `orm:"big"`
+	Price float64 `orm:"price"`
+	Num   int64   `orm:"num"`
+	Size  int64   `orm:"size"`
+	Text  string  `orm:"txt"`
+	Short string  `orm:"short,type:varchar(5)"`
+}
+
+func (rvItem) TableName() string { return "rv_items" }
+
+// TestRetypeColumnConverts: the statement for a type that Postgres converts to only when told
+// how says so, and the default goes along.
+func TestRetypeColumnConverts(t *testing.T) {
+	ctx := t.Context()
+	for _, b := range liveBackends(t) {
+		if b.id != conformance.BackendPostgres {
+			continue
+		}
+		dropTables(t, b.db, "rv_items")
+		t.Cleanup(func() { dropTables(t, b.db, "rv_items") })
+		execAll(t, b.db, `CREATE TABLE rv_items (id BIGSERIAL PRIMARY KEY, flag INTEGER NOT NULL DEFAULT 1, big BIGINT, price TEXT DEFAULT '1.5',
+			num VARCHAR(9) NOT NULL DEFAULT '7', size BOOLEAN NOT NULL DEFAULT TRUE, txt BOOLEAN DEFAULT TRUE, short TEXT)`,
+			"INSERT INTO rv_items (flag, big, price, num, size, txt, short) VALUES (0, 5000000000, '2.5', '9', FALSE, FALSE, 'ab')")
+		up, _, err := orm.GenerateMigration[rvItem](ctx, b.db)
+		if err != nil {
+			t.Fatal(err)
+		}
+		stmts := rtStatements(t, up)
+		if len(stmts) != 7 {
+			t.Errorf("%d statements for 7 columns:\n%s", len(stmts), up)
+		}
+		rtRun(t, b.db, stmts)
+		execAll(t, b.db, "INSERT INTO rv_items (big, short) VALUES (FALSE, 'cd')")
+		got, err := orm.NewRepo[rvItem](b.db).OrderBy(query.OrderExpr("id")).Find(ctx)
+		want := []rvItem{{1, false, true, 2.5, 9, 0, "false", "ab"}, {2, true, false, 1.5, 7, 1, "true", "cd"}}
+		if err != nil || !slices.Equal(got, want) {
+			t.Errorf("the rows = %+v, %v\nwant %+v", got, err, want)
+		}
+		execAll(t, b.db, "INSERT INTO rv_items (big, short) VALUES (NULL, '')")
 	}
 }
