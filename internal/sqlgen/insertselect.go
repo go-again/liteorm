@@ -254,6 +254,7 @@ func (ins Insert) selected(d dialect.Dialect, merge bool) selection {
 	counted := ins.OnConflict != nil && d.Features().Has(dialect.FeatOnDuplicateKey)
 	if !distinct && !counted && !merge {
 		sel.ProjectionExprs = items
+		sel, _ = sel.AliasShadowing(d)
 		return selection{Select: sel}
 	}
 	inner, ordered := sel, false

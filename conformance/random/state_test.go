@@ -26,9 +26,7 @@ type traits struct {
 	typedParams   bool // a parameter has the type of its column, and a number that doesn't fit is an error (Postgres)
 	noSelfQuery   bool // a write takes no subquery on the table it writes (MySQL)
 	nullIsNext    bool // a NULL for an auto-increment column is the next number (SQLite, MySQL, MariaDB)
-	ordersBeside  bool // see insertFrom.ordersBeside (MySQL)
 	losesMin      bool // see insertFrom.losesMin (MySQL)
-	nullKeys      bool // a primary key of text or of several columns takes a NULL (SQLite)
 	noRetype      bool // the type of a column can't be changed in place, nor one be added with the time as its default (SQLite)
 }
 

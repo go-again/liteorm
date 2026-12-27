@@ -25,7 +25,7 @@ func (c Column[V]) NotInQuery(sub Subquery) Predicate { return c.ref.inSub("NOT 
 func (r colRef) inSub(op string, sub *selectCore) Predicate {
 	return Predicate{
 		render: func(d dialect.Dialect) (string, []any) {
-			f, a, _ := sub.fragment(d) // a build error fails the query first, via parts
+			f, a, _ := sub.values(d) // a build error fails the query first, via parts
 			return r.sql(d) + " " + op + " (" + f + ")", a
 		},
 		cols:  r.validated(),

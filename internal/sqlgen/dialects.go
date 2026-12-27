@@ -727,6 +727,8 @@ func (d mysqlDialect) Features() dialect.Feature {
 	}
 	if d.MariaDBComments {
 		f |= dialect.FeatMariaDBExecutableComment
+	} else {
+		f |= dialect.FeatSelectItemShadowsColumn // MariaDB doesn't have the bug
 	}
 	if !d.NoBackslashEscapes {
 		f |= dialect.FeatBackslashEscapes

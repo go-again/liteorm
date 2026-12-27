@@ -471,9 +471,8 @@ func (st *state) value(g *give, r *sourceRow) val {
 }
 
 // proposals gives the rows that the insert proposes, in their order. It isn't sure when a
-// limit cuts between rows that the order doesn't tell apart. With beside the order goes by
-// those columns of the joined table, see ordersBeside.
-func (st *state) proposals(o *op, beside []int) (out []proposal, refused, sure bool) {
+// limit cuts between rows that the order doesn't tell apart.
+func (st *state) proposals(o *op) (out []proposal, refused, sure bool) {
 	f, src, s := o.from, o.from.src, o.schema
 	rows, refused := st.sourceRows(f)
 	if refused {
@@ -481,12 +480,6 @@ func (st *state) proposals(o *op, beside []int) (out []proposal, refused, sure b
 	}
 	for i := range rows {
 		p := proposal{key: rows[i].own, vals: make(row, len(f.into)), r: make(row, len(s.cols))}
-		if len(beside) > 0 {
-			p.key = p.key.clone()
-			for _, c := range beside {
-				p.key[c] = rows[i].joined[c]
-			}
-		}
 		for c := range s.cols {
 			if s.cols[c].auto {
 				p.r[c] = pending{}
@@ -557,15 +550,7 @@ func (st *state) insertsFrom(o *op) []possible {
 	if st.refusesInsertFrom(o) {
 		return st.refused()
 	}
-	out := st.insertsProposed(o, nil)
-	if beside := o.from.ordersBeside(); len(out) > 0 && st.traits.ordersBeside && len(beside) > 0 {
-		more := st.insertsProposed(o, beside)
-		if len(more) == 0 {
-			return nil
-		}
-		out = append(out, more...)
-	}
-	return out
+	return st.insertsProposed(o)
 }
 
 // refused is the outcome of an insert that is an error before anything runs.
@@ -573,32 +558,12 @@ func (st *state) refused() []possible {
 	return []possible{{want: fail(errRefused, errUnfiltered), next: st.clone()}}
 }
 
-// ordersBeside gives the columns that meet a bug of MySQL 8.4 and 9.7. When a table is
-// joined with a derived table of itself, and a column of that is selected but not the one of
-// the same name beside it, an ORDER BY of the latter goes by the former.
-func (f *insertFrom) ordersBeside() (cols []int) {
-	j := f.src.join
-	if j == nil || !j.derived || j.schema.table != f.src.schema.table {
-		return nil
-	}
-	for _, t := range f.src.order {
-		if slices.ContainsFunc(f.into, func(g give) bool { return g.how == giveCol && g.joined && g.c == t.col }) {
-			cols = append(cols, t.col)
-		}
-	}
-	return cols
-}
-
-// insertsProposed gives the outcomes of insertsFrom for one order of the source.
-func (st *state) insertsProposed(o *op, beside []int) []possible {
-	rows, refused, sure := st.proposals(o, beside)
+// insertsProposed gives the outcomes of insertsFrom for an insert that runs.
+func (st *state) insertsProposed(o *op) []possible {
+	rows, refused, sure := st.proposals(o)
 	switch {
 	case refused:
 		return st.refused()
-	case st.traits.nullKeys && slices.ContainsFunc(rows, func(p proposal) bool {
-		return slices.ContainsFunc(o.schema.keys, func(k int) bool { return p.r[k] == nil })
-	}):
-		return nil // it stores the row, and nothing can read the table then
 	case !sure || len(rows) > tooMany || len(rows)+len(st.tables[o.schema.table].rows) > 2*tooMany:
 		return nil
 	}

@@ -294,6 +294,11 @@ const (
 	// instead, so without this flag a model that declares the action is an error when its
 	// table is created.
 	FeatForeignKeySetDefault
+	// FeatSelectItemShadowsColumn: next to a derived table that reads the table it is joined
+	// with, an ORDER BY, GROUP BY or OVER with a column of that table goes by an item of the
+	// select list with the same name instead, a bug of MySQL that MariaDB doesn't have. The
+	// query builder then gives the item an alias.
+	FeatSelectItemShadowsColumn
 )
 
 // Has reports whether f includes all of the given feature bits.

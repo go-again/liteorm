@@ -662,7 +662,7 @@ func (f *failure) program(backend string, ops []*op) string {
 
 func targets(t *testing.T) []*target {
 	dir := t.TempDir()
-	sqliteFeatures := traits{name: "sqlite", nullKeys: true, nullIsNext: true, noRetype: true, likeFoldsCase: true, batchKeys: true}
+	sqliteFeatures := traits{name: "sqlite", nullIsNext: true, noRetype: true, likeFoldsCase: true, batchKeys: true}
 	out := []*target{{traits: sqliteFeatures, open: func(ctx context.Context, clock func() time.Time, more ...liteorm.Option) (*liteorm.DB, error) {
 		return sqlite.Open(ctx, filepath.Join(dir, "random.db"), append(more, liteorm.WithClock(clock))...)
 	}}}
@@ -714,7 +714,7 @@ func targets(t *testing.T) []*target {
 	openMySQL := func(ctx context.Context, dsn string, opts ...liteorm.Option) (*liteorm.DB, error) {
 		return mysql.Open(ctx, dsn, opts...)
 	}
-	server(traits{name: "mysql", anyConflict: true, losesMin: true, ordersBeside: true, nullIsNext: true, noSelfQuery: true}, "LITEORM_MYSQL_DSN", "DROP DATABASE IF EXISTS {name}", "CREATE DATABASE {name} CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin", openMySQL,
+	server(traits{name: "mysql", anyConflict: true, losesMin: true, nullIsNext: true, noSelfQuery: true}, "LITEORM_MYSQL_DSN", "DROP DATABASE IF EXISTS {name}", "CREATE DATABASE {name} CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin", openMySQL,
 		func(dsn string) string { return replacePath(dsn, name) })
 	server(traits{name: "mariadb", anyConflict: true, nullIsNext: true, fullUnique: true}, "LITEORM_MARIADB_DSN", "DROP DATABASE IF EXISTS {name}", "CREATE DATABASE {name} CHARACTER SET utf8mb4 COLLATE utf8mb4_nopad_bin", openMySQL,
 		func(dsn string) string { return replacePath(dsn, name) })

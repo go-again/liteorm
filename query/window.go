@@ -157,7 +157,7 @@ func ScalarSubquery(alias string, sub Subquery) Expr {
 	return Expr{
 		err: in.validateColumns(),
 		render: func(d dialect.Dialect) (string, []any) {
-			frag, args, _ := in.fragment(d) // a build error fails the query first, via parts
+			frag, args, _ := in.values(d) // a build error fails the query first, via parts
 			return "(" + frag + ") AS " + quoteCol(d, alias), args
 		},
 		parts: []fragmenter{in},

@@ -465,12 +465,25 @@ func (b *selectCore) fragment(d dialect.Dialect) (string, []any, error) {
 	return sel.Build(sqlgen.MarkerDialect{Dialect: plainDialect(d)})
 }
 
+// values is fragment for a subquery whose column is read by its place, so that its name can
+// change (see [sqlgen.Select.AliasShadowing]).
+func (b *selectCore) values(d dialect.Dialect) (string, []any, error) {
+	sel, err := b.resolvedOn(b.within(d))
+	if err != nil {
+		return "", nil, err
+	}
+	d = sqlgen.MarkerDialect{Dialect: plainDialect(d)}
+	sel, _ = sel.AliasShadowing(d)
+	return sel.Build(d)
+}
+
 func (b *selectCore) buildSQL() (string, []any, error) {
 	sel, err := b.resolved()
 	if err != nil {
 		return "", nil, err
 	}
-	return sel.Build(b.sess.Dialect())
+	q, args, _, err := b.build(sel)
+	return q, args, err
 }
 
 // ExplainPlan returns the query's execution plan (EXPLAIN QUERY PLAN) without
@@ -537,14 +550,18 @@ func (b *SelectBuilder[T]) Iter(ctx context.Context) iter.Seq2[T, error] {
 // each builds b and returns a function that runs it: it reads each row into the struct dst
 // points to and then calls yield, as scan.Each does.
 func (b *selectCore) each(ctx context.Context) func(dst any, yield func(error) bool) {
-	q, args, err := b.buildSQL()
+	sel, err := b.resolved()
+	if err != nil {
+		return func(_ any, yield func(error) bool) { yield(err) }
+	}
+	q, args, names, err := b.build(sel)
 	if err != nil {
 		return func(_ any, yield func(error) bool) { yield(err) }
 	}
 	model, sess, mode := b.model, b.sess, b.readMode()
 	return func(dst any, yield func(error) bool) {
 		scan.MustBeModel(model, reflect.TypeOf(dst).Elem())
-		rows, err := sess.QueryContext(ctx, q, args...)
+		rows, err := send(ctx, sess, q, args, names)
 		if err != nil {
 			yield(err)
 			return
@@ -583,14 +600,52 @@ func (b *selectCore) queryProjected(ctx context.Context, exprs []sqlgen.Expr) (l
 	return p.query(ctx)
 }
 
+// build renders sel, a resolved copy of the builder's select, as a statement for the
+// session's dialect. names has the names that columns of its result are to be read by instead
+// of their own (see [sqlgen.Select.AliasShadowing]).
+func (b *selectCore) build(sel sqlgen.Select) (q string, args []any, names map[string]string, err error) {
+	sel, names = sel.AliasShadowing(b.sess.Dialect())
+	q, args, err = sel.Build(b.sess.Dialect())
+	return q, args, names, err
+}
+
 // run builds sel, a resolved copy of the builder's select, for the session's
 // dialect and runs it.
 func (b *selectCore) run(ctx context.Context, sel sqlgen.Select) (liteorm.Rows, error) {
-	q, args, err := sel.Build(b.sess.Dialect())
+	q, args, names, err := b.build(sel)
 	if err != nil {
 		return nil, err
 	}
-	return b.sess.QueryContext(ctx, q, args...)
+	return send(ctx, b.sess, q, args, names)
+}
+
+// send runs a statement of build in sess.
+func send(ctx context.Context, sess liteorm.Session, q string, args []any, names map[string]string) (liteorm.Rows, error) {
+	rows, err := sess.QueryContext(ctx, q, args...)
+	if err != nil || names == nil {
+		return rows, err
+	}
+	return namedRows{Rows: rows, names: names}, nil
+}
+
+// namedRows are rows with other names for the columns that names has.
+type namedRows struct {
+	liteorm.Rows
+	names map[string]string
+}
+
+func (r namedRows) Columns() ([]string, error) {
+	cols, err := r.Rows.Columns()
+	if err != nil {
+		return nil, err
+	}
+	cols = slices.Clone(cols)
+	for i, col := range cols {
+		if name, ok := r.names[col]; ok {
+			cols[i] = name
+		}
+	}
+	return cols, nil
 }
 
 // wholeSet resolves b for terminal, an aggregate over every matching row, without

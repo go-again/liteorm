@@ -107,6 +107,21 @@ The `kind` is a `query.JoinKind`: `InnerJoin`, `LeftJoin`, `RightJoin`, `FullJoi
 
 `JoinLateral(kind, alias, sub, on)` is the same, but with the `LATERAL` keyword so the subquery may reference columns of earlier `FROM` items — Postgres-only, and a clear build error elsewhere. For CTE sources (`WithCTE` / `WithRecursiveCTE`) and scalar subqueries in the SELECT list, see [advanced SQL](query-advanced.md).
 
+### A table joined with a subquery of itself
+
+A subquery or CTE can read the table it is joined with. Qualify the columns on both sides, in `OrderBy` and `GroupBy` too: in SQL a name alone there can mean the selected column, whichever table it comes from.
+
+```go
+rank := query.Col[int64]("rank")
+
+// the rank of whoever comes next, for the three best
+next, err := query.Pluck(ctx, query.Select[Runner](db).
+	JoinSub(query.InnerJoin, "other", query.Select[Runner](db), "other.id = runners.next_id").
+	OrderBy(query.Asc(rank.Of("runners"))).Limit(3), rank.Of("other"))
+```
+
+MySQL sorts, groups and numbers the rows of such a query by `other.rank`, because of a bug that MariaDB doesn't have. LiteORM gives the selected column an alias there (`other.rank AS _c1`), which avoids it; `Into` and `All` still read the column by its own name. Three cases it leaves to you, with an alias of your own that is no column of the table, such as `query.PluckExpr[Runner, int64](ctx, b, "other.rank AS next_rank")` or `Project("other.rank AS next_rank")`: a join with a **view** of the same table, which the builder can't tell from a table; SQL you write yourself; and such a query as the subquery of another one, in `FromSubquery`, `JoinSub` or `WithCTE`, whose column names the outer query reads.
+
 ## See also
 
 - [Reading data](query-reading.md) — the predicates and terminals these joins build on.

@@ -116,6 +116,7 @@ Each dialect advertises optional capabilities as feature flags the query builder
 | Backslash escapes in `'…'` and `"…"` strings (`?` markers, migration scripts) | `FeatBackslashEscapes` | — | — | yes, unless `sql_mode` has `NO_BACKSLASH_ESCAPES` | — |
 | `ADD COLUMN` keyword | `FeatAddColumnKeyword` | yes | yes | yes | — (`ADD`) |
 | Autoincrement after `PRIMARY KEY` | `FeatAutoIncrementAfterPrimaryKey` | yes | — | — | — |
+| A selected column is taken for the one in `ORDER BY` beside [a subquery of the same table](../guides/query-joins.md#a-table-joined-with-a-subquery-of-itself) (the builder gives it an alias) | `FeatSelectItemShadowsColumn` | — | — | yes (not MariaDB) | — |
 | [Foreign key action](../guides/indexes-constraints.md#what-happens-to-the-referring-rows) `restrict` | `FeatForeignKeyRestrict` | yes | yes | yes | — |
 | Foreign key action `set default` | `FeatForeignKeySetDefault` | yes | yes | — | yes |
 | `SET IDENTITY_INSERT` around an insert that [sets the auto-increment key](../guides/conventions.md#setting-the-key-of-a-new-row) (elsewhere a plain value) | `FeatIdentityInsert` | — | — | — | yes |
@@ -146,6 +147,7 @@ A few notes on reading this table:
 `mysql.Open` works with a MariaDB server ([of a supported version](#mysql)): it asks the server what it has, and the dialect advertises that. `Dialect.Name()` is `"mysql"` on both, so test for a feature, not for the name. This is where MariaDB differs from MySQL:
 
 - **No functional indexes** (`FeatFunctionalIndex` is off), and like MySQL no partial ones. A soft-delete model's unique index covers all rows, so [a soft-deleted value can't be reused](../guides/soft-delete.md#mariadb-and-mysql-before-8013-a-soft-deleted-value-cant-be-reused), and an index with a `where:` predicate is refused before any DDL runs.
+- **No mix-up of columns beside a subquery of the same table** (`FeatSelectItemShadowsColumn` is off), so the builder adds no alias.
 - **No `FOR SHARE`** (`FeatLockInShareMode` is on). `ForShare()` renders `LOCK IN SHARE MODE`, with `SKIP LOCKED` or `NOWAIT` after it as usual.
 - **No JSON type.** `JSON` is an alias of `LONGTEXT` with a validity check. A `type:json` field works, and `Diff` counts the `longtext` the catalog reports as the same type; text that isn't valid JSON fails with `liteorm.ErrCheck`.
 - **Conflicting updates are refused.** At the default isolation level, with `innodb_snapshot_isolation` on (the default in current releases), changing or locking a row that another transaction changed since your snapshot fails with `liteorm.ErrSerialization`, where MySQL works on the row's latest version. It is retryable, so run read-then-write transactions through [`TransactionRetry`](../guides/transactions.md).
