@@ -60,7 +60,7 @@ An application that migrates at startup often has several replicas starting toge
 
 ### Rolling updates: old and new program on one database
 
-During a rolling update the new version of the app migrates the database while instances of the old version still run, and any of those may restart: a crash, a node that moves, a scale-up. The old program then finds a database at a version that none of its migrations has. By default its `Up` returns an error, which names both versions, and runs nothing:
+During a rolling update the new version of the app migrates the database while instances of the old version still run, and any of those may restart: a crash, a node that moves, a scale-up. The old program then finds a database at a version that none of its migrations has. By default its `Up` returns an error that matches `migrate.ErrDatabaseAhead` and names both versions, and runs nothing:
 
 ```
 migrate: the ledger in table "schema_migrations" is at version 7, but the list of migrations ends at 5; add the newer migrations to the list, or allow this with WithNewerVersionAllowed
@@ -71,6 +71,16 @@ That is the safe answer when nobody planned for it, since the runner can't know 
 ```go
 m := migrate.New(db, migrate.WithNewerVersionAllowed())
 n, err := m.Up(ctx, migs) // 0, nil on a database that is ahead of migs
+```
+
+A program that wants to start on such a database only in some cases, or to say something of its own, leaves the option out and tests for the error:
+
+```go
+if _, err := m.Up(ctx, migs); errors.Is(err, migrate.ErrDatabaseAhead) {
+	log.Printf("a newer version has migrated the database: %v", err)
+} else if err != nil {
+	return err
+}
 ```
 
 The option has to be in the version that is running *before* the update, because it is the old program that needs it. So set it in the app from the start, or ship it one release ahead of the first migration that relies on it. The same goes for a deploy you take back: the previous version starts on the migrated database only with the option, or after you ran `DownTo` with the new version's migrations. `Rollback` and `DownTo` of the old program return an error on such a database whatever the option says, since it doesn't have the `Down` scripts.

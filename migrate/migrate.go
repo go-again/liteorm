@@ -110,8 +110,8 @@
 // # Versions above the list
 //
 // A ledger at a version above every migration in the list was migrated by a newer version
-// of the program. [Migrator.Up] and [Migrator.UpTo] return an error then, since they can't
-// tell whether this program still works with that schema. [WithNewerVersionAllowed] lets
+// of the program. [Migrator.Up] and [Migrator.UpTo] return an error then that matches
+// [ErrDatabaseAhead], since they can't tell whether this program still works with that schema. [WithNewerVersionAllowed] lets
 // them go on, for a rolling update, in which old and new programs start on one database.
 // The runner compares versions only, so early migrations can be taken off the list once
 // every database has run them.
@@ -201,6 +201,20 @@ type Status struct {
 	Applied bool
 }
 
+// ErrDatabaseAhead is matched by the error of [Migrator.Up] and [Migrator.UpTo] for a ledger
+// at a version above every migration in the list, whose message names both versions: a newer
+// version of the program has migrated the database, or migrations are missing from the list.
+// They run nothing on a database that is ahead when they begin. A program that may start on such a database, as in a rolling update,
+// passes [WithNewerVersionAllowed] and gets no error; one that handles it otherwise tests
+// for this one with errors.Is.
+var ErrDatabaseAhead = errors.New("migrate: the database is ahead of the migrations")
+
+// aheadError is an ErrDatabaseAhead with a message of its own.
+type aheadError string
+
+func (e aheadError) Error() string        { return string(e) }
+func (e aheadError) Is(target error) bool { return target == ErrDatabaseAhead }
+
 // DirtyError is returned when the ledger is dirty (a previous migration failed
 // part-way). Resolve the database manually, then Force to the correct version.
 type DirtyError struct{ Version uint64 }
@@ -242,7 +256,7 @@ func WithRetryPolicy(p liteorm.RetryPolicy) Option { return func(m *Migrator) { 
 
 // WithNewerVersionAllowed makes [Migrator.Up] and [Migrator.UpTo] go on when the ledger is
 // at a version above every migration in the list, which a newer version of the program has
-// brought it to. They run nothing then, and return 0. Without it that is an error. Set it
+// brought it to. They run nothing then, and return 0. Without it that is [ErrDatabaseAhead]. Set it
 // in a program whose older version may start on the database of a newer one, as in a
 // rolling update; the changes must be ones the older version can work with.
 func WithNewerVersionAllowed() Option { return func(m *Migrator) { m.allowNewer = true } }
@@ -314,7 +328,7 @@ func (m *Migrator) readLedger(ctx context.Context, sess liteorm.Session) (versio
 // above the ledger version. A migration numbered below it is never run (see
 // "Versions below the ledger" in the package documentation).
 //
-// A ledger at a version above every migration in migs is an error, also when migs is
+// A ledger at a version above every migration in migs is [ErrDatabaseAhead], also when migs is
 // empty: a newer version of the program has migrated the database, or migrations are
 // missing from the list. [WithNewerVersionAllowed] allows it. A ledger that is dirty as
 // well gives its [DirtyError].
@@ -387,7 +401,7 @@ func (m *Migrator) refuseNewer(version uint64, migs []Migration) error {
 		}
 		list = fmt.Sprintf("the list of migrations ends at %d", newest)
 	}
-	return fmt.Errorf("migrate: the ledger in table %q is at version %d, but %s; add the newer migrations to the list, or allow this with WithNewerVersionAllowed", m.table, version, list)
+	return aheadError(fmt.Sprintf("migrate: the ledger in table %q is at version %d, but %s; add the newer migrations to the list, or allow this with WithNewerVersionAllowed", m.table, version, list))
 }
 
 // Rollback rolls back the most recently applied migration, one step, by running

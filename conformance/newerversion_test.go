@@ -42,8 +42,8 @@ func nvDrop(t *testing.T, db *liteorm.DB) {
 	dropTables(t, db, nvLedger, "nv_log", "nv_1", "nv_2", "nv_3", "nv_4")
 }
 
-// wantNewer checks that err is the refusal of a ledger at version, with what it says of
-// the list.
+// wantNewer checks that err is the refusal of a ledger at version, migrate.ErrDatabaseAhead,
+// with what it says of the list.
 func wantNewer(t *testing.T, err error, version int, list string) {
 	t.Helper()
 	for _, part := range []string{"migrate: ", nvLedger, fmt.Sprintf("at version %d,", version), list, "WithNewerVersionAllowed"} {
@@ -51,6 +51,9 @@ func wantNewer(t *testing.T, err error, version int, list string) {
 			t.Errorf("error %v, want one with %q", err, part)
 			return
 		}
+	}
+	if !errors.Is(err, migrate.ErrDatabaseAhead) {
+		t.Errorf("%v doesn't match migrate.ErrDatabaseAhead", err)
 	}
 }
 
@@ -90,7 +93,7 @@ func TestDatabaseAheadOfTheMigrations(t *testing.T) {
 				up(lenient, c.migs, 1, 0)
 				// Only the program that has the migration can undo it.
 				for _, m := range []*migrate.Migrator{strict, lenient} {
-					if n, err := m.Rollback(ctx, c.migs); err == nil || n != 0 || !strings.Contains(err.Error(), "version 3") {
+					if n, err := m.Rollback(ctx, c.migs); err == nil || n != 0 || !strings.Contains(err.Error(), "version 3") || errors.Is(err, migrate.ErrDatabaseAhead) {
 						t.Errorf("Rollback = %d, %v", n, err)
 					}
 					if n, err := m.DownTo(ctx, c.migs, 1); err == nil || n != 0 || !strings.Contains(err.Error(), "version 3") {
@@ -126,7 +129,7 @@ func TestDatabaseAheadOfTheMigrations(t *testing.T) {
 			execAll(t, b.db, "UPDATE "+nvLedger+" SET dirty = "+map[bool]string{true: "TRUE", false: "1"}[b.id == "postgres"])
 			for _, m := range []*migrate.Migrator{strict, lenient} {
 				_, err := m.Up(ctx, nvMigs(1, 2))
-				if de, ok := errors.AsType[*migrate.DirtyError](err); !ok || de.Version != 3 {
+				if de, ok := errors.AsType[*migrate.DirtyError](err); !ok || de.Version != 3 || errors.Is(err, migrate.ErrDatabaseAhead) {
 					t.Errorf("Up on a dirty ledger: %v", err)
 				}
 			}
