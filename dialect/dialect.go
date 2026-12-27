@@ -306,6 +306,11 @@ const (
 	// FeatNoKeyUpdate: a row lock for update can let other transactions refer to the row by a
 	// foreign key, FOR NO KEY UPDATE (Postgres). Without it such a lock is a FOR UPDATE.
 	FeatNoKeyUpdate
+	// FeatIntersectBindsTighter: INTERSECT applies before a UNION or EXCEPT that stands before
+	// it, as standard SQL has it (Postgres, SQL Server). A dialect with it takes a compound in
+	// parentheses as an arm, which is how the query builder has every operator apply to the
+	// result of those before. Without it they do so on their own (SQLite).
+	FeatIntersectBindsTighter
 )
 
 // Has reports whether f includes all of the given feature bits.

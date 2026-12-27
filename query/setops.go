@@ -10,7 +10,8 @@ import (
 )
 
 // Intersect appends other as an INTERSECT arm (rows in both; duplicates
-// removed). Like Union, other must produce the same column shape; the
+// removed). It applies to the result of the arms before, a.Union(b).Intersect(c) to the rows
+// of a and b, on every database. Like Union, other must produce the same column shape; the
 // receiver's ORDER BY/LIMIT apply to the whole compound, and an arm with its
 // own is a build error. INTERSECT is gated by FeatIntersectExcept (a build
 // error on MySQL).
@@ -76,9 +77,9 @@ func (b *selectCore) compound(other *selectCore, op sqlgen.SetOp, all bool) {
 // arm's. d is what b resolves for.
 func (b *selectCore) distinctWhole(d dialect.Dialect) (*selectCore, error) {
 	last := len(b.sel.Union) - 1
-	if op := b.sel.Union[last]; len(b.distinctOn) == 0 && (op.Op == sqlgen.SetUnion || op.Op == sqlgen.SetExcept && !op.All) {
-		// The last of these operators applies to the result of all others, and without ALL
-		// leaves no row twice. An INTERSECT may bind to the arm before it alone.
+	if op := b.sel.Union[last]; len(b.distinctOn) == 0 && (op.Op != sqlgen.SetExcept || !op.All) {
+		// The last operator applies to the result of all others, and without ALL leaves no
+		// row twice. Only an EXCEPT ALL returns other rows than one without it.
 		q := *b
 		q.sel.Distinct, q.sel.Union = false, slices.Clone(b.sel.Union)
 		q.sel.Union[last].All = false

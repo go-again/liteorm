@@ -124,6 +124,7 @@ A dialect advertises a bitset of optional capabilities. The query builder consul
 - **NoKeyUpdate** — a row lock for update that lets other transactions insert rows referring to the locked one, `FOR NO KEY UPDATE` (Postgres). Without it `ForNoKeyUpdate()` takes the lock of `ForUpdate()`.
 - **DistinctOn** — `SELECT DISTINCT ON (cols)` (Postgres).
 - **IntersectExcept** — the `INTERSECT` and `EXCEPT` set operators (SQLite, Postgres, SQL Server; MySQL has them only from 8.0.31, so the flag is off there).
+- **IntersectBindsTighter** — an `INTERSECT` applies before a `UNION` or `EXCEPT` that stands before it (Postgres, SQL Server). The query builder puts what comes before it in parentheses, so that each operator of a chain applies to the result of those before, as on SQLite.
 - **Lateral** — a `LATERAL` join, whose subquery may reference columns of earlier `FROM` items (Postgres).
 - **FullJoin** — `FULL [OUTER] JOIN`, which keeps the unmatched rows of both sides (SQLite, Postgres, SQL Server; not MySQL).
 - **UpdateFrom** — a correlated `UPDATE … FROM <source> WHERE …` (SQLite, Postgres, SQL Server). MySQL spells it `UPDATE … JOIN`, so the flag is off there.

@@ -96,7 +96,7 @@ func (o *op) simpler() []*op {
 	}
 	for i := range o.arms {
 		if len(o.arms) > 1 {
-			add(func(c *op) { c.arms = without(o.arms, i) })
+			add(func(c *op) { c.arms, c.setKinds = without(o.arms, i), without(o.setKinds, i) })
 		}
 		for j := range o.arms[i] {
 			add(func(c *op) { c.arms = slices.Clone(o.arms); c.arms[i] = without(o.arms[i], j) })

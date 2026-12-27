@@ -132,10 +132,10 @@ type op struct {
 	stop    int // an iteration ends after so many rows, -1 for never
 	col     int // the column of an aggregate or Pluck
 	col2    int // the column a group is made by
-	setKind string
 	// distinct is a Distinct on the set operation, counted that of its Count instead of All.
 	distinct, counted bool
 	arms              [][]clause // the other sides of a set operation
+	setKinds          []string   // how each of arms is added: Union and so on
 	body              []*op      // of a transaction
 	fail              bool       // the callback of the transaction returns an error at its end
 
@@ -799,9 +799,9 @@ func (m modelOf[T]) runSelect(ctx context.Context, sess liteorm.Session, o *op, 
 	case queryGroup:
 		m.runGroup(ctx, o, b, out)
 	case querySet:
-		for _, arm := range o.arms {
+		for i, arm := range o.arms {
 			other, t := m.builder(sess, o, arm, false)
-			b, out.code = combine(b, other, o.setKind), out.code+"."+o.setKind+"("+t+")"
+			b, out.code = combine(b, other, o.setKinds[i]), out.code+"."+o.setKinds[i]+"("+t+")"
 		}
 		if o.distinct {
 			b, out.code = b.Distinct(), out.code+".Distinct()"

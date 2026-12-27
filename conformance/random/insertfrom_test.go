@@ -51,15 +51,15 @@ const (
 type source struct {
 	schema        *schema
 	base          base
-	other         *schema  // the table of otherTable
-	inner         *op      // the query of commonTable and derivedTable
-	clauses       []clause // conditions on the rows of the schema
-	join          *join    // another table beside it
-	group         int      // the column of GroupBy, or -1
-	distinctOn    int      // the column of DistinctOn, which the order begins with, or -1
-	having        int      // COUNT(*) is at least that, 0 for no Having
-	setKind       string   // Union and so on, with arms
-	arms          [][]clause
+	other         *schema    // the table of otherTable
+	inner         *op        // the query of commonTable and derivedTable
+	clauses       []clause   // conditions on the rows of the schema
+	join          *join      // another table beside it
+	group         int        // the column of GroupBy, or -1
+	distinctOn    int        // the column of DistinctOn, which the order begins with, or -1
+	having        int        // COUNT(*) is at least that, 0 for no Having
+	arms          [][]clause // the other sides of a set operation
+	setKinds      []string   // how each of arms is added: Union and so on
 	distinct      bool
 	order         []orderTerm
 	limit, offset int // -1 for none
@@ -192,9 +192,9 @@ func (m modelOf[T]) rowsFrom(sess liteorm.Session, src *source) (query.Subquery,
 			b, text = b.Having("COUNT(*) >= ?", src.having), fmt.Sprintf("%s.Having(\"COUNT(*) >= ?\", %d)", text, src.having)
 		}
 	}
-	for _, arm := range src.arms {
+	for i, arm := range src.arms {
 		other, t := m.builder(sess, src.paging(), arm, false)
-		b, text = combine(b, other, src.setKind), text+"."+src.setKind+"("+t+")"
+		b, text = combine(b, other, src.setKinds[i]), text+"."+src.setKinds[i]+"("+t+")"
 	}
 	if src.distinct {
 		b, text = b.Distinct(), text+".Distinct()"
@@ -369,7 +369,7 @@ func (st *state) sourceRows(f *insertFrom) (rows []sourceRow, refused bool) {
 		}
 	}
 	if len(src.arms) > 0 {
-		e := st.setOperation(&op{schema: s, setKind: src.setKind, arms: src.arms, limit: -1, offset: -1}, own)
+		e := st.setOperation(&op{schema: s, setKinds: src.setKinds, arms: src.arms, limit: -1, offset: -1}, own)
 		if e.class != noError {
 			return nil, true
 		}
@@ -1004,12 +1004,8 @@ func (g *generator) source(target *schema) *source {
 	case 3:
 		src.group = -2 // aggregates over all the rows
 	case 4:
-		src.setKind = pickOne(g, "Union", "UnionAll", "Intersect", "Except")
-		for range 1 + g.IntN(2) {
-			src.arms = append(src.arms, g.few(s))
-		}
-		if src.setKind == "Intersect" || src.setKind == "Except" {
-			src.arms = src.arms[:1]
+		for range 1 + g.IntN(3) {
+			src.arms, src.setKinds = append(src.arms, g.few(s)), append(src.setKinds, g.setKind())
 		}
 	}
 	src.distinct = src.group == -1 && g.chance(20)
@@ -1450,7 +1446,9 @@ func (f *insertFrom) simpler(target *schema) []*insertFrom {
 		add(func(_ *insertFrom, src *source) { src.having = 0 })
 	}
 	for i, arm := range src.arms {
-		add(func(_ *insertFrom, src *source) { src.arms = without(f.src.arms, i) })
+		add(func(_ *insertFrom, src *source) {
+			src.arms, src.setKinds = without(f.src.arms, i), without(f.src.setKinds, i)
+		})
 		fewer(arm, func(_ *insertFrom, src *source, l []clause) { src.arms = slices.Clone(f.src.arms); src.arms[i] = l })
 	}
 	if src.distinct {

@@ -623,12 +623,8 @@ func (g *generator) op(depth int) *op {
 		o.stop = g.IntN(3)
 	case querySet:
 		view(2)
-		o.setKind = pickOne(g, "Union", "UnionAll", "Intersect", "Except")
-		for range 1 + g.IntN(2) {
-			o.arms = append(o.arms, g.clauses(s, g.IntN(3)))
-		}
-		if o.setKind == "Intersect" || o.setKind == "Except" {
-			o.arms = o.arms[:1]
+		for range 1 + g.IntN(3) {
+			o.arms, o.setKinds = append(o.arms, g.clauses(s, g.IntN(3))), append(o.setKinds, g.setKind())
 		}
 		o.distinct, o.counted = g.chance(40), g.chance(25)
 		paging(70)
@@ -657,3 +653,6 @@ func (g *generator) op(depth int) *op {
 func (c *cond) has(k condKind) bool {
 	return c.kind == k || slices.ContainsFunc(c.subs, func(s *cond) bool { return s.has(k) })
 }
+
+// setKind returns a set operation.
+func (g *generator) setKind() string { return pickOne(g, "Union", "UnionAll", "Intersect", "Except") }

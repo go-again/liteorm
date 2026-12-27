@@ -146,6 +146,73 @@ func TestDistinctCompound(t *testing.T) {
 	}
 }
 
+// TestCompoundOrder: every set operator applies to the result of those before it, whichever
+// the database would put first, also in a subquery.
+func TestCompoundOrder(t *testing.T) {
+	ctx := t.Context()
+	id := query.Col[int64]("id")
+	for _, b := range liveBackends(t) {
+		t.Run(string(b.id), func(t *testing.T) {
+			if !b.db.Dialect().Features().Has(dialect.FeatIntersectExcept) {
+				t.Skip("no INTERSECT")
+			}
+			dropTables(t, b.db, "cp_items")
+			t.Cleanup(func() { dropTables(t, b.db, "cp_items") })
+			execAll(t, b.db, "CREATE TABLE cp_items (id integer, score integer)", "INSERT INTO cp_items VALUES (1, 1), (2, 2), (3, 3), (4, 4)")
+			in := func(ids ...int64) *query.SelectBuilder[cpItem] {
+				return query.Select[cpItem](b.db).Project("id", "score").Filter(id.In(ids...))
+			}
+			for name, c := range map[string]struct {
+				q    func() *query.SelectBuilder[cpItem]
+				want []int64
+			}{
+				"union, intersect":  {func() *query.SelectBuilder[cpItem] { return in(1).Union(in(2)).Intersect(in(2, 3)) }, []int64{2}},
+				"except, intersect": {func() *query.SelectBuilder[cpItem] { return in(1, 2, 3).Except(in(2)).Intersect(in(3)) }, []int64{3}},
+				"two of them": {func() *query.SelectBuilder[cpItem] {
+					return in(1).Union(in(2)).Intersect(in(2)).Union(in(3)).Intersect(in(3, 4))
+				}, []int64{3}},
+				"intersect, union":          {func() *query.SelectBuilder[cpItem] { return in(1, 2).Intersect(in(2)).Union(in(4)) }, []int64{2, 4}},
+				"union, intersect distinct": {func() *query.SelectBuilder[cpItem] { return in(1, 2).UnionAll(in(2)).Intersect(in(2, 3)).Distinct() }, []int64{2}},
+			} {
+				read := func(how string, q *query.SelectBuilder[cpItem]) {
+					rows, err := q.OrderBy(query.Asc(id)).All(ctx)
+					var ids []int64
+					for _, r := range rows {
+						ids = append(ids, r.ID)
+					}
+					if err != nil || !slices.Equal(ids, c.want) {
+						t.Errorf("%s%s: %v, %v; want %v", name, how, ids, err, c.want)
+					}
+				}
+				all := func() *query.SelectBuilder[cpItem] { return query.Select[cpItem](b.db) }
+				read("", c.q())
+				read(", limited", c.q().Limit(5))
+				read(", a derived table", query.FromSubquery[cpItem](b.db, "d", c.q()))
+				read(", a common table expression", all().WithCTE("d", c.q()).From("d"))
+				read(", a condition", all().Filter(query.Exists(query.FromSubquery[cpItem](b.db, "d", c.q()).Project("1").Where("d.id = cp_items.id"))))
+				if n, err := c.q().Count(ctx); err != nil || n != int64(len(c.want)) {
+					t.Errorf("%s: Count = %d, %v; want %d", name, n, err, len(c.want))
+				}
+				if found, err := c.q().Exists(ctx); err != nil || !found {
+					t.Errorf("%s: Exists = %v, %v", name, found, err)
+				}
+			}
+			key := func(ids ...int64) *query.SelectBuilder[cpItem] {
+				return query.Select[cpItem](b.db).Project("id").Filter(id.In(ids...))
+			}
+			keys := key(1).Union(key(2)).Intersect(key(2, 3))
+			got, err := query.Pluck(ctx, query.Select[cpItem](b.db).Filter(id.InQuery(keys)), id)
+			if err != nil || !slices.Equal(got, []int64{2}) {
+				t.Errorf("InQuery = %v, %v; want [2]", got, err)
+			}
+			got, err = query.Pluck(ctx, query.Select[cpItem](b.db).Filter(id.NotInQuery(keys)).OrderBy(query.Asc(id)), id)
+			if err != nil || !slices.Equal(got, []int64{1, 3, 4}) {
+				t.Errorf("NotInQuery = %v, %v; want [1 3 4]", got, err)
+			}
+		})
+	}
+}
+
 // TestNestedCTE: a common table expression of a derived table, or of another common table
 // expression, is part of the statement around it.
 func TestNestedCTE(t *testing.T) {

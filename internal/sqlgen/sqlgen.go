@@ -10,7 +10,9 @@ import (
 	"bytes"
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
+	"strings"
 
 	"liteorm.org/dialect"
 	"liteorm.org/internal/typedarg"
@@ -209,17 +211,22 @@ func (s Select) anyRecursive() bool {
 // leading WITH. It is reused to render CTE bodies and derived-table subqueries
 // inline, so their placeholders flow through the same global counter n. A lock on
 // a compound is rendered on each arm: written after the last one it would lock
-// that arm's rows only.
+// that arm's rows only. Every operator applies to the result of those before it.
 func (s Select) appendSelect(b []byte, args []any, d dialect.Dialect, n *int) ([]byte, []any) {
 	if len(s.Union) == 0 {
 		b, args = s.appendCore(b, args, d, n, s.Lock)
 		return appendLock(s.appendTail(b, d), d, s.Lock), args
 	}
+	groups := s.intersected(d)
+	b = append(b, strings.Repeat("(", len(groups))...)
 	b, args = s.appendArm(b, args, d, n, s.Lock)
-	for _, u := range s.Union {
+	for i, u := range s.Union {
 		op := u.Op
 		if op == "" {
 			op = SetUnion
+		}
+		if slices.Contains(groups, i) {
+			b = append(b, ')')
 		}
 		b = append(b, ' ')
 		b = append(b, op...)
@@ -230,6 +237,24 @@ func (s Select) appendSelect(b []byte, args []any, d dialect.Dialect, n *int) ([
 		b, args = u.Select.appendArm(b, args, d, n, s.Lock)
 	}
 	return s.appendTail(b, d), args
+}
+
+// intersected returns the places in s.Union of each INTERSECT that needs what is before it in
+// parentheses to apply to all of that.
+func (s Select) intersected(d dialect.Dialect) (at []int) {
+	if !d.Features().Has(dialect.FeatIntersectBindsTighter) {
+		return nil
+	}
+	looser := false // since the last parenthesis
+	for i, u := range s.Union {
+		switch {
+		case u.Op != SetIntersect:
+			looser = true
+		case looser:
+			at, looser = append(at, i), false
+		}
+	}
+	return at
 }
 
 // appendArm renders s as one arm of a compound select, taking lock when it is

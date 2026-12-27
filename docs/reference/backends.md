@@ -98,6 +98,7 @@ Each dialect advertises optional capabilities as feature flags the query builder
 | A row lock that lets others refer to the row, `FOR NO KEY UPDATE` (`ForNoKeyUpdate` is `ForUpdate` elsewhere) | `FeatNoKeyUpdate` | — | yes | — | — |
 | `DISTINCT ON` | `FeatDistinctOn` | — | yes | — | — |
 | `INTERSECT` / `EXCEPT` | `FeatIntersectExcept` | yes | yes | — | yes |
+| `INTERSECT` applies before an earlier `UNION` or `EXCEPT` (the builder adds parentheses, so a chain goes from left to right) | `FeatIntersectBindsTighter` | — | yes | — | yes |
 | `LATERAL` join | `FeatLateral` | — | yes | — | — |
 | `FULL JOIN` (`FullJoin`, `query.FullJoin`) | `FeatFullJoin` | yes | yes | — | yes |
 | `UPDATE … FROM` | `FeatUpdateFrom` | yes | yes | — | yes |

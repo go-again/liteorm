@@ -627,23 +627,30 @@ func (st *state) group(o *op, all []row) expectation {
 }
 
 func (st *state) setOperation(o *op, all []row) expectation {
-	if (o.setKind == "Intersect" || o.setKind == "Except") && !st.traits.features.Has(dialect.FeatIntersectExcept) {
+	if (slices.Contains(o.setKinds, "Intersect") || slices.Contains(o.setKinds, "Except")) && !st.traits.features.Has(dialect.FeatIntersectExcept) {
 		return fail(errRefused)
 	}
 	has := func(rows []row, r row) bool {
 		return slices.ContainsFunc(rows, func(x row) bool { return sameRow(x, r) })
 	}
-	for _, arm := range o.arms {
+	once := func(rows []row) (out []row) {
+		for _, r := range rows {
+			if !has(out, r) {
+				out = append(out, r)
+			}
+		}
+		return out
+	}
+	for i, arm := range o.arms { // each applies to the result of those before
 		other := st.pick(o.schema, st.matching(o, arm, false))
-		switch o.setKind {
+		if o.setKinds[i] != "UnionAll" {
+			all = once(all)
+		}
+		switch o.setKinds[i] {
 		case "UnionAll":
 			all = append(all, other...)
 		case "Union":
-			for _, r := range other {
-				if !has(all, r) {
-					all = append(all, r)
-				}
-			}
+			all = once(append(all, other...))
 		case "Intersect":
 			all = slices.DeleteFunc(all, func(r row) bool { return !has(other, r) })
 		case "Except":
@@ -651,13 +658,7 @@ func (st *state) setOperation(o *op, all []row) expectation {
 		}
 	}
 	if o.distinct {
-		var once []row
-		for _, r := range all {
-			if !has(once, r) {
-				once = append(once, r)
-			}
-		}
-		all = once
+		all = once(all)
 	}
 	if o.counted {
 		return expectation{outcome: outcome{n: int64(len(all))}}

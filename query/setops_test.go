@@ -205,6 +205,37 @@ func TestScalarAggRejectsGrouping(t *testing.T) {
 	}
 }
 
+// TestCompoundOrder: every set operator applies to the result of those before it, for which a
+// dialect whose INTERSECT binds tighter needs parentheses.
+func TestCompoundOrder(t *testing.T) {
+	arm := func(d dialect.Dialect, name string) *SelectBuilder[tuser] {
+		return Select[tuser](mockSession{d: d}).Project(name)
+	}
+	for _, d := range []dialect.Dialect{sqlgen.Postgres, sqlgen.MSSQL, sqlgen.SQLite} {
+		on := func(name string) *SelectBuilder[tuser] { return arm(d, name) }
+		for _, c := range []struct {
+			b    *SelectBuilder[tuser]
+			want string
+		}{
+			{on("a").Union(on("b")).Intersect(on("c")), "(a UNION b) INTERSECT c"},
+			{on("a").Except(on("b")).Intersect(on("c")).Intersect(on("d")), "(a EXCEPT b) INTERSECT c INTERSECT d"},
+			{on("a").UnionAll(on("b")).Intersect(on("c")).Except(on("d")).Intersect(on("e")), "((a UNION ALL b) INTERSECT c EXCEPT d) INTERSECT e"},
+			{on("a").Intersect(on("b")).Intersect(on("c")).Union(on("d")), "a INTERSECT b INTERSECT c UNION d"},
+			{on("a").Union(on("b")).Except(on("c")), "a UNION b EXCEPT c"},
+		} {
+			q, _, err := c.b.buildSQL()
+			q = strings.ReplaceAll(strings.ReplaceAll(q, "SELECT ", ""), " FROM "+string(d.QuoteIdent(nil, "users")), "")
+			want := c.want
+			if d == sqlgen.SQLite {
+				want = strings.NewReplacer("(", "", ")", "").Replace(want)
+			}
+			if err != nil || q != want {
+				t.Errorf("%s: got %s, %v; want %s", d.Name(), q, err, want)
+			}
+		}
+	}
+}
+
 // TestDistinctCompound: a Distinct on a set operation is that of all its rows, before or after
 // the arms, and so is DistinctOn; one of a further arm stays there.
 func TestDistinctCompound(t *testing.T) {
@@ -223,7 +254,7 @@ func TestDistinctCompound(t *testing.T) {
 		{pg(1).UnionAll(pg(2).Distinct()), a + ` UNION ALL SELECT DISTINCT id FROM "users" WHERE age = $2`},
 		{pg(1).UnionAll(pg(2)).Except(pg(3)).Distinct(), a + " UNION ALL " + b + " EXCEPT " + c},
 		{pg(1).ExceptAll(pg(2)).Distinct().Limit(2), `SELECT DISTINCT * FROM (` + a + " EXCEPT ALL " + b + `) AS "users" LIMIT 2`},
-		{pg(1).UnionAll(pg(2)).Intersect(pg(3)).Distinct(), `SELECT DISTINCT * FROM (` + a + " UNION ALL " + b + " INTERSECT " + c + `) AS "users"`},
+		{pg(1).UnionAll(pg(2)).IntersectAll(pg(3)).Distinct(), "(" + a + " UNION ALL " + b + ") INTERSECT " + c},
 		{pg(1).UnionAll(pg(2)).DistinctOn(id.Expr()).OrderBy(Asc(id)), `SELECT DISTINCT ON ("id") * FROM (` + a + " UNION ALL " + b + `) AS "users" ORDER BY "id" ASC`},
 		{my(1).UnionAll(my(2)).Distinct().ForUpdate(), "(SELECT id FROM `users` WHERE age = ? FOR UPDATE) UNION (SELECT id FROM `users` WHERE age = ? FOR UPDATE)"},
 	} {

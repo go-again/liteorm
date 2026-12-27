@@ -521,7 +521,7 @@ func (postgresDialect) Name() string { return "postgres" }
 func (d postgresDialect) Features() dialect.Feature {
 	f := dialect.FeatReturning | dialect.FeatInsertOnConflict | dialect.FeatCTE |
 		dialect.FeatJSON | dialect.FeatJSONB | dialect.FeatArray | dialect.FeatIdentity |
-		dialect.FeatRowLocking | dialect.FeatDistinctOn | dialect.FeatIntersectExcept |
+		dialect.FeatRowLocking | dialect.FeatDistinctOn | dialect.FeatIntersectExcept | dialect.FeatIntersectBindsTighter |
 		dialect.FeatLateral | dialect.FeatUpdateFrom | dialect.FeatTransactionalDDL |
 		dialect.FeatCreateTableIfNotExists | dialect.FeatFunctionalIndex | dialect.FeatPartialIndex |
 		dialect.FeatRecursiveKeyword | dialect.FeatJSONPath | dialect.FeatAlterUniqueConstraint |
@@ -951,7 +951,7 @@ type mssqlDialect struct{}
 func (mssqlDialect) Name() string { return "mssql" }
 func (mssqlDialect) Features() dialect.Feature {
 	return dialect.FeatOutput | dialect.FeatReturningOld | dialect.FeatMerge | dialect.FeatOffsetFetch |
-		dialect.FeatIdentity | dialect.FeatIntersectExcept | dialect.FeatCTE |
+		dialect.FeatIdentity | dialect.FeatIntersectExcept | dialect.FeatIntersectBindsTighter | dialect.FeatCTE |
 		dialect.FeatUpdateFrom | dialect.FeatTransactionalDDL | dialect.FeatPartialIndex |
 		dialect.FeatDropIndexOnTable | dialect.FeatAlterUniqueConstraint | dialect.FeatCaseInsensitiveTableNames |
 		dialect.FeatSnapshotIsolation | dialect.FeatFullJoin | dialect.FeatInsertDefaultValues |
