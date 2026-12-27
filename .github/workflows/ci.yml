@@ -228,6 +228,15 @@ jobs:
         run: cd dialect/postgres && go test -race -count=1 -timeout 5m ./...
       - name: live conformance
         run: cd conformance && go test -count=1 -timeout 12m ./...
+      # pgx sends arguments another way in this mode, which some programs use behind a
+      # connection pooler.
+      - name: live conformance (Postgres, query mode exec)
+        env:
+          LITEORM_PG_DSN: postgres://postgres:pw@localhost:5432/liteorm?sslmode=disable&default_query_exec_mode=exec
+          LITEORM_MYSQL_DSN: ''
+          LITEORM_MARIADB_DSN: ''
+          LITEORM_MSSQL_DSN: ''
+        run: cd conformance && go test -count=1 -timeout 12m ./...
       - name: orm suite (Postgres)
         run: cd conformance && LITEORM_DIALECT=postgres go test -count=1 -timeout 10m ./ormsuite/
       - name: orm suite (MySQL)
