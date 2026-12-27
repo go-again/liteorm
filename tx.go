@@ -40,6 +40,74 @@ func (notBegunHereError) Error() string {
 
 func (notBegunHereError) Is(target error) bool { return target == ErrManagedTransaction }
 
+// beginTx starts a transaction with start, under the observers and the statement log.
+func (h *handle) beginTx(ctx context.Context, savepoint bool, start func(context.Context) (BackendTx, error)) (*Tx, error) {
+	if !h.active(ctx) {
+		tx, err := start(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return &Tx{handle: *h, tx: tx, savepoint: savepoint}, nil
+	}
+	name := sqlBegin
+	if savepoint {
+		name = sqlSavepoint
+	}
+	derived, ev := h.begin(ctx, OpBegin, name, nil)
+	tx, err := start(transactionContext(ctx, derived))
+	seen := false
+	defer func() {
+		if !seen && err == nil { // an observer panicked, and nobody gets tx
+			_ = tx.Rollback(context.WithoutCancel(ctx))
+		}
+	}()
+	h.end(derived, ev, err, -1)
+	seen = true
+	if err != nil {
+		return nil, err
+	}
+	return &Tx{handle: *h, tx: tx, savepoint: savepoint}, nil
+}
+
+// finish ends t with end, its Commit or Rollback as op says, under the observers and the
+// statement log.
+func (t *Tx) finish(ctx context.Context, op QueryOp, end func(context.Context) error) error {
+	if t.over || !t.active(ctx) {
+		return t.ended(end(ctx))
+	}
+	name := sqlCommit
+	switch {
+	case op == OpCommit && t.savepoint:
+		name = sqlReleaseSavepoint
+	case op == OpRollback && t.savepoint:
+		name = sqlRollbackSavepoint
+	case op == OpRollback:
+		name = sqlRollback
+	}
+	seen := false
+	defer func() {
+		if !seen && !t.over { // an observer panicked, which must not leave t open
+			_ = t.ended(t.tx.Rollback(context.WithoutCancel(ctx)))
+		}
+	}()
+	derived, ev := t.begin(ctx, op, name, nil)
+	err := t.ended(end(derived))
+	reported := err
+	if op == OpRollback && errors.Is(err, sql.ErrTxDone) && !errors.Is(err, ErrTransactionLost) {
+		reported = nil // its context ended first, and the backend has rolled it back
+	}
+	t.end(derived, ev, reported, -1)
+	seen = true
+	return err
+}
+
+// ended records that t was committed or rolled back with the result err, which it returns.
+// Only a savepoint whose statement failed is still open.
+func (t *Tx) ended(err error) error {
+	t.over = err == nil || !t.savepoint
+	return err
+}
+
 // WrapTx returns tx, a transaction of db's backend that other code began and will end, as
 // one of db: its statements are run, logged, observed and scanned as those of db are. Use
 // the WrapTx function of the backend's package, which takes the driver's transaction and
@@ -158,7 +226,7 @@ func TransactionValue[R any](ctx context.Context, db Transactor, fn func(tx *Tx)
 		}
 	}()
 	v, err := fn(tx)
-	returned = true
+	returned = true // an observer that panics from here on leaves no transaction open: see finish
 	if err == nil && managed.refused {
 		err = ErrManagedTransaction
 	}

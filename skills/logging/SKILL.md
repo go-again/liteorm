@@ -37,7 +37,7 @@ db, _ := sqlite.Open(ctx, "app.db", liteorm.WithLogger(
 	slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelDebug}))))
 ```
 
-Events: message `liteorm.query` / `liteorm.exec`; attributes `sql`, `args`, `dur`, `rows`, `caller`, `err` (exported as `liteorm.MsgQuery`, `liteorm.AttrSQL`, … for custom handlers).
+Events: message `liteorm.query` / `liteorm.exec`, and `liteorm.begin` / `liteorm.commit` / `liteorm.rollback` for the steps of a transaction or savepoint; attributes `sql`, `args`, `dur`, `rows`, `caller`, `err` (exported as `liteorm.MsgQuery`, `liteorm.AttrSQL`, … for custom handlers).
 
 ## On / off / redact
 
@@ -48,7 +48,7 @@ Events: message `liteorm.query` / `liteorm.exec`; attributes `sql`, `args`, `dur
 | Toggle by env | `if os.Getenv("APP_DEBUG") != "" { lg = slog.New(devlog.NewHandler(os.Stderr, nil)) }` |
 | Hide arg values (secrets) | add `liteorm.WithLogArgs(false)` (logs arg count only) |
 
-Large bind values are bounded automatically: a `string` over 256 bytes truncates to a preview and a `[]byte` over 256 bytes logs as a `<N bytes>` summary, so a multi-megabyte blob/text is never dumped (an over-cap `[]byte` arrives as that summary string, so a custom handler shouldn't assume blob args stay `[]byte`). `orm.LOB` content never appears (it binds an id, not bytes). A `sqlite.PinNative`-ned connection inherits the DB's logger and `WithLogArgs`. Not logged (no bind values, below the session layer): savepoint control (`SAVEPOINT`/`RELEASE`/`ROLLBACK TO`) and Postgres `LISTEN`/`UNLISTEN`/`CopyFrom`.
+Large bind values are bounded automatically: a `string` over 256 bytes truncates to a preview and a `[]byte` over 256 bytes logs as a `<N bytes>` summary, so a multi-megabyte blob/text is never dumped (an over-cap `[]byte` arrives as that summary string, so a custom handler shouldn't assume blob args stay `[]byte`). `orm.LOB` content never appears (it binds an id, not bytes). A `sqlite.PinNative`-ned connection inherits the DB's logger and `WithLogArgs`. Not logged (no bind values, below the session layer): the rollback a backend does by itself when a transaction's context ends, and Postgres `LISTEN`/`UNLISTEN`/`CopyFrom`.
 
 ## Pitfalls
 

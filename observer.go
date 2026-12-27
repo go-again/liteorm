@@ -21,39 +21,75 @@ const (
 	// OpExec is a statement run through Exec: an INSERT, UPDATE, DELETE,
 	// or DDL statement.
 	OpExec
+	// OpBegin is the start of a transaction, or of a nested one (a savepoint).
+	OpBegin
+	// OpCommit is the commit of a transaction, or the release of a savepoint.
+	OpCommit
+	// OpRollback is the rollback of a transaction, or to a savepoint.
+	OpRollback
 )
 
-// String returns "query" or "exec", a low-cardinality label for metrics and
-// span names.
+// String returns "query", "exec", "begin", "commit" or "rollback", a
+// low-cardinality label for metrics and span names.
 func (op QueryOp) String() string {
 	switch op {
 	case OpQuery:
 		return "query"
 	case OpExec:
 		return "exec"
+	case OpBegin:
+		return "begin"
+	case OpCommit:
+		return "commit"
+	case OpRollback:
+		return "rollback"
 	}
 	return "QueryOp(" + strconv.Itoa(int(op)) + ")"
 }
 
-// Message returns the slog message the statement log uses for op: MsgQuery or
-// MsgExec.
+// Message returns the slog message the statement log uses for op: MsgQuery,
+// MsgExec, MsgBegin, MsgCommit or MsgRollback.
 func (op QueryOp) Message() string {
 	switch op {
 	case OpQuery:
 		return MsgQuery
 	case OpExec:
 		return MsgExec
+	case OpBegin:
+		return MsgBegin
+	case OpCommit:
+		return MsgCommit
+	case OpRollback:
+		return MsgRollback
 	}
 	return "liteorm." + op.String()
 }
 
-// QueryEvent describes one executed statement, handed to an Observer around its
-// execution. The same event value is passed to BeforeQuery and AfterQuery, so an
+// The SQL of the events that begin and end a transaction. It names the step the
+// same way on every backend; the statement a driver sends for it can differ.
+const (
+	sqlBegin             = "BEGIN"
+	sqlCommit            = "COMMIT"
+	sqlRollback          = "ROLLBACK"
+	sqlSavepoint         = "SAVEPOINT"
+	sqlReleaseSavepoint  = "RELEASE SAVEPOINT"
+	sqlRollbackSavepoint = "ROLLBACK TO SAVEPOINT"
+)
+
+// QueryEvent describes one executed statement, or one step that begins or ends a
+// transaction, handed to an Observer around its execution. The same event value is passed to BeforeQuery and AfterQuery, so an
 // observer can stash state on the context in BeforeQuery and read the completed
 // Duration / Rows / Err in AfterQuery. Op is OpQuery for a query (SELECT or a
 // RETURNING write read back) or OpExec for a statement (INSERT/UPDATE/DELETE/DDL).
+//
+// OpBegin, OpCommit and OpRollback are the steps of a transaction. Their SQL is BEGIN,
+// COMMIT or ROLLBACK, and for a nested transaction SAVEPOINT, RELEASE SAVEPOINT or
+// ROLLBACK TO SAVEPOINT, on every backend, whatever its driver sends. A Commit or
+// Rollback of a transaction that is over, such as a deferred Rollback after the Commit,
+// is no event. Neither is the rollback of a transaction whose context has ended, which
+// the backend does by itself; a Rollback called after that is an event without an error.
 type QueryEvent struct {
-	Op  QueryOp // OpQuery or OpExec
+	Op  QueryOp // the kind of statement
 	SQL string  // the SQL text, with the dialect's placeholders
 	// Args is the bind arguments, always the real values — WithLogArgs(false)
 	// redacts arguments in the statement LOG only, not here. An observer that
@@ -65,7 +101,7 @@ type QueryEvent struct {
 	Args     []any
 	Start    time.Time     // when execution began
 	Duration time.Duration // how long it took, for a query up to its first row (set before AfterQuery)
-	Rows     int64         // rows affected for an Exec; -1 for a query
+	Rows     int64         // rows affected for an Exec; -1 for any other Op
 	Err      error         // the execution error, if any, but not one met after a query's first row (set before AfterQuery)
 }
 
@@ -81,7 +117,8 @@ type QueryEvent struct {
 // covers the statement up to AfterQuery, so AfterQuery may cancel it. For a query
 // AfterQuery runs once the first row is there: the other rows are read after that,
 // under the context the caller passed, and see the derived context's values but
-// not its cancellation.
+// not its cancellation. A transaction goes on after its BEGIN in the same way, under
+// the context the caller passed, whose end alone stops the BEGIN too.
 //
 // Register observers with WithObserver. They fire for statements on a *DB, on
 // any transaction started from it, and on any handle pinned to one of its
@@ -191,10 +228,20 @@ func statementContext(caller, derived context.Context) (ctx context.Context, rel
 	}
 }
 
-// queryContext is a query's context when an observer derived a cancelable one:
-// it carries the derived context's values over a cancellation of its own.
+// transactionContext returns the context a transaction begins with, given the
+// caller's context and the one the observers derived from it: the transaction lasts
+// as long as the caller's, and carries the derived one's values.
+func transactionContext(caller, derived context.Context) context.Context {
+	if derived.Done() == caller.Done() {
+		return derived
+	}
+	return &queryContext{Context: caller, caller: caller, derived: derived}
+}
+
+// queryContext is the context of a query or a transaction when an observer derived a
+// cancelable one: it carries the derived context's values over another cancellation.
 type queryContext struct {
-	context.Context // a child of caller, canceled too when derived ends before release
+	context.Context // whose end is this one's: caller, or for a query a child of it, canceled too when derived ends before release
 	caller, derived context.Context
 }
 

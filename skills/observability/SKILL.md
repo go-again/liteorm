@@ -5,7 +5,7 @@ description: Use when instrumenting liteorm with metrics, tracing, or audit arou
 
 # Observability (metrics / tracing / audit)
 
-liteorm invokes an **observer** around every statement, on a `*liteorm.DB` and on any transaction started from it. Its own slog statement logging rides the same event, so an observer sees exactly what the logger sees: the SQL, bind args, elapsed time, rows affected, and error. This is the hook for Prometheus metrics, OpenTelemetry traces, or an audit sink.
+liteorm invokes an **observer** around every statement and every begin, commit and rollback, on a `*liteorm.DB` and on any transaction started from it. Its own slog statement logging rides the same event, so an observer sees exactly what the logger sees: the SQL, bind args, elapsed time, rows affected, and error. This is the hook for Prometheus metrics, OpenTelemetry traces, or an audit sink.
 
 ```go
 type Observer interface {
@@ -20,11 +20,13 @@ type Observer interface {
 db, _ := sqlite.Open(ctx, "app.db", liteorm.WithObserver(metrics, tracing))
 ```
 
-`WithObserver(o ...Observer)` works with every backend's `Open`. `QueryEvent` carries `Op`, a `liteorm.QueryOp` (`liteorm.OpQuery` for a SELECT / RETURNING read-back, `liteorm.OpExec` for INSERT/UPDATE/DELETE/DDL; `String()` gives `query` / `exec`, `Message()` the slog message), `SQL`, `Args`, `Start`, `Duration`, `Rows` (rows-affected for an exec; `-1` for a query), and `Err`. A query's `Duration` ends at its first row, and `Err` holds an error met up to then; one met while reading later rows goes to the caller only.
+`WithObserver(o ...Observer)` works with every backend's `Open`. `QueryEvent` carries `Op`, a `liteorm.QueryOp` (`liteorm.OpQuery` for a SELECT / RETURNING read-back, `liteorm.OpExec` for INSERT/UPDATE/DELETE/DDL, `liteorm.OpBegin` / `OpCommit` / `OpRollback` for the steps of a transaction; `String()` gives `query` / `exec` / `begin` / `commit` / `rollback`, `Message()` the slog message), `SQL`, `Args`, `Start`, `Duration`, `Rows` (rows-affected for an exec; `-1` for anything else), and `Err`. A query's `Duration` ends at its first row, and `Err` holds an error met up to then; one met while reading later rows goes to the caller only.
+
+The `SQL` of a transaction's steps is `BEGIN`, `COMMIT`, `ROLLBACK`, and `SAVEPOINT`, `RELEASE SAVEPOINT`, `ROLLBACK TO SAVEPOINT` for a nested one, the same on every database. A deferred `Rollback` after a `Commit` is no event. An observer that counts statements should count `OpQuery` and `OpExec` only.
 
 ## Metrics (do the work in AfterQuery)
 
-`BeforeQuery` returns `ctx` unchanged; count and time in `AfterQuery`. Label by `ev.Op.String()` only — it's one of two constants, so low-cardinality.
+`BeforeQuery` returns `ctx` unchanged; count and time in `AfterQuery`. Label by `ev.Op.String()` only — it's one of five constants, so low-cardinality.
 
 ```go
 func (m metrics) BeforeQuery(ctx context.Context, _ *liteorm.QueryEvent) context.Context { return ctx }

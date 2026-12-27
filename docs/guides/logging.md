@@ -64,7 +64,7 @@ db, _ := sqlite.Open(ctx, "app.db", liteorm.WithLogger(jsonLog))
 
 The structured `caller` is the absolute path (unambiguous for machine consumption); the colored handler is the one that shortens it for humans.
 
-The event uses the message strings `liteorm.query` / `liteorm.exec` and the attribute keys `sql`, `args`, `dur`, `rows`, `caller`, `err` — all exported as constants (`liteorm.MsgQuery`, `liteorm.AttrSQL`, …) so a custom slog handler can match and format them. An observer event's `Op.Message()` returns the matching message string.
+The event uses the message strings `liteorm.query` / `liteorm.exec`, and `liteorm.begin` / `liteorm.commit` / `liteorm.rollback` for the steps of a transaction, and the attribute keys `sql`, `args`, `dur`, `rows`, `caller`, `err` — all exported as constants (`liteorm.MsgQuery`, `liteorm.AttrSQL`, …) so a custom slog handler can match and format them. An observer event's `Op.Message()` returns the matching message string.
 
 ## Turning logging on and off
 
@@ -99,6 +99,6 @@ Large bind values are bounded automatically: a `string` over 256 bytes is trunca
 
 ## What gets logged
 
-Statements run through a `liteorm.Session` (a `*DB` or a transaction) are logged — that covers both the `query` and `orm` front-ends and raw `Exec`/`Query`/`query.Raw`, including statements inside a transaction. A connection pinned with `sqlite.PinNative` (for SESSION/changeset capture) inherits the database's logger and `WithLogArgs` setting, so its statements log identically.
+Statements run through a `liteorm.Session` (a `*DB` or a transaction) are logged — that covers both the `query` and `orm` front-ends and raw `Exec`/`Query`/`query.Raw`, including statements inside a transaction. So is each begin, commit and rollback, with the time it took: `BEGIN`, `COMMIT` and `ROLLBACK`, or `SAVEPOINT`, `RELEASE SAVEPOINT` and `ROLLBACK TO SAVEPOINT` for a nested transaction (see [observability](observability.md#transactions)). A connection pinned with `sqlite.PinNative` (for SESSION/changeset capture) inherits the database's logger and `WithLogArgs` setting, so its statements log identically.
 
-What is *not* logged: statements that run below the session layer — savepoint control around a nested transaction (`SAVEPOINT` / `RELEASE` / `ROLLBACK TO`) and, on Postgres, `LISTEN`/`UNLISTEN` and the `CopyFrom` bulk path. These carry no bind values, so the cap and redaction never apply to them. Runnable demonstration: [`examples/logging`](../../examples/logging).
+What is *not* logged: statements that run below the session layer, which are the rollback a backend does by itself when the context of a transaction ends and, on Postgres, `LISTEN`/`UNLISTEN` and the `CopyFrom` bulk path. These carry no bind values, so the cap and redaction never apply to them. Runnable demonstration: [`examples/logging`](../../examples/logging).

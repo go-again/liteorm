@@ -104,7 +104,7 @@ func WithLogger(l *slog.Logger) Option {
 func WithLogArgs(v bool) Option { return func(db *DB) { db.logArgs = v } }
 
 // WithObserver registers observers invoked around every statement on the DB, on
-// any transaction started from it, and on any handle pinned to one of its
+// any transaction started from it, around its BEGIN and COMMIT or ROLLBACK, and on any handle pinned to one of its
 // connections — the seam for tracing, metrics, or audit.
 // Observers run independently of statement logging (no log level gates them).
 // Multiple WithObserver options accumulate, in registration order. Note an
@@ -209,11 +209,7 @@ func (db *DB) BeginTx(ctx context.Context, opts TxOptions) (*Tx, error) {
 	if !ok {
 		return nil, ErrNoTransactions
 	}
-	tx, err := b.BeginTx(ctx, opts)
-	if err != nil {
-		return nil, err
-	}
-	return &Tx{handle: db.handle, tx: tx}, nil
+	return db.beginTx(ctx, false, func(ctx context.Context) (BackendTx, error) { return b.BeginTx(ctx, opts) })
 }
 
 // Stats returns connection-pool statistics if the backend exposes them (a
@@ -258,7 +254,9 @@ type Tx struct {
 	tx BackendTx
 	// managed marks the transaction Transaction passes to its callback, which
 	// the callback must not end itself; nil otherwise.
-	managed *managedTx
+	managed   *managedTx
+	savepoint bool // a nested transaction
+	over      bool // it has ended, so ending it again is no event
 }
 
 // Dialect returns the transaction's dialect.
@@ -290,11 +288,7 @@ func (t *Tx) Querier() Querier { return t.tx }
 
 // Begin opens a nested transaction (a savepoint), uniform across backends.
 func (t *Tx) Begin(ctx context.Context) (*Tx, error) {
-	inner, err := t.tx.Begin(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return &Tx{handle: t.handle, tx: inner}, nil
+	return t.beginTx(ctx, true, t.tx.Begin)
 }
 
 // BeginTx opens a nested transaction as Begin does. A savepoint runs with the
@@ -314,7 +308,7 @@ func (t *Tx) Commit(ctx context.Context) error {
 	if t.managed != nil {
 		return t.managed.refuse()
 	}
-	return t.tx.Commit(ctx)
+	return t.finish(ctx, OpCommit, t.tx.Commit)
 }
 
 // Rollback rolls back the transaction (or to the savepoint). On the transaction that
@@ -324,7 +318,7 @@ func (t *Tx) Rollback(ctx context.Context) error {
 	if t.managed != nil {
 		return t.managed.refuse()
 	}
-	return t.tx.Rollback(ctx)
+	return t.finish(ctx, OpRollback, t.tx.Rollback)
 }
 
 // Compile-time checks that the handles satisfy Session.

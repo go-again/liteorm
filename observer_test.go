@@ -151,7 +151,7 @@ func TestObserver_InsideTransaction(t *testing.T) {
 	if _, err := tx.Exec(context.Background(), "INSERT INTO t VALUES (1)"); err != nil {
 		t.Fatal(err)
 	}
-	if len(o.aftr) != 1 || o.aftr[0].Rows != 2 {
+	if len(o.aftr) != 2 || o.aftr[1].Op != OpExec || o.aftr[1].Rows != 2 {
 		t.Fatalf("observer did not fire for a tx statement: %+v", o.aftr)
 	}
 }
@@ -205,6 +205,9 @@ func TestQueryOp_StringAndMessage(t *testing.T) {
 	}{
 		{OpQuery, "query", MsgQuery},
 		{OpExec, "exec", MsgExec},
+		{OpBegin, "begin", MsgBegin},
+		{OpCommit, "commit", MsgCommit},
+		{OpRollback, "rollback", MsgRollback},
 		{QueryOp(99), "QueryOp(99)", "liteorm.QueryOp(99)"},
 	}
 	for _, c := range cases {

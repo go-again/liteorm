@@ -141,13 +141,14 @@ func (h *handler) writeAttrs(b *strings.Builder, c colors, extra []slog.Attr) {
 }
 
 func (h *handler) Handle(_ context.Context, r slog.Record) error {
-	if r.Message == liteorm.MsgQuery || r.Message == liteorm.MsgExec {
+	switch r.Message {
+	case liteorm.MsgQuery, liteorm.MsgExec, liteorm.MsgBegin, liteorm.MsgCommit, liteorm.MsgRollback:
 		return h.writeLine(h.statementLine(r))
 	}
 	return h.writeLine(h.plainLine(r))
 }
 
-// statement is one liteorm.query or liteorm.exec event, read from its record.
+// statement is one event of the statement log, read from its record.
 type statement struct {
 	sql, caller, err string
 	dur              time.Duration

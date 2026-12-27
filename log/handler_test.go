@@ -139,6 +139,25 @@ func TestExecLineShowsRowsAndError(t *testing.T) {
 	}
 }
 
+// TestTransactionLines: the steps of a transaction are written as statements are.
+func TestTransactionLines(t *testing.T) {
+	for msg, sql := range map[string]string{
+		liteorm.MsgBegin:    "BEGIN",
+		liteorm.MsgCommit:   "COMMIT",
+		liteorm.MsgRollback: "ROLLBACK",
+	} {
+		var buf bytes.Buffer
+		_ = NewHandler(&buf, &Options{NoColor: true}).Handle(context.Background(), record(msg,
+			slog.String(liteorm.AttrSQL, sql),
+			slog.Duration(liteorm.AttrDuration, time.Millisecond),
+			slog.Any(liteorm.AttrArgs, []any(nil)),
+		))
+		if out := buf.String(); !strings.HasSuffix(out, "[liteorm] 1.00ms  "+sql+"\n") {
+			t.Errorf("%s line = %q", msg, out)
+		}
+	}
+}
+
 func TestColorEnabled(t *testing.T) {
 	unsetNoColor(t)
 	var buf bytes.Buffer

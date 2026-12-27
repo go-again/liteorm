@@ -12,9 +12,9 @@ import (
 	"unicode/utf8"
 )
 
-// Statement logging. liteorm logs every executed SQL statement through the
-// configured *slog.Logger at debug level, so logging is off unless the logger is
-// enabled for slog.LevelDebug. Each event carries the SQL, the bind args (or
+// Statement logging. liteorm logs every executed SQL statement, and every begin,
+// commit and rollback of a transaction, through the configured *slog.Logger at
+// debug level, so logging is off unless the logger is enabled for slog.LevelDebug. Each event carries the SQL, the bind args (or
 // their count), the elapsed time, rows affected (for Exec), the originating Go
 // source location, and the error if any — enough to trace any statement back to
 // the line of Go that issued it. Pair it with the colored/plain handler in
@@ -27,6 +27,10 @@ import (
 const (
 	MsgQuery = "liteorm.query" // a Query (SELECT / RETURNING) event
 	MsgExec  = "liteorm.exec"  // an Exec (INSERT/UPDATE/DELETE/DDL) event
+
+	MsgBegin    = "liteorm.begin"    // the start of a transaction or savepoint
+	MsgCommit   = "liteorm.commit"   // the commit of a transaction or release of a savepoint
+	MsgRollback = "liteorm.rollback" // the rollback of a transaction or to a savepoint
 
 	AttrSQL      = "sql"    // the SQL text, with the dialect's placeholders
 	AttrArgs     = "args"   // the bind args ([]any) or, when redacted, their count (int)

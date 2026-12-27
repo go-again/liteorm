@@ -79,9 +79,10 @@ func (c *statementCounter) BeforeQuery(ctx context.Context, _ *liteorm.QueryEven
 }
 
 func (c *statementCounter) AfterQuery(_ context.Context, ev *liteorm.QueryEvent) {
-	if ev.Op == liteorm.OpQuery {
+	switch ev.Op {
+	case liteorm.OpQuery:
 		c.queries.Add(1)
-	} else {
+	case liteorm.OpExec:
 		c.execs.Add(1)
 	}
 }

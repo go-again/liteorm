@@ -101,6 +101,7 @@ func TestQueryRow(t *testing.T) {
 						t.Fatal(err)
 					}
 					query = tx.QueryRow
+					seen, o.aftr = nil, nil // the BEGIN
 				}
 				n = 0
 				row := query(ctx, "SELECT n", 1)
