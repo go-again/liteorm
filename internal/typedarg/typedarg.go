@@ -47,6 +47,9 @@ const (
 	// Single is a column of single-precision numbers (FLOAT) that the server compares with
 	// a double as it is, so 0.1 isn't the 0.1 that the column holds.
 	Single
+	// JSON is a column of a JSON type that the server compares with a text as with a JSON
+	// string, so a condition has to say that the text is JSON.
+	JSON
 )
 
 // String returns the kind's token, such as "none", "datetime" or "varchar".
@@ -74,6 +77,8 @@ func (k Kind) String() string {
 		return "bits"
 	case Single:
 		return "single"
+	case JSON:
+		return "json"
 	}
 	return "Kind(" + strconv.Itoa(int(k)) + ")"
 }
@@ -121,7 +126,7 @@ type Typer interface {
 // binds the values for some column types in another way than by their Go type alone. Only a
 // declared type has such a kind.
 type DeclaredTyper interface {
-	// DeclaredKind returns Unsigned, Bits, Single or Date for a column declared with
+	// DeclaredKind returns Unsigned, Bits, Single, Date or JSON for a column declared with
 	// sqlType, a column type as written in a model's tag or reported by the catalog, or
 	// None for a type that is none of these.
 	DeclaredKind(sqlType string) Kind
@@ -169,6 +174,8 @@ func Mark(k Kind, v any) any {
 		return markBits(v)
 	case Single:
 		return single(v)
+	case JSON:
+		return v // it is the condition that differs
 	}
 	dv, err := driver.DefaultParameterConverter.ConvertValue(v)
 	if err != nil {

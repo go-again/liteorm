@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"liteorm.org/dialect"
@@ -82,6 +83,26 @@ func NameArgs(d dialect.Dialect, e Expr, name func(arg any) (string, error)) (Ex
 	}
 	e.SQL, e.Args = string(text), bound
 	return e, nil
+}
+
+// CastArgs returns e with the marker of each argument for which as returns a type written as
+// a CAST of it to that type.
+func CastArgs(d dialect.Dialect, e Expr, as func(arg any) string) Expr {
+	if !slices.ContainsFunc(e.Args, func(a any) bool { return as(a) != "" }) {
+		return e
+	}
+	n := 0
+	e.SQL = string(appendSQL(nil, MarkerDialect{d}, e.SQL, func(b []byte) []byte {
+		at := argIndex(e.Args, n)
+		n++
+		if at >= 0 {
+			if typ := as(e.Args[at]); typ != "" {
+				return append(b, "CAST(? AS "+typ+")"...)
+			}
+		}
+		return append(b, '?')
+	}))
+	return e
 }
 
 func hasNamedArg(args []any) bool {

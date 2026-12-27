@@ -122,6 +122,10 @@ func (f *field) encodeFor(v any, store bool) (any, error) {
 // zone it declares. It applies no codec.
 func (c ColumnField) Mark(d dialect.Dialect, v any) any { return c.f.mark(d, v) }
 
+// ArgKind returns the kind d gives the field's values (see [typedarg.Typer] and
+// [typedarg.DeclaredTyper]).
+func (c ColumnField) ArgKind(d dialect.Dialect) typedarg.Kind { return c.f.argKind(d) }
+
 // NotJSON says why the column does not hold JSON, or "" when it may. It may when
 // the field declares a JSON column type, when its codec stores text, and when it
 // is a string or bytes, which hold JSON as it is written, or a type that converts

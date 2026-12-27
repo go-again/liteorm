@@ -515,7 +515,7 @@ func renderPreds(t reflect.Type, base []sqlgen.Expr, preds []Predicate, table st
 		if err := bindArgs(a, fields, table, d); err != nil {
 			return nil, err
 		}
-		out = append(out, sqlgen.Expr{SQL: s, Args: a})
+		out = append(out, castJSON(d, sqlgen.Expr{SQL: s, Args: a}))
 	}
 	return out, nil
 }

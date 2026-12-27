@@ -57,10 +57,13 @@ func (d mysqlDialect) CanonicalColumnType(raw string) (string, bool) {
 // DeclaredKind reports a BIGINT without a sign: one that is UNSIGNED or ZEROFILL, which
 // implies it, or a SERIAL. It reports a BIT with a length, since the driver binds the bytes
 // it reads from one as a string, whose number is that of its digits. And it reports a FLOAT,
-// but not one with a precision that makes it a DOUBLE.
-func (mysqlDialect) DeclaredKind(sqlType string) typedarg.Kind {
+// but not one with a precision that makes it a DOUBLE. JSON is a type of its own on MySQL
+// alone.
+func (d mysqlDialect) DeclaredKind(sqlType string) typedarg.Kind {
 	name, rest := cutWord(sqlType)
 	switch {
+	case strings.EqualFold(name, "json") && !d.NoJSONType:
+		return typedarg.JSON
 	case strings.EqualFold(name, "serial"):
 		return typedarg.Unsigned
 	case strings.EqualFold(name, "bit") && strings.HasPrefix(rest, "("):

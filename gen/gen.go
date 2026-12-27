@@ -105,7 +105,8 @@ func (m Model) tag(f Field) string {
 // offset. So does a BIGINT UNSIGNED column of MySQL, since a number above math.MaxInt64 is
 // refused for any column that isn't declared as one, and a BIT column of more bits than one,
 // whose bytes the server compares with it as text, and a FLOAT column, whose 0.1 it finds
-// different from the float64.
+// different from the float64. A DATE column of SQLite is written as a date only then, and a
+// JSON one of MySQL compared with JSON.
 func declaredType(d dialect.Dialect, sqlType string) string {
 	switch declaredKind(d, sqlType) {
 	case typedarg.Unsigned:
@@ -118,6 +119,8 @@ func declaredType(d dialect.Dialect, sqlType string) string {
 		return "float" // an orm tag can't hold the comma of a FLOAT(7,2)
 	case typedarg.Date:
 		return "date"
+	case typedarg.JSON:
+		return "json"
 	}
 	if argKind(d, sqlType) == typedarg.None {
 		return ""
@@ -326,7 +329,7 @@ func typeExpr(t reflect.Type, m *Model) (string, bool) {
 // stored. On MySQL and MariaDB that of a BIGINT UNSIGNED column does, so that it
 // takes every number the column holds, that of a BIT(12) column, so that its bytes are
 // compared as the bits they are, and that of a FLOAT column, so that the number read from it
-// compares equal to it.
+// compares equal to it, and on MySQL that of a JSON column, so that it is compared with JSON.
 func FromDB(ctx context.Context, sess liteorm.Session, tables ...string) ([]Model, error) {
 	out := make([]Model, 0, len(tables))
 	var modelNames Idents

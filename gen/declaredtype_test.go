@@ -2,6 +2,7 @@ package gen
 
 import (
 	"bytes"
+	"maps"
 	"reflect"
 	"strings"
 	"testing"
@@ -63,9 +64,12 @@ func TestWriteModelsDeclaresTypes(t *testing.T) {
 		}
 	}
 
-	for _, d := range []dialect.Dialect{sqlgen.SQLite, sqlgen.Postgres, sqlgen.MySQL} {
+	for _, d := range []dialect.Dialect{sqlgen.Postgres, sqlgen.MySQL} {
 		if got := declaredModel(t, d).sqlTypes; got != nil {
 			t.Errorf("%s declares %v", d.Name(), got)
 		}
+	}
+	if got := declaredModel(t, sqlgen.SQLite).sqlTypes; !maps.Equal(got, map[string]string{"day": "date"}) {
+		t.Errorf("sqlite declares %v, want the date", got)
 	}
 }

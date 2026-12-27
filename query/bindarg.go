@@ -4,10 +4,13 @@ import (
 	"database/sql/driver"
 	"fmt"
 	"reflect"
+	"strconv"
 
 	"liteorm.org/codec"
 	"liteorm.org/dialect"
 	"liteorm.org/internal/scan"
+	"liteorm.org/internal/sqlgen"
+	"liteorm.org/internal/typedarg"
 )
 
 // argUse is how a predicate or an assignment uses the value it binds.
@@ -93,7 +96,51 @@ func bindField(f scan.ColumnField, a *colArg, table string, d dialect.Dialect) (
 	if a.use == useStore {
 		return f.Store(d, a.v)
 	}
-	return f.Encode(d, a.v)
+	v, err := f.Encode(d, a.v)
+	if err != nil || f.ArgKind(d) != typedarg.JSON {
+		return v, err
+	}
+	return jsonArg{v}, nil
+}
+
+// jsonArg is an argument that a condition compares with a JSON column, which castJSON makes
+// JSON.
+type jsonArg struct{ v any }
+
+// castJSON returns e, a condition, with each jsonArg of it cast to JSON and the value in its
+// place: a text by itself is compared as a JSON string.
+func castJSON(d dialect.Dialect, e sqlgen.Expr) sqlgen.Expr {
+	e = sqlgen.CastArgs(d, e, func(a any) string {
+		if _, ok := a.(jsonArg); ok {
+			return "JSON"
+		}
+		return ""
+	})
+	for i, a := range e.Args {
+		if j, ok := a.(jsonArg); ok {
+			e.Args[i] = jsonText(j.v)
+		}
+	}
+	return e
+}
+
+// jsonText returns v, a JSON text or a value that is JSON by itself, as the server casts it:
+// it takes no bytes and no boolean.
+func jsonText(v any) any {
+	dv, err := driver.DefaultParameterConverter.ConvertValue(v)
+	if err != nil {
+		return v
+	}
+	switch t := dv.(type) {
+	case []byte:
+		if t != nil {
+			return string(t)
+		}
+		return nil
+	case bool:
+		return strconv.FormatBool(t)
+	}
+	return dv
 }
 
 // checkType rejects a column token whose V is another kind of value than the
