@@ -165,6 +165,7 @@ func buildPlan(t reflect.Type) *plan {
 				continue
 			}
 			name := colPrefix + ci.Name
+			p.refuse(p.checkColumn(name, idx))
 			p.byDB[name] = len(p.fields)
 			p.zoned = p.zoned || ci.Zone != nil
 			f := field{index: idx, typ: ft, db: name, pk: ci.PK, auto: ci.Auto, asked: ci.Asked, codec: codecFor(ci.Codec), sqlType: declaredType(sf), zone: ci.Zone, access: FieldAccess(sf), created: keepsCreateTime(sf)}

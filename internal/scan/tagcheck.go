@@ -7,10 +7,10 @@ import (
 	"strings"
 )
 
-// TagErrorOf returns what is wrong with the options in the tags of the model t, or nil: an
+// TagErrorOf returns what is wrong with the tags of the model t, or nil: an
 // option of an orm tag that LiteORM doesn't know, an omitzero with nothing to store for a
-// zero value, or an autocreatetime or autoupdatetime with a value they don't have. It is
-// the part of ModelErrorOf that both front-ends report in the same words, each after a
+// zero value, or an autocreatetime or autoupdatetime with a value they don't have. Two
+// fields with one column are an error of it too. It is the part of ModelErrorOf that both front-ends report in the same words, each after a
 // prefix of its own.
 //
 // What only the orm package has a use for is left to it: the relations, the indexes and
@@ -24,6 +24,29 @@ func (p *plan) refuse(err error) {
 	if err != nil && p.tagErr == nil {
 		p.tagErr = fmt.Errorf("model %s: %w", p.typ.Name(), err)
 	}
+}
+
+// checkColumn returns the error of the field at index when a field of p before it has the
+// column name too, in any letter case, or nil. A write would store one of the two, and a
+// read would fill one.
+func (p *plan) checkColumn(name string, index []int) error {
+	for i := range p.fields {
+		if f := &p.fields[i]; strings.EqualFold(f.db, name) {
+			return fmt.Errorf("fields %s and %s both map to column %q; give one a distinct column name", FieldPath(p.typ, f.index), FieldPath(p.typ, index), name)
+		}
+	}
+	return nil
+}
+
+// FieldPath names the field at index in t by its Go path through any embedded structs, such
+// as "Base.Name".
+func FieldPath(t reflect.Type, index []int) string {
+	names := make([]string, len(index))
+	for i, x := range index {
+		f := derefType(t).Field(x)
+		names[i], t = f.Name, f.Type
+	}
+	return strings.Join(names, ".")
 }
 
 // UnknownOption returns the error of the first option in sf's orm tag that LiteORM doesn't

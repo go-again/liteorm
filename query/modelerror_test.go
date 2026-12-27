@@ -49,6 +49,12 @@ type omitsNothing struct {
 	Name string `orm:"name,omitzero"`
 }
 
+type twoTitles struct {
+	ID    int64
+	Name  string `orm:"name"`
+	Title string `orm:"Name"`
+}
+
 // checkRefused checks that every call that takes the model T returns an error with want and
 // sends nothing.
 func checkRefused[T any](t *testing.T, want string) {
@@ -87,15 +93,16 @@ func checkRefused[T any](t *testing.T, want string) {
 	}
 }
 
-// TestEntryPointsRejectWrongOption: a wrong option in a tag is an error of every read and
-// write of the model, before anything is sent.
+// TestEntryPointsRejectWrongOption: a wrong option in a tag, or one column for two fields,
+// is an error of every read and write of the model, before anything is sent.
 func TestEntryPointsRejectWrongOption(t *testing.T) {
 	checkRefused[unknownOption](t, `liteorm: model unknownOption: field Name: unknown orm tag option "dflt"`)
 	checkRefused[omitsNothing](t, `liteorm: model omitsNothing: field Name: omitzero needs a default:`)
+	checkRefused[twoTitles](t, `liteorm: model twoTitles: fields Name and Title both map to column "Name"; give one a distinct column name`)
 }
 
 // TestResultTypeWithWrongOption: a struct that only takes a result has no use for the
-// options, so a wrong one is no error.
+// options, and may embed two models, so neither is an error.
 func TestResultTypeWithWrongOption(t *testing.T) {
 	ctx := context.Background()
 	id := Col[int64]("id")
@@ -107,5 +114,11 @@ func TestResultTypeWithWrongOption(t *testing.T) {
 	}
 	if got, err := Into[tuser, omitsNothing](ctx, Select[tuser](f), id.Expr(), Col[string]("name").Expr()); err != nil || len(got) != 1 || got[0].Name != "a" {
 		t.Errorf("Into: %v, %v", got, err)
+	}
+	if got, err := Raw[struct {
+		tuser
+		unknownOption
+	}](ctx, f, "SELECT id, name FROM t"); err != nil || len(got) != 1 {
+		t.Errorf("Raw into two embeds: %v, %v", got, err)
 	}
 }

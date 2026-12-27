@@ -75,6 +75,17 @@ func TestTagErrorsOfBothFrontEnds(t *testing.T) {
 			CreatedAt int64 `orm:"created_at,autocreatetime:mili"`
 		}{}, both, "field CreatedAt: autocreatetime:mili: want on, off, milli or nano"},
 
+		"two fields with one column": {struct {
+			ID    int64
+			Title string `orm:"title"`
+			Head  string `orm:"TITLE"`
+		}{}, both, `fields Title and Head both map to column "TITLE"`},
+		"a prefix that meets a column": {struct {
+			ID       int64
+			HomeCity string
+			Home     teBase `orm:"embedded,prefix:home_"`
+		}{}, both, `fields HomeCity and Home.City both map to column "home_city"`},
+
 		"unknown option of a relation": {struct {
 			ID    int64
 			Items []teItem `orm:"fk:tag_id,onDelet:cascade"`

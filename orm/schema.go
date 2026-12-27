@@ -293,7 +293,7 @@ func buildSchema(t reflect.Type) (*Schema, error) {
 	if t.Kind() != reflect.Struct {
 		return nil, fmt.Errorf("orm: model type %v is not a struct", t)
 	}
-	// The options that query has a use for too.
+	// What query refuses too: a wrong option, and two fields with one column.
 	if err := scan.TagErrorOf(t); err != nil {
 		return nil, fmt.Errorf("orm: %w", err)
 	}
@@ -459,11 +459,6 @@ func addColumn(sf reflect.StructField, idx []int, colPrefix string, ci scan.Colu
 			return fmt.Errorf("orm: model %s: field %s is nomigrate and %s, which AutoMigrate would have to build on a column it never creates", s.Type.Name(), sf.Name, clash)
 		}
 	}
-	for _, prev := range s.Fields {
-		if strings.EqualFold(prev.Column, col) {
-			return fmt.Errorf("orm: model %s: fields %s and %s both map to column %q; give one a distinct column name", s.Type.Name(), fieldPath(s.Type, prev.Index), fieldPath(s.Type, idx), col)
-		}
-	}
 	notNull := (m.notNull || ci.PK) && !m.softDelete
 	goType := scan.ColumnGoType(sf.Type)
 	if ci.Auto && goclass.Of(scan.GoTypeName(sf.Type)).Integer() {
@@ -515,25 +510,11 @@ func addColumn(sf reflect.StructField, idx []int, colPrefix string, ci scan.Colu
 	}
 	if f.SoftDelete {
 		if s.SoftDelete != nil {
-			return fmt.Errorf("orm: model %s: fields %s and %s are both soft-delete columns; turn one off with soft_delete:false", s.Type.Name(), fieldPath(s.Type, s.SoftDelete.Index), fieldPath(s.Type, idx))
+			return fmt.Errorf("orm: model %s: fields %s and %s are both soft-delete columns; turn one off with soft_delete:false", s.Type.Name(), scan.FieldPath(s.Type, s.SoftDelete.Index), scan.FieldPath(s.Type, idx))
 		}
 		s.SoftDelete = f
 	}
 	return nil
-}
-
-// fieldPath names the field at index in t by its Go path through any embedded
-// structs, such as "Base.Name".
-func fieldPath(t reflect.Type, index []int) string {
-	names := make([]string, len(index))
-	for i, x := range index {
-		for t.Kind() == reflect.Pointer {
-			t = t.Elem()
-		}
-		f := t.Field(x)
-		names[i], t = f.Name, f.Type
-	}
-	return strings.Join(names, ".")
 }
 
 // walkRelations adds t's associations to s, descending into embedded structs.
@@ -575,7 +556,7 @@ func walkRelations(t reflect.Type, prefix []int, s *Schema) error {
 			switch c := cmp.Compare(nesting(s.Type, idx), nesting(s.Type, other.Index)); {
 			case c == 0:
 				return fmt.Errorf("orm: model %s: relations %s and %s have one name, by which a relation is found; declare them on %s under two names, each with its fk:, and tag the embedded field \"-\"",
-					s.Type.Name(), fieldPath(s.Type, other.Index), fieldPath(s.Type, idx), s.Type.Name())
+					s.Type.Name(), scan.FieldPath(s.Type, other.Index), scan.FieldPath(s.Type, idx), s.Type.Name())
 			case c > 0:
 				continue
 			}

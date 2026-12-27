@@ -634,7 +634,7 @@ func checkEmbeddedIDs(ctx context.Context, sess liteorm.Session, s *Schema) erro
 	for _, f := range s.Fields {
 		if f.embeddedID && keyed(f.Column) {
 			return fmt.Errorf("orm: the primary key of table %q includes %q, but the model %s has it as an ordinary column, since it is the ID of an embedded struct; make the key of the table (%s), or tag %s pk to keep it in the key",
-				s.Table, f.Column, s.Type.Name(), strings.Join(s.pkColumns(), ", "), fieldPath(s.Type, f.Index))
+				s.Table, f.Column, s.Type.Name(), strings.Join(s.pkColumns(), ", "), scan.FieldPath(s.Type, f.Index))
 		}
 	}
 	return nil

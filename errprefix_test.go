@@ -58,6 +58,7 @@ func errLiteral(call *ast.CallExpr) (*ast.BasicLit, bool) {
 // index), so the detail itself carries neither. Keys are file:declaration.
 var wrappedDetails = map[string]bool{
 	"internal/scan/tagcheck.go:plan.refuse":      true, // wrapped as "liteorm: %w" and "orm: %w"
+	"internal/scan/tagcheck.go:plan.checkColumn": true, // wrapped by plan.refuse as "model M: %w"
 	"internal/scan/tagcheck.go:UnknownOption":    true, // wrapped by plan.refuse as "model M: %w", and as "orm: model M: %w"
 	"internal/scan/tagcheck.go:checkColumnTag":   true,
 	"internal/scan/tagcheck.go:plan.checkPart":   true,

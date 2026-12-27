@@ -10,7 +10,7 @@ import (
 	"liteorm.org/query"
 )
 
-// teUser is a sound model; the types after it are models of its table with a wrong option.
+// teUser is a sound model; the types after it are models of its table with a wrong tag.
 type teUser struct {
 	ID   int64
 	Name string `orm:"name,notnull,default:anon,omitzero"`
@@ -26,6 +26,13 @@ type teNoDefault struct {
 	Name string `orm:"name,omitzero"`
 }
 
+// teTwice has two fields for one column.
+type teTwice struct {
+	ID    int64
+	Name  string
+	Alias string `orm:"name"`
+}
+
 // teRelated has a wrong option that only orm has a use for.
 type teRelated struct {
 	ID    int64
@@ -36,12 +43,13 @@ type teRelated struct {
 func (teUser) TableName() string      { return "te_users" }
 func (teTypo) TableName() string      { return "te_users" }
 func (teNoDefault) TableName() string { return "te_users" }
+func (teTwice) TableName() string     { return "te_users" }
 func (teRelated) TableName() string   { return "te_users" }
 
-// TestWrongTagOption: query and orm refuse a model with a wrong option in a tag with the
-// same words, before they send anything. A struct that only takes a result needs no option
+// TestWrongTag: query and orm refuse a model with a wrong option in a tag, or with two
+// fields for one column, with the same words, before they send anything. A struct that only takes a result needs no option
 // to be right, and query takes a relation whatever its tag says.
-func TestWrongTagOption(t *testing.T) {
+func TestWrongTag(t *testing.T) {
 	ctx := context.Background()
 	o := &countObserver{}
 	for _, b := range singleConnBackends(t, liteorm.WithObserver(o)) {
@@ -56,6 +64,7 @@ func TestWrongTagOption(t *testing.T) {
 			}
 			refuse(t, b, o, teTypo{}, `field Name: unknown orm tag option "dflt"`)
 			refuse(t, b, o, teNoDefault{}, "field Name: omitzero needs a default:")
+			refuse(t, b, o, teTwice{}, `fields Name and Alias both map to column "name"`)
 
 			if got, err := query.Raw[teTypo](ctx, b.db, "SELECT id, name FROM te_users"); err != nil || len(got) != 1 || got[0].Name != "anon" {
 				t.Errorf("Raw: %v, %v", got, err)
