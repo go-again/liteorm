@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"reflect"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -138,6 +139,9 @@ func TestZeroRepo(t *testing.T) {
 		if c.err == nil || c.err.Error() != c.want {
 			t.Errorf("%s of nil: %v, want %q", what, c.err, c.want)
 		}
+	}
+	if runtime.GOOS == "windows" {
+		return // go.dev/issue/81238: recovering from a nil dereference can end the process
 	}
 	for what, run := range map[string]func(){
 		"Create":          func() { _ = repo.Create(ctx, &vwDoc{}) },

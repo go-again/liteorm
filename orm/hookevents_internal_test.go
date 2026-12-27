@@ -3,6 +3,7 @@ package orm
 import (
 	"context"
 	"fmt"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -157,6 +158,9 @@ func TestHookPromotedThroughNil(t *testing.T) {
 	}
 	if len(heCalls) != 1 || heCalls[0].name != "nil true of 5" {
 		t.Errorf("ran %v, want the hook with a nil receiver", heCalls)
+	}
+	if runtime.GOOS == "windows" {
+		return // go.dev/issue/81238: recovering from a nil dereference can end the process
 	}
 	defer func() {
 		if p := recover(); !strings.Contains(fmt.Sprint(p), "nil pointer") {

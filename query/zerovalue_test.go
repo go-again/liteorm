@@ -2,6 +2,7 @@ package query
 
 import (
 	"fmt"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -44,6 +45,9 @@ func TestZeroValues(t *testing.T) {
 	}
 	if repo != (Repo[tuser]{}) {
 		t.Error("two zero Repos differ")
+	}
+	if runtime.GOOS == "windows" {
+		return // go.dev/issue/81238: recovering from a nil dereference can end the process
 	}
 	for what, run := range map[string]func(){
 		"All":              func() { _, _ = sel.All(ctx) },
