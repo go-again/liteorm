@@ -48,3 +48,29 @@ func TestProjectedCompound(t *testing.T) {
 		})
 	}
 }
+
+// TestNestedCTE: a common table expression of a derived table, or of another common table
+// expression, is part of the statement around it.
+func TestNestedCTE(t *testing.T) {
+	ctx := t.Context()
+	id := query.Col[int64]("id")
+	for _, b := range liveBackends(t) {
+		t.Run(string(b.id), func(t *testing.T) {
+			dropTables(t, b.db, "cp_items")
+			t.Cleanup(func() { dropTables(t, b.db, "cp_items") })
+			execAll(t, b.db, "CREATE TABLE cp_items (id integer, score integer)", "INSERT INTO cp_items VALUES (1, 10), (2, 20), (3, 30)")
+			all := func() *query.SelectBuilder[cpItem] { return query.Select[cpItem](b.db) }
+			high := func() *query.SelectBuilder[cpItem] { return all().WithCTE("high", all().Filter(id.Ge(2))).From("high") }
+			for what, q := range map[string]*query.SelectBuilder[cpItem]{
+				"a derived table":           query.FromSubquery[cpItem](b.db, "d", high()),
+				"a common table expression": all().WithCTE("outside", high()).From("outside"),
+				"both":                      query.FromSubquery[cpItem](b.db, "d", all().WithCTE("outside", high()).From("outside")).WithCTE("more", all()),
+			} {
+				rows, err := q.Filter(id.Le(2)).All(ctx)
+				if want := []cpItem{{2, 20}}; err != nil || !slices.Equal(rows, want) {
+					t.Errorf("%s: %v, %v; want %v", what, rows, err, want)
+				}
+			}
+		})
+	}
+}

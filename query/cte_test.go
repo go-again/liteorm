@@ -235,3 +235,23 @@ func TestTableJoinKinds(t *testing.T) {
 		t.Errorf("FULL JOIN on MySQL rendered %q, want an error", q)
 	}
 }
+
+// TestNestedCTESQL: the CTEs of a derived table and of another CTE go to the beginning of the
+// statement, before what reads them.
+func TestNestedCTESQL(t *testing.T) {
+	id := Col[int64]("id")
+	for _, d := range []dialect.Dialect{sqlgen.Postgres, sqlgen.SQLite, sqlgen.MySQL, sqlgen.MSSQL} {
+		s := mockSession{d: d}
+		inner := func() *SelectBuilder[tuser] {
+			return Select[tuser](s).WithCTE("a", Select[tuser](s).Project("id").Filter(id.Eq(1))).From("a").Project("id")
+		}
+		derived, _, err := FromSubquery[tuser](s, "x", inner()).Project("id").core.buildSQL()
+		if err != nil || !strings.HasPrefix(derived, "WITH ") || strings.Count(derived, "WITH ") != 1 {
+			t.Errorf("%s: a derived table: %s, %v", d.Name(), derived, err)
+		}
+		nested, _, err := Select[tuser](s).WithCTE("b", inner()).From("b").Project("id").core.buildSQL()
+		if a, b := strings.Index(nested, " AS (SELECT id FROM "), strings.LastIndex(nested, " AS (SELECT id FROM "); err != nil || a < 0 || a == b || strings.Count(nested, "WITH ") != 1 {
+			t.Errorf("%s: a CTE: %s, %v", d.Name(), nested, err)
+		}
+	}
+}
