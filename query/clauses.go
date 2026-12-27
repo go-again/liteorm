@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"unicode"
 
 	liteorm "liteorm.org"
 	"liteorm.org/dialect"
@@ -126,6 +127,10 @@ func (t OrderTerm) renderInto(d dialect.Dialect, mayBeNull bool) string {
 // (validated against the model and quoted by the dialect) or a raw fragment
 // with OrderExpr (emitted verbatim). A typed term puts NULLs first ascending and
 // last descending on every backend (see OrderTerm).
+//
+// In a query with a join, a typed column without Of is the one of T's own table, also when a
+// column of another table with that name is selected. Only a name that the select list gives
+// with AS goes before it: with SumAs(amount, "total"), Asc(total) orders by the sum.
 func (b *SelectBuilder[T]) OrderBy(terms ...OrderTerm) *SelectBuilder[T] {
 	appendAll(&b.core.orderTerms, terms)
 	return b
@@ -168,7 +173,7 @@ func (r colRef) expr() Expr { return plainExpr(r.validated(), r.sql) }
 // Column.Of, as in Col[int64]("id").Of("users").Expr(). A joined table's column that
 // the model has no field for is Unvalidated as well, or written with RawExpr.
 func Name(col string) Expr {
-	return plainExpr([]string{col}, func(d dialect.Dialect) string { return quoteCol(d, col) })
+	return colRef{name: col}.expr()
 }
 
 // RawExpr is the raw escape hatch for a selectable/groupable expression; it is
@@ -262,7 +267,8 @@ func CountAs[V any](c Column[V], alias string) Expr { return aggExpr(aggCount, c
 
 // GroupBy adds GROUP BY terms in call order: a typed column through
 // Column.Expr or Name (validated against the model and quoted by the dialect)
-// or a raw fragment with RawExpr (emitted verbatim).
+// or a raw fragment with RawExpr (emitted verbatim). In a query with a join a typed column
+// without Of is the one of T's own table, unless the select list gives the name with AS.
 func (b *SelectBuilder[T]) GroupBy(exprs ...Expr) *SelectBuilder[T] {
 	appendAll(&b.core.groupExprs, exprs)
 	return b
@@ -312,20 +318,38 @@ func clauseExpr(t reflect.Type, f Expr, what string, fields scan.Fields, d diale
 // renderClauses validates and renders the typed DISTINCT ON / GROUP BY / ORDER BY
 // terms into sel, against T's columns. It is called from resolved after
 // predicates.
+//
+// Next to a join a column without a table is one of b's own source, unless the select list
+// gives something else that name with AS, or b is a set operation, whose ORDER BY goes by
+// the names of its result.
 func (b *selectCore) renderClauses(sel *sqlgen.Select, fields scan.Fields, d dialect.Dialect) error {
+	own := d
+	if s, ok := d.(scopeDialect); ok && len(b.sel.Joins) > 0 {
+		s.clause = true
+		own = s
+	}
+	in := func(names ...string) dialect.Dialect {
+		if slices.ContainsFunc(names, b.renamed) {
+			return d
+		}
+		return own
+	}
 	for _, f := range b.distinctOn {
-		s, err := clauseExpr(b.model, f, "DISTINCT ON", fields, d)
+		s, err := clauseExpr(b.model, f, "DISTINCT ON", fields, in(f.cols...))
 		if err != nil {
 			return err
 		}
 		sel.DistinctOn = append(sel.DistinctOn, s)
 	}
 	for _, f := range b.groupExprs {
-		s, err := clauseExpr(b.model, f, "GROUP BY", fields, d)
+		s, err := clauseExpr(b.model, f, "GROUP BY", fields, in(f.cols...))
 		if err != nil {
 			return err
 		}
 		sel.GroupBy = append(sel.GroupBy, s)
+	}
+	if len(b.sel.Union) > 0 {
+		own = d
 	}
 	for _, t := range b.orderTerms {
 		if err := t.check(); err != nil {
@@ -336,7 +360,7 @@ func (b *selectCore) renderClauses(sel *sqlgen.Select, fields scan.Fields, d dia
 				return err
 			}
 		}
-		sel.OrderBy = append(sel.OrderBy, t.renderInto(d, b.mayBeNull(t)))
+		sel.OrderBy = append(sel.OrderBy, t.renderInto(in(t.col.name), b.mayBeNull(t)))
 	}
 	return nil
 }
@@ -361,13 +385,17 @@ func (b *selectCore) mayBeNull(t OrderTerm) bool {
 	return scan.HoldsNullOf(b.model, col.name)
 }
 
-// renamed reports whether an item of b's select list, other than the column itself, is
-// called name. ORDER BY then means the item.
+// renamed reports whether b's select list gives an item the name, as in COUNT(*) AS name.
+// ORDER BY then means the item, and GROUP BY can. A raw item can hold several, and leave out the AS.
 func (b *selectCore) renamed(name string) bool {
 	is := func(sql string) bool {
-		words := strings.Fields(sql)
-		n := len(words)
-		return n > 2 && strings.EqualFold(words[n-2], "AS") && strings.EqualFold(strings.Trim(words[n-1], "\"`[]"), name)
+		words := strings.FieldsFunc(sql, func(r rune) bool { return r == ',' || unicode.IsSpace(r) })
+		for i := 1; i < len(words); i++ {
+			if strings.EqualFold(strings.Trim(words[i], "\"`[]"), name) && (i == len(words)-1 || strings.EqualFold(words[i-1], "AS")) {
+				return true
+			}
+		}
+		return false
 	}
 	return slices.ContainsFunc(b.sel.Projection, is) ||
 		slices.ContainsFunc(b.sel.ProjectionExprs, func(e sqlgen.Expr) bool { return is(e.SQL) })

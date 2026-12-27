@@ -273,6 +273,47 @@ func TestJoinAs(t *testing.T) {
 	}
 }
 
+// TestClauseColumnNextToJoin: next to a join a typed column of an ORDER BY, GROUP BY or DISTINCT
+// ON is the one of the query's own source, but for a name that the select list gives.
+func TestClauseColumnNextToJoin(t *testing.T) {
+	age, name := Col[int]("age"), Col[string]("name")
+	sel := func() *SelectBuilder[tuser] { return Select[tuser](mockSession{d: sqlgen.SQLite}) }
+	joined := func(items ...string) *SelectBuilder[tuser] {
+		return sel().Project(items...).InnerJoin("pets", "pets.owner = users.id")
+	}
+	for what, c := range map[string]struct {
+		b    *SelectBuilder[tuser]
+		want string // from the first ORDER BY or GROUP BY on
+	}{
+		"no join":               {sel().OrderBy(Asc(age)), `ORDER BY "age" ASC`},
+		"order":                 {joined("pets.age").OrderBy(Asc(age), Desc(name)), `ORDER BY "users"."age" ASC, "users"."name" DESC`},
+		"order of another":      {joined("pets.age").OrderBy(Asc(age.Of("pets"))), `ORDER BY "pets"."age" ASC`},
+		"unvalidated":           {joined("COUNT(*) AS n").OrderBy(Asc(Col[int]("n").Unvalidated())), `ORDER BY "n" ASC`},
+		"a name given":          {joined("users.name", "MAX(pets.age) AS age").OrderBy(Desc(age), Asc(name)), `ORDER BY "age" DESC, "users"."name" ASC`},
+		"a name in a list":      {joined(`MAX(pets.age) AS "Age", users.name`).OrderBy(Desc(age)), `ORDER BY "age" DESC`},
+		"a name without AS":     {joined("MAX(pets.age) age").OrderBy(Desc(age)), `ORDER BY "age" DESC`},
+		"group":                 {joined("COUNT(*)").GroupBy(age.Expr(), Name("name")), `GROUP BY "users"."age", "users"."name"`},
+		"group, a name given":   {joined("LOWER(pets.name) AS name").GroupBy(Name("name"), RawExpr("age")), `GROUP BY "name", age`},
+		"another table":         {joined("pets.age").From("archive").OrderBy(Asc(age)), `ORDER BY "archive"."age" ASC`},
+		"a set operation":       {joined("age").GroupBy(age.Expr()).Union(sel().Project("age")).OrderBy(Asc(age)), `GROUP BY "users"."age" UNION SELECT age FROM "users" ORDER BY "age" ASC`},
+		"a derived table":       {FromSubquery[tuser](mockSession{d: sqlgen.SQLite}, "u", sel()).InnerJoin("pets", "true").OrderBy(Asc(age)), `ORDER BY "u"."age" ASC`},
+		"its subquery, no join": {joined("1").Filter(Col[int64]("id").InQuery(sel().Project("id").GroupBy(age.Expr()))), `GROUP BY "age")`},
+	} {
+		q, _, err := c.b.buildSQL()
+		at := strings.Index(q, "ORDER BY")
+		if g := strings.Index(q, "GROUP BY"); g >= 0 {
+			at = g
+		}
+		if err != nil || at < 0 || q[at:] != c.want {
+			t.Errorf("%s: %s, %v; want %s", what, q, err, c.want)
+		}
+	}
+	pg := Select[tuser](mockSession{d: sqlgen.Postgres}).Project("pets.age").InnerJoin("pets", "true").DistinctOn(age.Expr()).OrderBy(Asc(age))
+	if q, _, err := pg.buildSQL(); err != nil || !strings.HasPrefix(q, `SELECT DISTINCT ON ("users"."age") pets.age`) {
+		t.Errorf("DISTINCT ON: %s, %v", q, err)
+	}
+}
+
 // TestNestedCTESQL: the CTEs of a derived table and of another CTE go to the beginning of the
 // statement, before what reads them.
 func TestNestedCTESQL(t *testing.T) {

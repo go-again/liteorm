@@ -26,6 +26,10 @@ type scopeDialect struct {
 	// source, when set, qualifies a column argument of a raw condition that doesn't name a
 	// table of its own.
 	source string
+	// clause says that source also qualifies a typed column of a GROUP BY, ORDER BY or
+	// DISTINCT ON that doesn't name a table: a name alone can mean an item of the select
+	// list there, whichever table that is from.
+	clause bool
 	// proposed says that an upsert is around, which has a proposed row.
 	proposed bool
 }
@@ -128,7 +132,7 @@ func (b *selectCore) within(d dialect.Dialect) dialect.Dialect {
 	if !ok || len(s.scopes) == 0 {
 		return b.sess.Dialect()
 	}
-	s.source, s.scopes = "", append(slices.Clip(s.scopes), b.scope())
+	s.source, s.clause, s.scopes = "", false, append(slices.Clip(s.scopes), b.scope())
 	return s
 }
 

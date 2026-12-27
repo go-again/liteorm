@@ -6,6 +6,7 @@ import (
 	"slices"
 	"testing"
 
+	"liteorm.org/dialect"
 	"liteorm.org/orm"
 	"liteorm.org/query"
 )
@@ -78,6 +79,25 @@ func TestJoinWithItsOwnRows(t *testing.T) {
 			check("PluckExpr, with a comment and parentheses", ranks, err, nextRanks(3))
 			ranks, err = query.Pluck(ctx, all().WithCTE("other", all()).InnerJoin("other", on).OrderBy(query.Asc(mine)).Limit(3), theirRank)
 			check("Pluck, a common table expression", ranks, err, nextRanks(3))
+
+			// Without Of a column is the runners' own, also where the other one is selected.
+			ranks, err = query.Pluck(ctx, joined().OrderBy(query.Asc(rank)).Limit(3), theirRank)
+			check("Pluck, by a column without a table", ranks, err, nextRanks(3))
+			ranks, err = query.Pluck(ctx, all().JoinAs(query.InnerJoin, "other", "sc_runners", on).OrderBy(query.Asc(rank)).Limit(3), theirRank)
+			check("Pluck, by a column without a table, of a joined table", ranks, err, nextRanks(3))
+			none, err := query.Pluck(ctx, all().Distinct().InnerJoin("sc_places", "1 = 0").OrderBy(query.Asc(rank)), rank.Of("sc_runners"))
+			check("Pluck, distinct", none, err, []int64{})
+			raw, err := joined().Distinct().Project("sc_runners.id", "sc_runners.rank").OrderBy(query.Desc(rank)).All(ctx)
+			if err != nil || len(raw) != 5 || raw[0].Rank != 50 {
+				t.Errorf("All, distinct: %v, %v; want the rank 50 first", raw, err)
+			}
+			type ranked struct{ Team, Rank int64 }
+			most, err := query.Into[scRunner, ranked](ctx, joined().GroupBy(team.Expr()).OrderBy(query.Desc(rank)), team.Of("sc_runners").Expr(), query.MinAs(theirRank, "rank"))
+			check("Into, by the name of an aggregate", most, err, []ranked{{1, 20}, {2, 10}})
+			if b.db.Dialect().Features().Has(dialect.FeatDistinctOn) {
+				ranks, err = query.Pluck(ctx, joined().DistinctOn(team.Expr()).OrderBy(query.Asc(team), query.Asc(rank)), theirRank)
+				check("Pluck, distinct on", ranks, err, []int64{40, 30})
+			}
 
 			// A view of the table, with an alias, without one, and first.
 			ranks, err = query.Pluck(ctx, all().JoinAs(query.InnerJoin, "other", "sc_runners_view", on).OrderBy(query.Asc(mine)).Limit(3), theirRank)

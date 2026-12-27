@@ -38,7 +38,9 @@ The table names in `InnerJoin` and the others are plain names, so `"employees m"
 
 By default the full model column set is selected. `Project(cols...)` overrides the SELECT list with raw column expressions — most often to select a single column for an `IN`-subquery, or to pull specific columns or aggregates. For a custom result shape, `Into[T, R]` projects typed `Expr`s into a result struct `R` — see [streaming & aggregates](query-streaming.md).
 
-In a joined query, qualify a column with `Of`; `query.Name("products.id")` is an error, since a name is checked against the model. A column of the joined table that the model has no field for is not checked: write it with `RawExpr`, or add `Unvalidated()` to a typed one:
+In `OrderBy`, `GroupBy` and `DistinctOn` of a joined query a typed column without `Of` is the one of your own table, as if you had written `.Of("products")`, also when a joined table has a column of that name and you select it. The exception is a name that the select list gives with `AS`: after `query.SumAs(amount.Of("orders"), "total")`, `OrderBy(query.Desc(total))` orders by the sum.
+
+Elsewhere in a joined query, qualify a column with `Of`; `query.Name("products.id")` is an error, since a name is checked against the model. A column of the joined table that the model has no field for is not checked: write it with `RawExpr`, or add `Unvalidated()` to a typed one:
 
 ```go
 type rated struct {
@@ -122,7 +124,7 @@ The `kind` is a `query.JoinKind`: `InnerJoin`, `LeftJoin`, `RightJoin`, `FullJoi
 
 ### A table joined with a subquery of itself
 
-A subquery or CTE can read the table it is joined with. Qualify the columns on both sides, in `OrderBy` and `GroupBy` too: in SQL a name alone there can mean the selected column, whichever table it comes from.
+A subquery or CTE can read the table it is joined with. Qualify the columns on both sides. In a raw `OrderExpr` or `RawExpr` too: in SQL a name alone there can mean the selected column, whichever table it comes from.
 
 ```go
 rank := query.Col[int64]("rank")

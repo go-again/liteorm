@@ -203,6 +203,8 @@ func (r colRef) sql(d dialect.Dialect) string {
 		row := s.existing()
 		if r.tbl != "" {
 			r.tbl, row = s.follow(r.tbl)
+		} else if s.clause && !r.unvalidated {
+			r.tbl = s.source
 		}
 		if row != "" {
 			return row + "." + quoteCol(d, r.name)
