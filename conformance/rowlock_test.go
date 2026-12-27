@@ -282,24 +282,33 @@ func existsLocks(t *testing.T, db *liteorm.DB, begin func(*testing.T) *liteorm.B
 	})
 }
 
-// canceledUpdateGone waits until Postgres has no UPDATE of the table left. The server can
-// go on with one whose caller has given up, which then takes the row as soon as nobody
-// else holds it.
+// canceledUpdateGone waits until the server has no UPDATE of the table left. Postgres, MySQL
+// and MariaDB can go on with one whose caller has given up, which then takes the row as soon
+// as nobody else holds it, until its transaction is rolled back.
 func canceledUpdateGone(t *testing.T, db *liteorm.DB) {
 	t.Helper()
-	if db.Dialect().Name() != "postgres" {
+	running := map[string]string{
+		"postgres": "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND state <> 'idle' AND query LIKE 'UPDATE row_lock_jobs%'",
+		"mysql":    "SELECT count(*) FROM information_schema.processlist WHERE db = DATABASE() AND info LIKE 'UPDATE row_lock_jobs%'",
+	}[db.Dialect().Name()]
+	if running == "" {
 		return
 	}
 	for end := time.Now().Add(10 * time.Second); ; time.Sleep(5 * time.Millisecond) {
 		var n int
-		if err := db.QueryRow(context.Background(), "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND state <> 'idle' AND query LIKE 'UPDATE row_lock_jobs%'").Scan(&n); err != nil {
+		if err := db.QueryRow(context.Background(), running).Scan(&n); err != nil {
 			t.Fatal(err)
 		}
 		if n == 0 {
-			return
+			break
 		}
 		if time.Now().After(end) {
 			t.Fatalf("%d canceled statements are still running", n)
+		}
+	}
+	if db.Dialect().Name() == "mysql" { // the statement has ended, its transaction maybe not yet
+		if _, err := db.Exec(context.Background(), "UPDATE row_lock_jobs SET grp = grp WHERE id > 0"); err != nil {
+			t.Fatal(err)
 		}
 	}
 }
