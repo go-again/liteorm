@@ -35,7 +35,7 @@ Options, the same on every `Open` (see [Configuration](configuration.md)):
 
 ```go
 err := liteorm.Transaction(ctx, db, func(tx *liteorm.Tx) error { … })      // commits on nil, rolls back on an error or panic
-err = liteorm.TransactionRetry(ctx, db, liteorm.RetryPolicy{Max: 5}, fn)        // re-runs fn on a deadlock, serialization failure or lock timeout
+err = liteorm.TransactionRetry(ctx, db, liteorm.RetryPolicy{MaxAttempts: 5}, fn)        // re-runs fn on a deadlock, serialization failure or lock timeout
 v, err := liteorm.TransactionValue(ctx, db, func(tx *liteorm.Tx) (V, error) { … }) // returns fn's value once committed; TransactionRetryValue retries
 err = liteorm.Transaction(ctx, db, fn, liteorm.TxOptions{IsoLevel: liteorm.IsoSerializable}) // options go last, in every form
 err = liteorm.Transaction(ctx, tx, fn)                                          // on a transaction: a savepoint, which takes no options
@@ -152,7 +152,7 @@ On Postgres: `postgres.Listen`, `postgres.Notify`, `postgres.Pool` (see [Postgre
 | `liteorm.ErrUnique` · `ErrForeignKey` · `ErrNotNull` · `ErrCheck` · `ErrExclusion` (Postgres) | a constraint |
 | `liteorm.ErrDeadlock` · `ErrSerialization` · `ErrLockTimeout` | contention: retry the transaction |
 | `liteorm.ErrReadOnly` · `ErrInvalidArgument` | a write that can't be accepted · a value the databases disagree on |
-| `liteorm.ErrPermission` · `ErrAuth` | the user may not do that · the server refused the login |
+| `liteorm.ErrPermission` · `ErrAuthentication` | the user may not do that · the server refused the login |
 | `liteorm.ErrManagedTransaction` | `Commit` or `Rollback` inside a `Transaction` function, or on a transaction made by `WrapTx` |
 | `liteorm.ErrUnsupported` | something the backend lacks; `ErrNoTransactions`, `ErrNoConnPinning`, `ErrNoPing` and `sqlite.ErrUnsupportedBackend` match it too |
 | `sql.ErrTxDone` · `sql.ErrConnDone` | a finished transaction · a released pinned handle |

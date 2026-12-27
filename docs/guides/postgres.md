@@ -101,7 +101,7 @@ Do this instead:
 
 A `NoTx` migration in Go needs two connections, of your pool and of the pooler's: a transaction on the second one holds the lock that makes other instances wait.
 
-A login that PgBouncer refuses is `liteorm.ErrAuth`, as one that the server refuses. Two messages of PgBouncer can surprise. `prepared statement name is already in use` closes a connection on which a statement that can't be prepared, such as one with a wrong column name, is tried again; correct the statement. And a statement of a program that has died goes on to its end on the server, with its locks, before its transaction is rolled back; `statement_timeout` limits that.
+A login that PgBouncer refuses is `liteorm.ErrAuthentication`, as one that the server refuses. Two messages of PgBouncer can surprise. `prepared statement name is already in use` closes a connection on which a statement that can't be prepared, such as one with a wrong column name, is tried again; correct the statement. And a statement of a program that has died goes on to its end on the server, with its locks, before its transaction is rolled back; `statement_timeout` limits that.
 
 ### After a change to a table
 

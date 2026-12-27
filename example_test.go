@@ -36,8 +36,8 @@ func ExampleTransaction() {
 func ExampleTransactionRetry() {
 	ctx := context.Background()
 	policy := liteorm.RetryPolicy{
-		Max:     5,
-		Backoff: func(attempt int) time.Duration { return time.Duration(attempt) * 10 * time.Millisecond },
+		MaxAttempts: 5,
+		Backoff:     func(attempt int) time.Duration { return time.Duration(attempt) * 10 * time.Millisecond },
 	}
 	err := liteorm.TransactionRetry(ctx, db, policy, func(tx *liteorm.Tx) error {
 		_, err := tx.Exec(ctx, "UPDATE counters SET n = n + 1 WHERE name = ?", "visits")

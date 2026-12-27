@@ -875,8 +875,8 @@ var sentinelByState = map[string]error{
 	stateLockNotAvailable:    liteorm.ErrLockTimeout,
 	stateReadOnlyTransaction: liteorm.ErrReadOnly,
 	stateInsufficientPrivs:   liteorm.ErrPermission,
-	stateInvalidPassword:     liteorm.ErrAuth,
-	stateInvalidAuth:         liteorm.ErrAuth,
+	stateInvalidPassword:     liteorm.ErrAuthentication,
+	stateInvalidAuth:         liteorm.ErrAuthentication,
 }
 
 // normalizeError maps pgconn.PgError SQLSTATEs to liteorm sentinels, dual-wrapping
@@ -892,7 +892,7 @@ func normalizeError(err error) error {
 	}
 	if pg, ok := errors.AsType[*pgconn.PgError](err); ok {
 		if pg.Code == stateProtocolViolation && poolerLogins[pg.Message] {
-			return sqlerr.Wrap(liteorm.ErrAuth, err)
+			return sqlerr.Wrap(liteorm.ErrAuthentication, err)
 		}
 		return sqlerr.WithViolation(sqlerr.Classify(sentinelByState, pg.Code, err), violationOf(pg))
 	}

@@ -24,7 +24,7 @@ func unsetNoColor(t *testing.T) {
 func TestLevelInfoHidesStatements(t *testing.T) {
 	var buf bytes.Buffer
 	logger := slog.New(NewHandler(&buf, &Options{Level: slog.LevelInfo}))
-	logger.Debug(liteorm.MsgQuery, liteorm.AttrSQL, "SELECT 1", liteorm.AttrDur, time.Millisecond)
+	logger.Debug(liteorm.MsgQuery, liteorm.AttrSQL, "SELECT 1", liteorm.AttrDuration, time.Millisecond)
 	if buf.Len() != 0 {
 		t.Errorf("Level: Info logged a Debug statement: %q", buf.String())
 	}
@@ -42,7 +42,7 @@ func TestZeroOptionsKeepDefaults(t *testing.T) {
 		var buf bytes.Buffer
 		_ = NewHandler(&buf, opts).Handle(context.Background(), record(liteorm.MsgQuery,
 			slog.String(liteorm.AttrSQL, "SELECT 1"),
-			slog.Duration(liteorm.AttrDur, dur),
+			slog.Duration(liteorm.AttrDuration, dur),
 		))
 		return buf.String()
 	}
@@ -63,7 +63,7 @@ func TestZeroOptionsKeepDefaults(t *testing.T) {
 func TestStatementLineAttrs(t *testing.T) {
 	var buf bytes.Buffer
 	logger := slog.New(NewHandler(&buf, nil)).With("req", "42")
-	logger.Debug(liteorm.MsgQuery, liteorm.AttrSQL, "SELECT 1", liteorm.AttrDur, time.Millisecond, "tenant", "acme")
+	logger.Debug(liteorm.MsgQuery, liteorm.AttrSQL, "SELECT 1", liteorm.AttrDuration, time.Millisecond, "tenant", "acme")
 	out := buf.String()
 	for _, want := range []string{"SELECT 1", "req=42", "tenant=acme"} {
 		if !strings.Contains(out, want) {
@@ -81,7 +81,7 @@ func TestStatementLineAttrs(t *testing.T) {
 func TestGroupPrefixesKeys(t *testing.T) {
 	var buf bytes.Buffer
 	logger := slog.New(NewHandler(&buf, nil)).With("app", "shop").WithGroup("db").With("pool", "main")
-	logger.Debug(liteorm.MsgQuery, liteorm.AttrSQL, "SELECT 1", liteorm.AttrDur, time.Millisecond, "tenant", "acme")
+	logger.Debug(liteorm.MsgQuery, liteorm.AttrSQL, "SELECT 1", liteorm.AttrDuration, time.Millisecond, "tenant", "acme")
 	logger.Info("hello", "k", "v", slog.Group("g", "x", 1))
 	out := buf.String()
 	for _, want := range []string{"SELECT 1", "app=shop", "db.pool=main", "db.tenant=acme", "db.k=v", "db.g.x=1"} {
@@ -109,7 +109,7 @@ func TestNegativeSlowThresholdDisables(t *testing.T) {
 	var buf bytes.Buffer
 	_ = NewHandler(&buf, &Options{SlowThreshold: -1}).Handle(context.Background(), record(liteorm.MsgQuery,
 		slog.String(liteorm.AttrSQL, "SELECT 1"),
-		slog.Duration(liteorm.AttrDur, time.Hour),
+		slog.Duration(liteorm.AttrDuration, time.Hour),
 	))
 	if strings.Contains(buf.String(), "\033[33m") {
 		t.Errorf("a negative SlowThreshold still highlighted a slow statement: %q", buf.String())
@@ -133,7 +133,7 @@ func TestLevelVar(t *testing.T) {
 func TestAttrsOutputShape(t *testing.T) {
 	var buf bytes.Buffer
 	logger := slog.New(NewHandler(&buf, &Options{NoColor: true, AbsPath: true})).With("req", "42").WithGroup("db")
-	logger.Debug(liteorm.MsgQuery, liteorm.AttrSQL, "SELECT 1", liteorm.AttrDur, time.Millisecond, liteorm.AttrCaller, "/app/main.go:9", "tenant", "acme")
+	logger.Debug(liteorm.MsgQuery, liteorm.AttrSQL, "SELECT 1", liteorm.AttrDuration, time.Millisecond, liteorm.AttrCaller, "/app/main.go:9", "tenant", "acme")
 	line := strings.TrimSuffix(buf.String(), "\n")
 	if want := "1.00ms  SELECT 1 req=42 db.tenant=acme (/app/main.go:9)"; !strings.HasSuffix(line, want) {
 		t.Errorf("line = %q, want suffix %q", line, want)
@@ -157,7 +157,7 @@ func TestLineLayout(t *testing.T) {
 	}
 	const head = "\033[2m03:04:05.006\033[0m "
 	const tag = head + "\033[36m[liteorm]\033[0m "
-	ms := slog.Duration(liteorm.AttrDur, time.Millisecond)
+	ms := slog.Duration(liteorm.AttrDuration, time.Millisecond)
 	cases := []struct {
 		name string
 		rec  slog.Record
@@ -176,11 +176,11 @@ func TestLineLayout(t *testing.T) {
 			tag + "\033[32m1.00ms\033[0m  UPDATE t SET a = ? \033[2mreq=7\033[0m\n",
 		},
 		{
-			"slow", stmt(slog.Duration(liteorm.AttrDur, time.Second)),
+			"slow", stmt(slog.Duration(liteorm.AttrDuration, time.Second)),
 			tag + "\033[33m1.00s\033[0m  UPDATE t SET a = ? \033[2mreq=7\033[0m\n",
 		},
 		{
-			"error", stmt(slog.Duration(liteorm.AttrDur, time.Second), slog.String(liteorm.AttrError, "boom")),
+			"error", stmt(slog.Duration(liteorm.AttrDuration, time.Second), slog.String(liteorm.AttrError, "boom")),
 			tag + "\033[31m1.00s\033[0m  UPDATE t SET a = ? \033[2mreq=7\033[0m\n  \033[31mERROR: boom\033[0m\n",
 		},
 		{"debug", plain(slog.LevelDebug), head + "\033[2mDEBUG\033[0m ready \033[2mreq=7\033[0m\n"},

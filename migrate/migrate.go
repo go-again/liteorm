@@ -250,7 +250,7 @@ func WithTable(name string) Option { return func(m *Migrator) { m.table = name }
 // another runner's long step for longer than the database's lock timeout
 // (SQLite's busy_timeout). Retrying is safe because each attempt re-reads the
 // ledger and skips a step another runner applied. The default allows 50
-// attempts with a backoff growing to 250ms; raise Max for steps that hold the
+// attempts with a backoff growing to 250ms; raise MaxAttempts for steps that hold the
 // lock for minutes.
 func WithRetryPolicy(p liteorm.RetryPolicy) Option { return func(m *Migrator) { m.retry = p } }
 
@@ -263,7 +263,7 @@ func WithNewerVersionAllowed() Option { return func(m *Migrator) { m.allowNewer 
 
 // defaultRetry is the step-transaction retry policy unless WithRetryPolicy is set.
 var defaultRetry = liteorm.RetryPolicy{
-	Max: 50,
+	MaxAttempts: 50,
 	Backoff: func(attempt int) time.Duration {
 		return min(time.Duration(attempt)*10*time.Millisecond, 250*time.Millisecond)
 	},

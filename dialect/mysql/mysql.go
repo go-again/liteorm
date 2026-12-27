@@ -396,8 +396,8 @@ var sentinelByNumber = map[uint16]error{
 	erColumnAccessDenied:   liteorm.ErrPermission,
 	erSpecificAccessDenied: liteorm.ErrPermission,
 	erProcAccessDenied:     liteorm.ErrPermission,
-	erAccessDenied:         liteorm.ErrAuth,
-	erAccessDeniedNoPass:   liteorm.ErrAuth,
+	erAccessDenied:         liteorm.ErrAuthentication,
+	erAccessDeniedNoPass:   liteorm.ErrAuthentication,
 }
 
 // isReadOnlyOption reports whether a 1290 error names --read-only or

@@ -17,7 +17,7 @@ import (
 
 // TestPermissionErrorsAllServers: on every server backend, a statement the user
 // has no permission for fails with ErrPermission, and a login with a wrong
-// password or an unknown user fails with ErrAuth from Open. Neither is retryable.
+// password or an unknown user fails with ErrAuthentication from Open. Neither is retryable.
 func TestPermissionErrorsAllServers(t *testing.T) {
 	const password = "Limited123!"
 	ctx := context.Background()
@@ -92,7 +92,7 @@ func TestPermissionErrorsAllServers(t *testing.T) {
 				"CREATE DATABASE permission_db",
 			} {
 				_, err := limited.Exec(ctx, stmt)
-				if !errors.Is(err, liteorm.ErrPermission) || errors.Is(err, liteorm.ErrAuth) || liteorm.IsRetryable(err) {
+				if !errors.Is(err, liteorm.ErrPermission) || errors.Is(err, liteorm.ErrAuthentication) || liteorm.IsRetryable(err) {
 					t.Errorf("%s = %v, want ErrPermission, not retryable", stmt, err)
 				}
 			}
@@ -117,8 +117,8 @@ func TestPermissionErrorsAllServers(t *testing.T) {
 				if err == nil {
 					_ = db.Close()
 				}
-				if !errors.Is(err, liteorm.ErrAuth) || errors.Is(err, liteorm.ErrPermission) || liteorm.IsRetryable(err) {
-					t.Errorf("Open with a %s = %v, want ErrAuth, not retryable", what, err)
+				if !errors.Is(err, liteorm.ErrAuthentication) || errors.Is(err, liteorm.ErrPermission) || liteorm.IsRetryable(err) {
+					t.Errorf("Open with a %s = %v, want ErrAuthentication, not retryable", what, err)
 				}
 			}
 		})

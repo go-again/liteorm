@@ -25,7 +25,7 @@ func TestStatementLineFormat(t *testing.T) {
 	_ = h.Handle(context.Background(), record(liteorm.MsgQuery,
 		slog.String(liteorm.AttrSQL, "SELECT *\n  FROM users\n  WHERE id = $1"),
 		slog.Any(liteorm.AttrArgs, []any{42}),
-		slog.Duration(liteorm.AttrDur, 1500*time.Microsecond),
+		slog.Duration(liteorm.AttrDuration, 1500*time.Microsecond),
 		slog.String(liteorm.AttrCaller, "/app/main.go:31"),
 	))
 	out := buf.String()
@@ -56,7 +56,7 @@ func TestRelativeCallerPath(t *testing.T) {
 	var buf bytes.Buffer
 	_ = NewHandler(&buf, &Options{NoColor: true}).Handle(context.Background(), record(liteorm.MsgQuery,
 		slog.String(liteorm.AttrSQL, "SELECT 1"),
-		slog.Duration(liteorm.AttrDur, time.Millisecond),
+		slog.Duration(liteorm.AttrDuration, time.Millisecond),
 		slog.String(liteorm.AttrCaller, abs),
 	))
 	if want := "(" + filepath.Join("sub", "main.go") + ":42)"; !strings.Contains(buf.String(), want) {
@@ -67,7 +67,7 @@ func TestRelativeCallerPath(t *testing.T) {
 	buf.Reset()
 	_ = NewHandler(&buf, &Options{NoColor: true, AbsPath: true}).Handle(context.Background(), record(liteorm.MsgQuery,
 		slog.String(liteorm.AttrSQL, "SELECT 1"),
-		slog.Duration(liteorm.AttrDur, time.Millisecond),
+		slog.Duration(liteorm.AttrDuration, time.Millisecond),
 		slog.String(liteorm.AttrCaller, abs),
 	))
 	if !strings.Contains(buf.String(), "("+abs+")") {
@@ -80,7 +80,7 @@ func TestRelativeCallerPath(t *testing.T) {
 	outside := filepath.Join(filepath.VolumeName(cwd), string(filepath.Separator), "elsewhere", "pkg", "x.go") + ":7"
 	_ = NewHandler(&buf, &Options{NoColor: true}).Handle(context.Background(), record(liteorm.MsgQuery,
 		slog.String(liteorm.AttrSQL, "SELECT 1"),
-		slog.Duration(liteorm.AttrDur, time.Millisecond),
+		slog.Duration(liteorm.AttrDuration, time.Millisecond),
 		slog.String(liteorm.AttrCaller, outside),
 	))
 	if !strings.Contains(buf.String(), "("+outside+")") {
@@ -91,7 +91,7 @@ func TestRelativeCallerPath(t *testing.T) {
 	buf.Reset()
 	_ = NewHandler(&buf, &Options{NoColor: true}).Handle(context.Background(), record(liteorm.MsgQuery,
 		slog.String(liteorm.AttrSQL, "SELECT 1"),
-		slog.Duration(liteorm.AttrDur, time.Millisecond),
+		slog.Duration(liteorm.AttrDuration, time.Millisecond),
 		slog.String(liteorm.AttrCaller, "/app/main.go"),
 	))
 	if !strings.Contains(buf.String(), "(/app/main.go)") {
@@ -106,7 +106,7 @@ func TestArgsAreDelimited(t *testing.T) {
 	_ = NewHandler(&buf, &Options{NoColor: true}).Handle(context.Background(), record(liteorm.MsgExec,
 		slog.String(liteorm.AttrSQL, "INSERT INTO t VALUES (?, ?, ?)"),
 		slog.Any(liteorm.AttrArgs, []any{42, "ada lovelace", nil}),
-		slog.Duration(liteorm.AttrDur, time.Millisecond),
+		slog.Duration(liteorm.AttrDuration, time.Millisecond),
 	))
 	if want := `args=[42, "ada lovelace", NULL]`; !strings.Contains(buf.String(), want) {
 		t.Errorf("args not delimited: %q missing %q", buf.String(), want)
@@ -117,7 +117,7 @@ func TestArgsAreDelimited(t *testing.T) {
 	_ = NewHandler(&buf, &Options{NoColor: true}).Handle(context.Background(), record(liteorm.MsgExec,
 		slog.String(liteorm.AttrSQL, "INSERT INTO secrets VALUES (?)"),
 		slog.Int(liteorm.AttrArgs, 1),
-		slog.Duration(liteorm.AttrDur, time.Millisecond),
+		slog.Duration(liteorm.AttrDuration, time.Millisecond),
 	))
 	if !strings.Contains(buf.String(), "args=<1 hidden>") {
 		t.Errorf("redacted args should show a hidden count: %q", buf.String())
@@ -130,7 +130,7 @@ func TestExecLineShowsRowsAndError(t *testing.T) {
 	_ = h.Handle(context.Background(), record(liteorm.MsgExec,
 		slog.String(liteorm.AttrSQL, "DELETE FROM t WHERE id = ?"),
 		slog.Int64(liteorm.AttrRows, 3),
-		slog.Duration(liteorm.AttrDur, time.Millisecond),
+		slog.Duration(liteorm.AttrDuration, time.Millisecond),
 		slog.Any(liteorm.AttrError, "boom"),
 	))
 	out := buf.String()
@@ -145,7 +145,7 @@ func TestColorEnabled(t *testing.T) {
 	h := NewHandler(&buf, &Options{})
 	_ = h.Handle(context.Background(), record(liteorm.MsgQuery,
 		slog.String(liteorm.AttrSQL, "SELECT 1"),
-		slog.Duration(liteorm.AttrDur, time.Millisecond),
+		slog.Duration(liteorm.AttrDuration, time.Millisecond),
 	))
 	if !strings.Contains(buf.String(), "\033[") {
 		t.Error("color is on by default and must emit ANSI codes")

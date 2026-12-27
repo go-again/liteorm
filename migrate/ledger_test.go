@@ -168,8 +168,8 @@ func TestToBool(t *testing.T) {
 // step for the documented 50 attempts, waiting up to 250ms between them.
 func TestDefaultRetryPolicy(t *testing.T) {
 	m := New(liteorm.New(&recQuerier{}, sqlgen.SQLite))
-	if m.retry.Max != 50 {
-		t.Errorf("default Max = %d, want 50", m.retry.Max)
+	if m.retry.MaxAttempts != 50 {
+		t.Errorf("default Max = %d, want 50", m.retry.MaxAttempts)
 	}
 	for attempt, want := range map[int]time.Duration{1: 10 * time.Millisecond, 25: 250 * time.Millisecond, 49: 250 * time.Millisecond} {
 		if got := m.retry.Backoff(attempt); got != want {

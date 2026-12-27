@@ -64,14 +64,14 @@ var (
 	// classified. Not retryable: the statement fails again until the permission is
 	// granted.
 	ErrPermission = errors.New("liteorm: permission denied")
-	// ErrAuth: the server refused the login: a wrong password, an unknown user, or
+	// ErrAuthentication: the server refused the login: a wrong password, an unknown user, or
 	// a user who may not log in this way. It is what a backend's Open returns
 	// then, and what a statement returns when the pool has to open a connection
 	// after the credentials changed. Postgres 28P01 and 28000, a login that
 	// PgBouncer refuses itself (08P01), MySQL and MariaDB 1045 and 1698, SQL Server
 	// 18456. SQLite has no logins and never returns it.
 	// Not retryable: the login fails again until the credentials are right.
-	ErrAuth = errors.New("liteorm: authentication failed")
+	ErrAuthentication = errors.New("liteorm: authentication failed")
 )
 
 // ErrTransactionLost is matched by the error of every statement in a transaction, and of

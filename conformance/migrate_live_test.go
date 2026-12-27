@@ -121,7 +121,7 @@ func TestMigrateConcurrentRunnersServer(t *testing.T) {
 						<-start
 						// One attempt only: a retry would hide a lock ordering
 						// that deadlocks or times out.
-						m := migrate.New(db, migrate.WithTable("mr_ledger"), migrate.WithRetryPolicy(liteorm.RetryPolicy{Max: 1}))
+						m := migrate.New(db, migrate.WithTable("mr_ledger"), migrate.WithRetryPolicy(liteorm.RetryPolicy{MaxAttempts: 1}))
 						counts[i], errs[i] = m.Up(context.Background(), slices.Clone(migs))
 					})
 				}

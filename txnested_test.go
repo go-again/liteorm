@@ -87,7 +87,7 @@ func TestTransactionOptions(t *testing.T) {
 
 	c := &txConn{}
 	n := 0
-	if err := TransactionRetry(ctx, New(c, sqlgen.SQLite), RetryPolicy{Max: 3}, func(*Tx) error {
+	if err := TransactionRetry(ctx, New(c, sqlgen.SQLite), RetryPolicy{MaxAttempts: 3}, func(*Tx) error {
 		if n++; n < 3 {
 			return ErrSerialization
 		}
@@ -127,7 +127,7 @@ func TestTransactionNested(t *testing.T) {
 			return Transaction(ctx, tx, func(sp *Tx) error { _ = sp.Commit(ctx); return nil })
 		}, ErrManagedTransaction, "begin save undo commit"},
 		"is tried once": {func(tx *Tx) error {
-			return TransactionRetry(ctx, tx, RetryPolicy{Max: 5}, func(*Tx) error { calls++; return ErrDeadlock })
+			return TransactionRetry(ctx, tx, RetryPolicy{MaxAttempts: 5}, func(*Tx) error { calls++; return ErrDeadlock })
 		}, ErrDeadlock, "begin save undo commit"},
 	} {
 		c, err := nest(tc.inner)

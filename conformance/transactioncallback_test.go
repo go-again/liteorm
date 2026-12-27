@@ -78,7 +78,7 @@ func TestTransactionValueAllBackends(t *testing.T) {
 			if n, err := liteorm.TransactionValue(ctx, b.db, insert(10, nil)); n != 6 || err != nil {
 				t.Errorf("committed: %d, %v; want 6", n, err)
 			}
-			if n, err := liteorm.TransactionRetryValue(ctx, b.db, liteorm.RetryPolicy{Max: 3}, insert(11, failed)); n != 0 || !errors.Is(err, failed) {
+			if n, err := liteorm.TransactionRetryValue(ctx, b.db, liteorm.RetryPolicy{MaxAttempts: 3}, insert(11, failed)); n != 0 || !errors.Is(err, failed) {
 				t.Errorf("rolled back: %d, %v; want 0 and the function's error", n, err)
 			}
 			if n := qpCount(t, b.db); n != 6 {

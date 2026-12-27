@@ -28,12 +28,12 @@ const (
 	MsgQuery = "liteorm.query" // a Query (SELECT / RETURNING) event
 	MsgExec  = "liteorm.exec"  // an Exec (INSERT/UPDATE/DELETE/DDL) event
 
-	AttrSQL    = "sql"    // the SQL text, with the dialect's placeholders
-	AttrArgs   = "args"   // the bind args ([]any) or, when redacted, their count (int)
-	AttrDur    = "dur"    // time.Duration the statement took
-	AttrRows   = "rows"   // int64 rows affected (Exec only; absent for queries)
-	AttrCaller = "caller" // "file:line" of the Go code that issued the statement
-	AttrError  = "err"    // the error, if the statement failed
+	AttrSQL      = "sql"    // the SQL text, with the dialect's placeholders
+	AttrArgs     = "args"   // the bind args ([]any) or, when redacted, their count (int)
+	AttrDuration = "dur"    // time.Duration the statement took
+	AttrRows     = "rows"   // int64 rows affected (Exec only; absent for queries)
+	AttrCaller   = "caller" // "file:line" of the Go code that issued the statement
+	AttrError    = "err"    // the error, if the statement failed
 )
 
 // logStmt emits a statement event. The caller has already confirmed the logger
@@ -42,7 +42,7 @@ const (
 // times it once and passes it here, so it is not recomputed).
 func logStmt(ctx context.Context, log *slog.Logger, msg, query string, args []any, logArgs bool, dur time.Duration, rows int64, err error) {
 	attrs := make([]slog.Attr, 0, 6)
-	attrs = append(attrs, slog.String(AttrSQL, query), slog.Duration(AttrDur, dur))
+	attrs = append(attrs, slog.String(AttrSQL, query), slog.Duration(AttrDuration, dur))
 	if logArgs {
 		attrs = append(attrs, slog.Any(AttrArgs, capArgs(args)))
 	} else {

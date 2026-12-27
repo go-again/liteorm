@@ -256,7 +256,7 @@ func ufDocs(t *testing.T, db *liteorm.DB, form string, upsert func(liteorm.Sessi
 // ufClaim takes the key of k over when nobody has it, or whoever had it is older than a
 // day, and else returns the row of who has it.
 func ufClaim(ctx context.Context, db *liteorm.DB, k ufKey) (winner ufKey, mine bool, err error) {
-	retry := liteorm.RetryPolicy{Max: 20, Backoff: func(attempt int) time.Duration { return time.Duration(attempt) * time.Millisecond }}
+	retry := liteorm.RetryPolicy{MaxAttempts: 20, Backoff: func(attempt int) time.Duration { return time.Duration(attempt) * time.Millisecond }}
 	err = liteorm.TransactionRetry(ctx, db, retry, func(tx *liteorm.Tx) error {
 		keys := query.NewRepo[ufKey](tx)
 		winner, mine = k, true

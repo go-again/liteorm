@@ -697,7 +697,7 @@ func (m *GoMigrator) whenFree(ctx context.Context, try func() error) error {
 		}
 		if !errors.Is(err, errLockHeld) {
 			_, unfinished := errors.AsType[*UnfinishedError](err)
-			if failed++; failed >= defaultRetry.Max || !liteorm.IsRetryable(err) && (!unfinished || sure) {
+			if failed++; failed >= defaultRetry.MaxAttempts || !liteorm.IsRetryable(err) && (!unfinished || sure) {
 				return err
 			}
 		}

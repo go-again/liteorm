@@ -135,14 +135,14 @@ Under `serializable` (or `repeatable read`) isolation, a transaction can fail wi
 
 ```go
 err := liteorm.TransactionRetry(ctx, db, liteorm.RetryPolicy{
-	Max:     5,
-	Backoff: func(attempt int) time.Duration { return time.Duration(attempt) * 10 * time.Millisecond },
+	MaxAttempts: 5,
+	Backoff:     func(attempt int) time.Duration { return time.Duration(attempt) * 10 * time.Millisecond },
 }, func(tx *liteorm.Tx) error {
 	return transfer(ctx, tx, from, to, amount)
 })
 ```
 
-`RetryPolicy.Max` is the maximum number of attempts (a value of 0 or less means a single attempt), and the last error is returned once they are exhausted. `Backoff` gets the 1-based number of the attempt that just failed and returns how long to wait before the next; a `nil` `Backoff` retries immediately, and a context that ends between attempts stops the retries. The error then matches both the context's error and the last attempt's, so `errors.Is(err, context.DeadlineExceeded)` and `liteorm.IsRetryable(err)` are both true: check the context first in a retry loop of your own.
+`RetryPolicy.MaxAttempts` is the maximum number of attempts (a value of 0 or less means a single attempt), and the last error is returned once they are exhausted. `Backoff` gets the 1-based number of the attempt that just failed and returns how long to wait before the next; a `nil` `Backoff` retries immediately, and a context that ends between attempts stops the retries. The error then matches both the context's error and the last attempt's, so `errors.Is(err, context.DeadlineExceeded)` and `liteorm.IsRetryable(err)` are both true: check the context first in a retry loop of your own.
 
 `liteorm.TransactionRetryValue` retries a function that returns a value, and returns the value of the attempt that committed.
 

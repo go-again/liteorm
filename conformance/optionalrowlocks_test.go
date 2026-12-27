@@ -91,7 +91,7 @@ func TestOptionalRowLocks(t *testing.T) {
 				wg.Go(func() {
 					for range each {
 						// InnoDB may refuse one of several waiters as a deadlock or a changed row.
-						if err := liteorm.TransactionRetry(ctx, b.db, liteorm.RetryPolicy{Max: 20}, func(tx *liteorm.Tx) error {
+						if err := liteorm.TransactionRetry(ctx, b.db, liteorm.RetryPolicy{MaxAttempts: 20}, func(tx *liteorm.Tx) error {
 							return addOne(ctx, tx, "n")
 						}); err != nil {
 							t.Error(err)

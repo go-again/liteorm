@@ -165,7 +165,7 @@ func (h *handler) parseStatement(r slog.Record) statement {
 		switch a.Key {
 		case liteorm.AttrSQL:
 			st.sql = a.Value.String()
-		case liteorm.AttrDur:
+		case liteorm.AttrDuration:
 			st.dur = a.Value.Duration()
 		case liteorm.AttrCaller:
 			st.caller = a.Value.String()

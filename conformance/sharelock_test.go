@@ -170,7 +170,7 @@ func TestRetryAfterConcurrentUpdate(t *testing.T) {
 			t.Cleanup(func() { _, _ = b.db.Exec(ctx, "DROP TABLE IF EXISTS share_rows") })
 			const increment = "UPDATE share_rows SET n = n + 1 WHERE id = 1"
 			attempts := 0
-			err := liteorm.TransactionRetry(ctx, b.db, liteorm.RetryPolicy{Max: 3}, func(tx *liteorm.Tx) error {
+			err := liteorm.TransactionRetry(ctx, b.db, liteorm.RetryPolicy{MaxAttempts: 3}, func(tx *liteorm.Tx) error {
 				attempts++
 				if _, err := query.Select[shareRow](tx).All(ctx); err != nil {
 					return err

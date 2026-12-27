@@ -42,7 +42,7 @@ func TestNormalizeError(t *testing.T) {
 	for _, n := range []int32{229, 230, 262, 297, 300, 916, 15247} {
 		check(n, "permission denied", liteorm.ErrPermission)
 	}
-	check(18456, "Login failed for user 'app'.", liteorm.ErrAuth)
+	check(18456, "Login failed for user 'app'.", liteorm.ErrAuthentication)
 	// The message says that the object is missing or the permission is.
 	if err := normalizeError(mssqldriver.Error{Number: 3701}); errors.Is(err, liteorm.ErrPermission) {
 		t.Error("3701 (cannot drop: missing or no permission) must not map to ErrPermission")

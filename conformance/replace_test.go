@@ -369,7 +369,7 @@ func replaceTakesTurns(t *testing.T, db *liteorm.DB) {
 		for i, set := range sets {
 			wg.Go(func() {
 				// MySQL sees a deadlock where one call inserts beside a row another waits for.
-				errs[i] = liteorm.TransactionRetry(ctx, db, liteorm.RetryPolicy{Max: 10}, func(tx *liteorm.Tx) error {
+				errs[i] = liteorm.TransactionRetry(ctx, db, liteorm.RetryPolicy{MaxAttempts: 10}, func(tx *liteorm.Tx) error {
 					return replace(tx, set...)
 				})
 			})
@@ -405,7 +405,7 @@ func replaceTakesTurns(t *testing.T, db *liteorm.DB) {
 		errs := make([]error, 2)
 		for i := range errs {
 			wg.Go(func() {
-				errs[i] = liteorm.TransactionRetry(ctx, db, liteorm.RetryPolicy{Max: 10}, func(tx *liteorm.Tx) error {
+				errs[i] = liteorm.TransactionRetry(ctx, db, liteorm.RetryPolicy{MaxAttempts: 10}, func(tx *liteorm.Tx) error {
 					return marks(tx, int64(i+1))
 				})
 			})

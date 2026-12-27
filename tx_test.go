@@ -52,7 +52,7 @@ func TestTxRetry_RetriesUntilSuccess(t *testing.T) {
 	fc := &recConn{}
 	db := New(fc, sqlgen.SQLite)
 	calls := 0
-	err := TransactionRetry(context.Background(), db, RetryPolicy{Max: 5}, func(*Tx) error {
+	err := TransactionRetry(context.Background(), db, RetryPolicy{MaxAttempts: 5}, func(*Tx) error {
 		calls++
 		if calls < 3 {
 			return fmt.Errorf("transient: %w", ErrSerialization)
@@ -73,7 +73,7 @@ func TestTxRetry_RetriesUntilSuccess(t *testing.T) {
 func TestTxRetry_GivesUpAfterMax(t *testing.T) {
 	db := New(&recConn{}, sqlgen.SQLite)
 	calls := 0
-	err := TransactionRetry(context.Background(), db, RetryPolicy{Max: 2}, func(*Tx) error {
+	err := TransactionRetry(context.Background(), db, RetryPolicy{MaxAttempts: 2}, func(*Tx) error {
 		calls++
 		return fmt.Errorf("deadlock: %w", ErrDeadlock)
 	})
@@ -91,7 +91,7 @@ func TestTxRetry_RetriesCommitFailure(t *testing.T) {
 	fc := &recConn{commitFailsFor: 1}
 	db := New(fc, sqlgen.SQLite)
 	calls := 0
-	err := TransactionRetry(context.Background(), db, RetryPolicy{Max: 3}, func(*Tx) error {
+	err := TransactionRetry(context.Background(), db, RetryPolicy{MaxAttempts: 3}, func(*Tx) error {
 		calls++
 		return nil
 	})
@@ -107,7 +107,7 @@ func TestTxRetry_NonRetryableStopsImmediately(t *testing.T) {
 	db := New(&recConn{}, sqlgen.SQLite)
 	boom := errors.New("boom")
 	calls := 0
-	err := TransactionRetry(context.Background(), db, RetryPolicy{Max: 5}, func(*Tx) error {
+	err := TransactionRetry(context.Background(), db, RetryPolicy{MaxAttempts: 5}, func(*Tx) error {
 		calls++
 		return boom
 	})
@@ -199,7 +199,7 @@ func TestTxRetry_ContextEndsBetweenAttempts(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			calls := 0
-			err := TransactionRetry(ctx, New(&recConn{}, sqlgen.SQLite), RetryPolicy{Max: 5, Backoff: backoff}, func(*Tx) error {
+			err := TransactionRetry(ctx, New(&recConn{}, sqlgen.SQLite), RetryPolicy{MaxAttempts: 5, Backoff: backoff}, func(*Tx) error {
 				calls++
 				cancel()
 				return fmt.Errorf("transient: %w", ErrDeadlock)
@@ -255,17 +255,17 @@ func TestTransactionRetryValue(t *testing.T) {
 		return calls, nil
 	}
 	db := New(&recConn{}, sqlgen.SQLite)
-	if got, err := TransactionRetryValue(context.Background(), db, RetryPolicy{Max: 5}, attempt); got != 3 || err != nil {
+	if got, err := TransactionRetryValue(context.Background(), db, RetryPolicy{MaxAttempts: 5}, attempt); got != 3 || err != nil {
 		t.Errorf("third attempt succeeds: %d, %v; want 3", got, err)
 	}
 	calls = 0
-	if got, err := TransactionRetryValue(context.Background(), db, RetryPolicy{Max: 2}, attempt); got != 0 || !errors.Is(err, ErrDeadlock) || calls != 2 {
+	if got, err := TransactionRetryValue(context.Background(), db, RetryPolicy{MaxAttempts: 2}, attempt); got != 0 || !errors.Is(err, ErrDeadlock) || calls != 2 {
 		t.Errorf("out of attempts: %d, %v after %d calls; want 0 and the deadlock after 2", got, err, calls)
 	}
 	calls = 0
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	got, err := TransactionRetryValue(ctx, db, RetryPolicy{Max: 5, Backoff: func(int) time.Duration { cancel(); return time.Hour }}, attempt)
+	got, err := TransactionRetryValue(ctx, db, RetryPolicy{MaxAttempts: 5, Backoff: func(int) time.Duration { cancel(); return time.Hour }}, attempt)
 	if got != 0 || !errors.Is(err, context.Canceled) || !errors.Is(err, ErrDeadlock) || calls != 1 {
 		t.Errorf("ctx ends: %d, %v after %d calls; want 0, both errors, 1 call", got, err, calls)
 	}

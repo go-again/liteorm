@@ -514,7 +514,7 @@ func TestMigrateConcurrentRunners(t *testing.T) {
 				for i, db := range dbs {
 					wg.Go(func() {
 						<-start
-						m := migrate.New(db, migrate.WithRetryPolicy(liteorm.RetryPolicy{Max: 1}))
+						m := migrate.New(db, migrate.WithRetryPolicy(liteorm.RetryPolicy{MaxAttempts: 1}))
 						counts[i], errs[i] = m.Up(context.Background(), slices.Clone(migs))
 					})
 				}
@@ -702,7 +702,7 @@ func TestMigrateWaitsOutSlowStep(t *testing.T) {
 	// against slow steps that take under a second on an idle host. The default
 	// 50 attempts last about twelve seconds, which a starved host can outrun.
 	retry := migrate.WithRetryPolicy(liteorm.RetryPolicy{
-		Max: 1000,
+		MaxAttempts: 1000,
 		Backoff: func(attempt int) time.Duration {
 			return min(time.Duration(attempt)*10*time.Millisecond, 250*time.Millisecond)
 		},

@@ -196,14 +196,13 @@ func (t *Tx) abandon(ctx context.Context, nested bool) error {
 	return t.Rollback(ctx)
 }
 
-// RetryPolicy configures TransactionRetry and TransactionRetryValue. Max is the
-// maximum number of attempts (a value <= 0 is treated as 1, a single attempt). Backoff, when set, returns how long to
-// wait before the next attempt, given the 1-based attempt number that just
-// failed; a nil Backoff retries immediately.
+// RetryPolicy configures TransactionRetry and TransactionRetryValue.
 type RetryPolicy struct {
-	// Max is the most attempts made, the first included.
-	Max int
-	// Backoff returns the wait after the given attempt failed; nil waits not at all.
+	// MaxAttempts is the most attempts made, the first included. A value of 0 or less is a
+	// single attempt.
+	MaxAttempts int
+	// Backoff returns how long to wait before the next attempt, given the number of the one
+	// that just failed, from 1. Without it the next attempt follows at once.
 	Backoff func(attempt int) time.Duration
 }
 
@@ -231,7 +230,7 @@ func TransactionRetry(ctx context.Context, db Transactor, p RetryPolicy, fn func
 // it returns the value of the attempt that committed, or the zero R with an
 // error.
 func TransactionRetryValue[R any](ctx context.Context, db Transactor, p RetryPolicy, fn func(tx *Tx) (R, error), opts ...TxOptions) (R, error) {
-	attempts := p.Max
+	attempts := p.MaxAttempts
 	if attempts <= 0 || db.nested() {
 		attempts = 1
 	}

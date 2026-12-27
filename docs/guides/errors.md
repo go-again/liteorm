@@ -21,7 +21,7 @@ All of them live in the core package, `liteorm.org` (imported as `liteorm`):
 | `liteorm.ErrLockTimeout` | gave up waiting for a lock (retryable) |
 | `liteorm.ErrReadOnly` | a write in a read-only transaction or database (not retryable) |
 | `liteorm.ErrPermission` | the connected user is not allowed to do what the statement asks (not retryable) |
-| `liteorm.ErrAuth` | the server refused the login (not retryable) |
+| `liteorm.ErrAuthentication` | the server refused the login (not retryable) |
 | `liteorm.ErrInvalidArgument` | a bind argument the databases disagree on: an unsigned integer above `math.MaxInt64`, a floating-point NaN or infinity, or a time in a year the database doesn't store; on a remote SQLite session also a string that isn't valid UTF-8 |
 | `liteorm.ErrManagedTransaction` | `Commit` or `Rollback` on the transaction that `Transaction` or `TransactionRetry` (or its `Value` form) passed to your function, which the helper ends itself |
 | `liteorm.ErrUnsupported` | the backend or the dialect cannot perform the operation (matched by the three below and by LiteORM's errors for a feature the backend or dialect lacks) |
@@ -60,7 +60,7 @@ Not every backend can produce every sentinel. Test for the ones relevant to your
 | `ErrLockTimeout` | `SQLITE_BUSY`, `SQLITE_LOCKED` | `55P03` | `1205`, `3572` | `1222` |
 | `ErrReadOnly` | `SQLITE_READONLY` and its extended codes | `25006` | `1792`, `1836`, `1874`, `1290` (`--read-only`, `--super-read-only`) | `3906` |
 | `ErrPermission` | `SQLITE_AUTH` | `42501` | `1044`, `1142`, `1143`, `1227`, `1370` | `229`, `230`, `262`, `297`, `300`, `916`, `15247` |
-| `ErrAuth` | — | `28P01`, `28000`, a login PgBouncer refuses (`08P01`) | `1045`, `1698` | `18456` |
+| `ErrAuthentication` | — | `28P01`, `28000`, a login PgBouncer refuses (`08P01`) | `1045`, `1698` | `18456` |
 
 SQLite reports a busy database in two ways. `SQLITE_BUSY_SNAPSHOT` means a transaction that started by reading in WAL mode tried to write after another connection committed; only re-running the whole transaction resolves it, so it is `ErrSerialization`. It arises only with the deferred transaction lock: `sqlite.Open` begins read-write transactions with `BEGIN IMMEDIATE`, which takes the write lock up front. Any other `SQLITE_BUSY` or `SQLITE_LOCKED` means a lock was still held when the busy timeout ran out, so it is `ErrLockTimeout`.
 
@@ -74,7 +74,7 @@ On MariaDB, `ErrSerialization` means a transaction tried to change or lock a row
 
 `ErrReadOnly` means the database refused a write because it can't accept one: the transaction began with `TxOptions.ReadOnly` (see [transaction options](transactions.md#transaction-options)), the server or database is read-only (a Postgres hot standby, a MySQL server running with `--read-only` or `--super-read-only`, a SQL Server database set `READ_ONLY`), or a SQLite file or connection is read-only. Running the same write again fails the same way, so `IsRetryable` is false for it. MySQL `1290` also reports other server options, such as `--secure-file-priv`; only the read-only options map to `ErrReadOnly`.
 
-`ErrPermission` and `ErrAuth` tell the two ways apart in which a server turns a user down: `ErrAuth` is a login it refuses, and `ErrPermission` a statement the logged-in user has no privilege for. `ErrAuth` normally comes from a backend's `Open`, and from a later statement when the pool opens another connection after the credentials changed. A database the user may not enter is `ErrPermission` on MySQL (`1044`) and Postgres (`42501`). SQLite has no users: there `ErrPermission` means that an authorizer set on the connection refused the statement, and `ErrAuth` never occurs.
+`ErrPermission` and `ErrAuthentication` tell the two ways apart in which a server turns a user down: `ErrAuthentication` is a login it refuses, and `ErrPermission` a statement the logged-in user has no privilege for. `ErrAuthentication` normally comes from a backend's `Open`, and from a later statement when the pool opens another connection after the credentials changed. A database the user may not enter is `ErrPermission` on MySQL (`1044`) and Postgres (`42501`). SQLite has no users: there `ErrPermission` means that an authorizer set on the connection refused the statement, and `ErrAuthentication` never occurs.
 
 SQL Server doesn't always say that a permission is missing. A `DROP` or `ALTER` of a table the user may not change fails with "it does not exist or you do not have permission", and opening a database the login can't enter fails with "Cannot open database". Both could mean something else, so LiteORM leaves them unclassified.
 
@@ -189,7 +189,7 @@ if errors.As(err, &pgErr) {
 `ErrDeadlock`, `ErrSerialization` and `ErrLockTimeout` indicate the transaction can be retried. Test them together with `liteorm.IsRetryable` rather than one sentinel at a time, since the same contention surfaces as a different one on each backend, and let `liteorm.TransactionRetry` run the retry loop with a fresh transaction per attempt:
 
 ```go
-err := liteorm.TransactionRetry(ctx, db, liteorm.RetryPolicy{Max: 5}, func(tx *liteorm.Tx) error {
+err := liteorm.TransactionRetry(ctx, db, liteorm.RetryPolicy{MaxAttempts: 5}, func(tx *liteorm.Tx) error {
 	return doWork(ctx, tx)
 })
 ```

@@ -212,7 +212,7 @@ var sentinelByNumber = map[int32]error{
 	errStatePermission:   liteorm.ErrPermission,
 	errDatabaseDenied:    liteorm.ErrPermission,
 	errAdminActionDenied: liteorm.ErrPermission,
-	errLoginFailed:       liteorm.ErrAuth,
+	errLoginFailed:       liteorm.ErrAuthentication,
 }
 
 // constraintSentinel tells apart the constraints that share error 547, which

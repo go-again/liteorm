@@ -21,7 +21,7 @@ func ExampleNewHandler() {
 	r.AddAttrs(
 		slog.String(liteorm.AttrSQL, "UPDATE users SET name = ? WHERE id = ?"),
 		slog.Any(liteorm.AttrArgs, []any{"Ada", 7}),
-		slog.Duration(liteorm.AttrDur, 1500*time.Microsecond),
+		slog.Duration(liteorm.AttrDuration, 1500*time.Microsecond),
 		slog.Int64(liteorm.AttrRows, 1),
 	)
 	_ = h.Handle(context.Background(), r)
