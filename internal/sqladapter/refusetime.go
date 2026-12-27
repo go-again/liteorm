@@ -3,6 +3,7 @@ package sqladapter
 import (
 	"database/sql"
 	"fmt"
+	"reflect"
 	"time"
 
 	"liteorm.org/internal/invalidarg"
@@ -23,8 +24,8 @@ func refuseTimes(args []any, holds func(time.Time, typedarg.Arg) bool) error {
 				a = wall
 			}
 		}
-		if p, ok := a.(*time.Time); ok && p != nil {
-			a = *p
+		for rv := reflect.ValueOf(a); rv.Kind() == reflect.Pointer && !rv.IsNil(); rv = reflect.ValueOf(a) {
+			a = rv.Elem().Interface()
 		}
 		if t, ok := a.(time.Time); ok && !holds(t, mark) {
 			return fmt.Errorf("%w: argument %d is a time in a year this database does not store", invalidarg.Err, i+1)

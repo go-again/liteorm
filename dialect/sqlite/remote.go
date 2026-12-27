@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	liteorm "liteorm.org"
@@ -36,6 +37,10 @@ import (
 // handler or table filter, streaming and enumerating large objects — need a
 // database opened with Open/OpenEncrypted/a vault entry point.
 //
+// A time is stored as the text that a local session gives it, in UTC, so rows written locally
+// and through a server compare and match. A *sql.DB of a driver whose database is in this
+// process writes times as that driver does.
+//
 // A remote session has no read-only transactions: BeginTx with
 // TxOptions.ReadOnly returns an error (see errRemoteReadOnly). Restrict writes
 // with the server's grants instead.
@@ -43,7 +48,7 @@ import (
 // WrapDB does not connect: the first statement reaches the server. The
 // returned liteorm.DB owns db: its Close closes the connection pool.
 func WrapDB(db *sql.DB, opts ...liteorm.Option) *liteorm.DB {
-	return liteorm.New(sqladapter.NewPool(db, remoteConfig), sqlgen.SQLite, opts...)
+	return liteorm.New(sqladapter.NewPool(db, remoteConfig()), sqlgen.SQLite, opts...)
 }
 
 // errRemoteReadOnly refuses a read-only transaction on a remote session. The
@@ -53,13 +58,64 @@ func WrapDB(db *sql.DB, opts ...liteorm.Option) *liteorm.DB {
 // ending abnormally leaves query-only for its next user.
 var errRemoteReadOnly = unsupported.Mark(errors.New("sqlite: read-only transactions are not supported on a remote session"))
 
-// remoteConfig adapts a remote session: its transactions begin as database/sql
-// ones, after checkRemoteTx, and arguments are stored as on a local database.
-var remoteConfig = sqladapter.Config{Dialect: sqlgen.SQLite, Normalize: normalizeRemote, Check: checkRemoteTx, Refuse: refuseConnState, Args: bindRemote, HoldsTime: holdsTime, TextTime: textZone{}.read, Native: sqladapter.KeepMarks, Ended: remoteTxEnded, Unanswered: unanswered, Volatile: inMemory}
+// remoteConfig returns how to talk to a session of WrapDB or WrapConn: its transactions begin
+// as database/sql ones, after checkRemoteTx, and arguments are stored as on a local database.
+func remoteConfig() sqladapter.Config {
+	r := new(remoteSession)
+	cfg := sqladapter.Config{Dialect: sqlgen.SQLite, Normalize: normalizeRemote, Check: checkRemoteTx, Refuse: r.refuse, Args: r.bind, HoldsTime: holdsTime, TextTime: textZone{}.read, Native: sqladapter.KeepMarks, Ended: remoteTxEnded, Unanswered: unanswered, Volatile: inMemory}
+	begin := cfg
+	cfg.Begin = func(ctx context.Context, src sqladapter.TxBeginner, opts liteorm.TxOptions) (liteorm.Tx, error) {
+		if err := r.learn(ctx, src); err != nil { // a transaction can't be asked
+			return nil, normalizeRemote(err)
+		}
+		return sqladapter.BeginTx(ctx, src, begin, opts)
+	}
+	return cfg
+}
 
-// bindRemote binds times as a local database does, and a nil byte slice as NULL: the quicSQL
-// driver sends one as an empty blob.
-func bindRemote(args []any) []any { return sqladapter.NullNilBytes(bindTimes(args)) }
+// remoteSession is what is known of the database behind a wrapped pool or connection.
+type remoteSession struct {
+	place atomic.Int32 // one of the constants below
+}
+
+// Where the database of a remoteSession is.
+const (
+	placeUnknown int32 = iota
+	placeServer        // behind a quicSQL server
+	placeLocal         // in this process: the pool of another driver
+)
+
+// learn finds out, once, whether src, a *sql.DB or a *sql.Conn, reaches a server. It runs
+// before the first statement and the first transaction, so that what follows can rely on it.
+func (r *remoteSession) learn(ctx context.Context, src any) error {
+	if r.place.Load() != placeUnknown {
+		return nil
+	}
+	server, err := remote.Server(ctx, src)
+	switch {
+	case err != nil:
+		return err
+	case server:
+		r.place.Store(placeServer)
+	default:
+		r.place.Store(placeLocal)
+	}
+	return nil
+}
+
+func (r *remoteSession) server() bool { return r.place.Load() == placeServer }
+
+// bind binds a nil byte slice as NULL, where the quicSQL driver sends an empty blob, and
+// times as a local database does. The quicSQL driver would write a time in a form of its own,
+// which doesn't sort and equals no time that a local connection wrote, so a server gets the
+// text that the driver of a local database makes of it.
+func (r *remoteSession) bind(args []any) []any {
+	args = bindTimes(sqladapter.NullNilBytes(args))
+	if !r.server() {
+		return args
+	}
+	return sqladapter.RewriteTimes(args, func(t time.Time) (any, bool) { return t.Round(0).String(), true })
+}
 
 // normalizeRemote is normalizeError for the errors of a remote session.
 func normalizeRemote(err error) error { return normalizeCoded(err, lostCode) }
@@ -87,7 +143,7 @@ func lostCode(ext int, msg string) int {
 	return ext
 }
 
-// Errors of refuseConnState.
+// Errors of remoteSession.refuse.
 var (
 	errRemoteForeignKeys = unsupported.Mark(errors.New("sqlite: PRAGMA foreign_keys can't be turned off on a remote session: outside a transaction the server runs each statement on any of its connections, so the setting would miss the statements after it and stay for other clients; send it, the statements that need it and PRAGMA foreign_keys=ON as the text of one ExecContext, or as one block of a migration file"))
 	errRemoteBegin       = unsupported.Mark(errors.New("sqlite: BEGIN and SAVEPOINT can't be sent as statements of their own on a remote session: outside a transaction the server runs each statement on any of its connections, so the transaction would stay open there and take in what other clients write; use Begin or liteorm.Transaction, or send the whole transaction as the text of one ExecContext"))
@@ -105,26 +161,28 @@ func loneStatement(pattern string) *regexp.Regexp {
 	return regexp.MustCompile(`(?is)^` + blank + pattern + blank + `$`)
 }
 
-// refuseConnState refuses a query that does nothing but turn foreign keys off or begin a
+// refuse is the Config.Refuse of a remote session. It refuses a query that does nothing but turn foreign keys off or begin a
 // transaction, when src reaches a quicSQL server: a pinned connection of the driver is none
 // of the server's, so what it leaves there meets the statements of other clients. A table
 // rebuild without the setting would delete the rows that reference the table, and a write in
 // a transaction nobody ends is lost although it succeeded.
-func refuseConnState(ctx context.Context, src any, query string) error {
-	var refusal error
+func (r *remoteSession) refuse(ctx context.Context, src any, query string) error {
+	if err := r.learn(ctx, src); err != nil {
+		return normalizeRemote(err)
+	}
+	if !r.server() {
+		return nil
+	}
 	if m := foreignKeysOff.FindStringSubmatch(query); m != nil {
 		switch strings.ToLower(m[1]) {
 		case "1", "on", "true", "yes":
 		default:
-			refusal = errRemoteForeignKeys
+			return errRemoteForeignKeys
 		}
 	} else if beginAlone.MatchString(query) {
-		refusal = errRemoteBegin
+		return errRemoteBegin
 	}
-	if refusal == nil || !remote.Server(ctx, src) {
-		return nil
-	}
-	return refusal
+	return nil
 }
 
 // unanswered reports whether err, of a statement in a remote transaction, came without an
@@ -186,5 +244,5 @@ func SQLDB(sess liteorm.Session) (*sql.DB, bool) {
 // opts (e.g. WithLogger / WithLogArgs) configure the bound handle, so the
 // caller can inherit the source DB's logging on the pinned connection.
 func WrapConn(sc *sql.Conn, opts ...liteorm.Option) *liteorm.DB {
-	return liteorm.New(sqladapter.NewConn(sc, remoteConfig), sqlgen.SQLite, opts...)
+	return liteorm.New(sqladapter.NewConn(sc, remoteConfig()), sqlgen.SQLite, opts...)
 }

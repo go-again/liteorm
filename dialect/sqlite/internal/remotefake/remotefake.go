@@ -18,6 +18,7 @@ import (
 	"io"
 	"slices"
 	"sync"
+	"time"
 
 	gosqlite "gosqlite.org"
 )
@@ -206,13 +207,21 @@ func (c *Conn) QueryContext(ctx context.Context, query string, args []driver.Nam
 	return rows, c.answered(ctx, err)
 }
 
-// wireArgs returns args as they arrive over the wire, which knows no nil byte slice: one is
-// an empty blob on the server.
+// wireArgs returns args as they arrive over the wire, which knows no nil byte slice, no time
+// and no text that isn't UTF-8: on the server they are an empty blob, a text in the form of
+// RFC 3339, and a text with a replacement character for each byte that is none.
 func wireArgs(args []driver.NamedValue) []driver.NamedValue {
 	args = slices.Clone(args)
 	for i, a := range args {
-		if b, ok := a.Value.([]byte); ok && b == nil {
-			args[i].Value = []byte{}
+		switch v := a.Value.(type) {
+		case []byte:
+			if v == nil {
+				args[i].Value = []byte{}
+			}
+		case time.Time:
+			args[i].Value = v.Format(time.RFC3339Nano)
+		case string:
+			args[i].Value = string([]rune(v))
 		}
 	}
 	return args

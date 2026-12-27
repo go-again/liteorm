@@ -2,6 +2,7 @@ package sqladapter
 
 import (
 	"database/sql"
+	"reflect"
 	"slices"
 	"time"
 
@@ -20,7 +21,7 @@ func UTCTimes(args []any) []any {
 
 // RewriteTimes returns args with each argument that binds a time.Time replaced
 // by what rewrite returns for that time, where rewrite reports true: a
-// time.Time, a non-nil *time.Time, a typedarg.Arg holding one, which keeps its
+// time.Time, a pointer to one, a typedarg.Arg holding either, which keeps its
 // mark when its replacement is a time.Time, or a sql.NamedArg holding any of
 // these. A driver.Valuer whose value is a time (such as sql.NullTime) reaches a
 // Config.Args function as that time. An argument marked as a wall clock stays as
@@ -52,19 +53,11 @@ func rewriteTime(a any, rewrite func(time.Time) (any, bool)) (any, bool) {
 		if r, ok := rewrite(v); ok {
 			return r, true
 		}
-	case *time.Time:
-		if v == nil {
-			return a, false
-		}
-		if r, ok := rewrite(*v); ok {
-			return r, true
-		}
 	case typedarg.Arg:
-		t, ok := v.V.(time.Time)
-		if !ok || v.WallClock {
+		if v.WallClock {
 			return a, false
 		}
-		r, ok := rewrite(t)
+		r, ok := rewriteTime(v.V, rewrite)
 		if !ok {
 			return a, false
 		}
@@ -80,6 +73,14 @@ func rewriteTime(a any, rewrite func(time.Time) (any, bool)) (any, bool) {
 		}
 		v.Value = r
 		return v, true
+	default:
+		rv := reflect.ValueOf(a)
+		if rv.Kind() != reflect.Pointer || rv.IsNil() {
+			return a, false
+		}
+		if r, ok := rewriteTime(rv.Elem().Interface(), rewrite); ok {
+			return r, true
+		}
 	}
 	return a, false
 }

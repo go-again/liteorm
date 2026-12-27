@@ -50,12 +50,54 @@ When a statement of the block fails, the ones after it don't run, so foreign key
 **Other differences from a local database.**
 
 - A transaction begins without the write lock, where a local one takes it at once. One that reads and then writes fails with `liteorm.ErrSerialization`, without waiting, when another client has written in between. Run it with `liteorm.TransactionRetry`.
-- The driver stores a time as text that leaves out zeros at the end of the fraction, such as `03:04:05Z` and `03:04:05.5Z`, and SQLite compares text. Within one second, `ORDER BY` and comparisons can therefore be wrong. A local database stores times in another form, so don't write one file both locally and through a server. Where the fraction matters, keep the time as a number of milliseconds or microseconds in an `int64` field; the [`unixtime` codec](field-codecs.md) does that for whole seconds.
+- A time is stored as the text a local database gets, `2026-03-04 03:06:07.5 +0000 UTC`, so order, comparisons and equality are right, also in a file that is used both locally and through a server. A file that local connections open with a `_time_format`, `_timezone` or `_time_integer_format` parameter holds another form, so don't use such a file through a server. Earlier versions of LiteORM, and other programs that give the quicSQL driver a `time.Time`, write another form: see [times written in the old form](#times-written-in-the-old-form). SQLite's own date functions don't read LiteORM's form: write `date(substr(at, 1, 19))`.
 - Text that isn't valid UTF-8 is changed on the way. Store it in a `[]byte` field.
+- Older versions of LiteORM stored a nil `[]byte` as an empty value and not as NULL. `UPDATE t SET c = NULL WHERE typeof(c) = 'blob' AND length(c) = 0` corrects the rows. **Nothing tells such a value from an empty one your program stored on purpose**, so run it only on a column where empty has no meaning of its own.
 - The server cuts a result at 100,000 rows by default, and reading it to the end returns an error. It refuses a request of more than 8 MiB. Both are settings of the server.
 - `RowsAffected` is 0 for a statement with `RETURNING` or one that begins with `WITH`, run through `ExecContext`.
 
 **Credentials require TLS.** A `token` (or any credential) rides in the DSN, so use a verified TLS transport — `transport=h2` or `h3`. The driver **fails closed**: it refuses to connect when a credential would ride an unverified or plaintext channel (`insecure=1`, `transport=h2c`, or the `h1` default) rather than send the token in the clear. A `transport=unix` socket is local and exempt. On a trusted local link, `allow_insecure_auth=1` lifts the refusal explicitly.
+
+## Times written in the old form
+
+The quicSQL driver writes a `time.Time` as RFC 3339 text, `2026-03-04T03:06:07.5Z`, and LiteORM used to leave it to that. Such text doesn't sort within a second, and SQLite compares it wrongly with the form LiteORM writes now: a filter on an instant doesn't find an old row, and a range over one day misses some. LiteORM still reads old rows as the right instant. If programs have written times to a database through quicSQL, convert it once:
+
+1. Stop the programs that write the old form, or update them: earlier builds of yours, and any that use the quicSQL driver without LiteORM. A row they write later is in the old form again.
+2. Run the statement below for every column that holds a `time.Time`, with your names for `events` and `at`. That includes `created_at`, `updated_at`, `deleted_at` and every nullable time. Leave out columns that hold text of your own, such as a JSON document or a date your program formats itself: the statement would change text that happens to be an RFC 3339 time. Fields with a `tz:` option and codecs such as `unixtime` never had the old form.
+3. Start the new programs.
+
+```sql
+UPDATE events
+SET at = coalesce((
+  SELECT rfc_utc || rtrim(rtrim(rfc_fraction, '0'), '.') || ' +0000 UTC'
+  FROM (
+    SELECT rfc_fraction, datetime(rfc_clock, CASE rfc_zone WHEN 'Z' THEN 0 ELSE
+        (CASE substr(rfc_zone, 1, 1) WHEN '+' THEN -1 ELSE 1 END) * (substr(rfc_zone, 2, 2) * 60 + substr(rfc_zone, 5, 2))
+      END || ' minutes') AS rfc_utc
+    FROM (
+      SELECT rfc_clock, rfc_zone, substr(at, 20, length(at) - 19 - length(rfc_zone)) AS rfc_fraction
+      FROM (
+        SELECT substr(at, 1, 19) AS rfc_clock,
+          CASE substr(at, 20, 1) WHEN '.' THEN ltrim(substr(at, 21), '0123456789') ELSE substr(at, 20) END AS rfc_zone
+      )
+    )
+    WHERE (rfc_zone = 'Z' OR rfc_zone GLOB '[+-][0-2][0-9]:[0-5][0-9]' AND substr(rfc_zone, 2, 2) < '24')
+      AND length(rfc_fraction) BETWEEN 0 AND 10 AND rfc_fraction <> '.'
+      AND datetime(rfc_clock, '0 days') = replace(rfc_clock, 'T', ' ')
+      AND length(CAST(at AS BLOB)) = length(at)
+  )
+  WHERE rfc_utc >= '0'
+), at)
+WHERE typeof(at) = 'text'
+  AND at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]*';
+```
+
+It turns every RFC 3339 time with up to nine digits of fraction, with `Z` or an offset, into the form LiteORM writes, in UTC and without losing a digit. NULL, rows that have the new form already, and other text keep their value, so it is safe to run twice. A time that falls outside the years 0 to 9999 in UTC keeps its value too, since LiteORM can't store it.
+
+- Run it on a copy first, or make a backup.
+- A unique column can hold the same instant in both forms. The statement then fails with a constraint error and changes nothing: decide which row to keep, and run it again. When foreign keys refer to the column, convert both sides in one transaction that begins with `PRAGMA defer_foreign_keys=ON`.
+- It rewrites the entries of every index on the column, and it fires the table's `UPDATE` triggers.
+- The server interrupts a statement after its `limits.statement_timeout`, 30 seconds by default, and nothing is changed then. Do a large table in parts, with `AND rowid BETWEEN 1 AND 100000` and so on at the end.
 
 ## mTLS and keyring auth: WrapDB
 

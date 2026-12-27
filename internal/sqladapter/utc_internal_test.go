@@ -14,12 +14,15 @@ func TestUTCTimesBindsEveryTimeInUTC(t *testing.T) {
 	at := time.Date(2026, 3, 4, 5, 6, 7, 0, plus2)
 	var nilTime *time.Time
 	var nilNull *sql.NullTime
+	ptr, inAny := &at, any(at)
 	args := []any{
 		at,
 		&at,
 		sql.Named("p", at),
 		sql.NullTime{Time: at, Valid: true},
 		sql.Null[time.Time]{V: at, Valid: true},
+		&ptr,
+		&inAny,
 		sql.NullTime{},
 		nilTime,
 		nilNull,
@@ -36,7 +39,7 @@ func TestUTCTimesBindsEveryTimeInUTC(t *testing.T) {
 			t.Fatalf("bind modified its input at %d", i)
 		}
 	}
-	for i := range 5 {
+	for i := range 7 {
 		v := got[i]
 		if n, ok := v.(sql.NamedArg); ok {
 			v = n.Value
@@ -46,7 +49,7 @@ func TestUTCTimesBindsEveryTimeInUTC(t *testing.T) {
 			t.Errorf("arg %d (%T) bound as %#v, want %v in UTC", i, args[i], v, at)
 		}
 	}
-	for i := 5; i < len(args); i++ {
+	for i := 7; i < len(args); i++ {
 		if got[i] != args[i] {
 			t.Errorf("arg %d (%T) = %#v, want it unchanged", i, args[i], got[i])
 		}
