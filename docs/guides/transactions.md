@@ -77,7 +77,7 @@ Some errors end the whole transaction in the database, and not just the statemen
 
 - on SQLite, an `INSERT`, `UPDATE` or `DELETE` whose context is cancelled or passes its deadline while it runs, and a conflict in an `INSERT OR ROLLBACK`;
 - on MySQL, a deadlock, and any statement that commits by itself, such as a `CREATE TABLE`;
-- on SQL Server, an error under `SET XACT_ABORT ON`, a deadlock and some conversion errors;
+- on SQL Server, an error under `SET XACT_ABORT ON`, a deadlock, some conversion errors, and an upsert or an `InsertFrom` that would update the same row twice;
 - on every server, the end of the connection. On Postgres, MySQL and MariaDB the driver closes it when the context of a statement ends while the statement runs.
 
 On SQL Server, and on a closed connection, what follows such an error is refused. On SQLite and MySQL a later statement on the same handle would run outside any transaction: it is stored at once, and rolling back doesn't undo it. So return the error of a failed statement from the transaction, and don't go on after one, above all when you gave that statement a shorter deadline than the rest.
