@@ -8,9 +8,12 @@ linters:
   enable:
     - misspell
     - unconvert
+  settings:
+    misspell:
+      locale: US
   exclusions:
     rules:
-      # Tests and examples favour brevity over checking every Close()/Exec() error.
+      # Tests and examples favor brevity over checking every Close()/Exec() error.
       - path: (_test\.go|examples/)
         linters:
           - errcheck
