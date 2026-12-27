@@ -136,6 +136,8 @@ query.JSON("data").Key("name").Like("Ada%")
 query.JSON("data").ContainsJSON(map[string]any{"active": true})
 ```
 
+A `JSON`, `JSONB` or `XML` value goes into a field of a string or `[]byte` type, one of your own included, as its text: `"active"` keeps its quotes, and a JSON `null` is the text `null`, not a nil pointer. A type with an `UnmarshalJSON` method, a struct, a map or a number is decoded.
+
 The `jsonb` key-existence operators `?`, `?|` and `?&` have no typed form. In a raw fragment, where `?` is the marker of an argument, write the operator's `?` twice, as in `Where("data ?? ?", "k")`; see [question marks in a fragment](query-raw.md#question-marks-in-a-fragment).
 
 ### Array operators

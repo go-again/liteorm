@@ -554,6 +554,7 @@ type rowsAdapter struct {
 	open    *openrows.Result // the rows in runner.open
 	checked bool             // the columns fit the destinations of the first Scan
 	bytea   []int            // the BYTEA columns; set with checked
+	docs    []int            // the JSON, JSONB and XML columns; set with checked
 	uuid    []int            // the UUID columns that come as text; set with checked
 	saves   *savepoint.Stack // the transaction the rows are of, which wants their error
 }
@@ -569,7 +570,8 @@ func (r *rowsAdapter) Next() bool {
 // Scan scans the current row. A TIMESTAMPTZ column is read as an instant in the
 // process's zone, so a destination that takes a wall clock refuses it. A BYTEA
 // column is read into a string as its bytes, which pgx refuses, and a UUID into a slice of
-// bytes as its 16 bytes in every query mode.
+// bytes as its 16 bytes in every query mode. JSON and XML go into a string or a slice of
+// bytes as their text.
 func (r *rowsAdapter) Scan(dest ...any) error {
 	if !r.checked {
 		for i, fd := range r.rows.FieldDescriptions() {
@@ -579,8 +581,11 @@ func (r *rowsAdapter) Scan(dest ...any) error {
 			if _, ok := dest[i].(typedarg.WallClockScanner); ok && fd.DataTypeOID == pgtype.TimestamptzOID {
 				return typedarg.ZonedColumnError(fd.Name, "timestamptz")
 			}
-			if fd.DataTypeOID == pgtype.ByteaOID {
+			switch fd.DataTypeOID {
+			case pgtype.ByteaOID:
 				r.bytea = append(r.bytea, i)
+			case pgtype.JSONOID, pgtype.JSONBOID, pgtype.XMLOID:
+				r.docs = append(r.docs, i)
 			}
 			if fd.DataTypeOID == pgtype.UUIDOID && fd.Format == pgx.TextFormatCode {
 				r.uuid = append(r.uuid, i)
@@ -589,7 +594,10 @@ func (r *rowsAdapter) Scan(dest ...any) error {
 		r.checked = true
 	}
 	if len(r.bytea) > 0 {
-		dest = scanDests(dest, r.bytea, isString, func(dst reflect.Value) any { return &byteaString{dst} })
+		dest = scanDests(dest, r.bytea, isString, func(dst reflect.Value) any { return &rawText{dst} })
+	}
+	if len(r.docs) > 0 {
+		dest = scanDests(dest, r.docs, isDocument, func(dst reflect.Value) any { return &rawText{dst} })
 	}
 	if len(r.uuid) > 0 {
 		dest = scanDests(dest, r.uuid, isBytes, func(dst reflect.Value) any { return &uuidBytes{dst} })

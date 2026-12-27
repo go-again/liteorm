@@ -3,6 +3,7 @@ package postgres_test
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"net"
 	"net/netip"
 	"reflect"
@@ -10,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	liteorm "liteorm.org"
@@ -82,6 +84,59 @@ func TestTypedDestinations(t *testing.T) {
 }
 
 type byteaText string
+
+type (
+	docText   string
+	docBytes  []byte
+	docDecode string // decodes itself
+)
+
+func (d *docDecode) UnmarshalJSON(b []byte) error { *d = docDecode("decoded " + string(b)); return nil }
+
+// TestDocumentText: a JSON, JSONB or XML value goes into every string and slice of bytes as
+// its text, in every query mode, and into another type decoded.
+func TestDocumentText(t *testing.T) {
+	db := openPG(t)
+	for _, c := range []struct{ expr, text string }{
+		{`'"txt"'::jsonb`, `"txt"`},
+		{"'null'::jsonb", "null"},
+		{`'{"a": 1}'::jsonb`, `{"a": 1}`},
+		{"'12'::jsonb", "12"},
+		{`'"txt"'::json`, `"txt"`},
+		{"'null'::json", "null"},
+		{"'<a>b</a>'::xml", "<a>b</a>"},
+	} {
+		text, named := c.text, docText(c.text)
+		pointer := &named
+		wants := []any{text, named, &text, &named, &pointer, []byte(text), docBytes(text), sql.NullString{String: text, Valid: true}, sql.Null[docText]{V: named, Valid: true}}
+		if !strings.HasSuffix(c.expr, "xml") {
+			wants = append(wants, docDecode("decoded "+text), json.RawMessage(text))
+		}
+		for _, want := range wants {
+			for _, mode := range []pgx.QueryExecMode{pgx.QueryExecModeCacheStatement, pgx.QueryExecModeExec, pgx.QueryExecModeSimpleProtocol} {
+				got := reflect.New(reflect.TypeOf(want))
+				if err := db.QueryRow(t.Context(), "SELECT "+c.expr, mode).Scan(got.Interface()); err != nil {
+					t.Errorf("%s into %T, %v: %v", c.expr, want, mode, err)
+				} else if v := got.Elem().Interface(); !reflect.DeepEqual(v, want) {
+					t.Errorf("%s into %T, %v: %v, want %v", c.expr, want, mode, reflect.Indirect(got.Elem()), c.text)
+				}
+			}
+		}
+	}
+	for _, typ := range []string{"jsonb", "json", "xml"} {
+		p, b, n := new(docText), docBytes("x"), sql.Null[docText]{Valid: true}
+		if err := db.QueryRow(t.Context(), "SELECT NULL::"+typ+", NULL::"+typ+", NULL::"+typ).Scan(&p, &b, &n); err != nil || p != nil || b != nil || n.Valid {
+			t.Errorf("NULL::%s = %v, %v, %v, %v; want NULLs", typ, p, b, n, err)
+		}
+		if err := db.QueryRow(t.Context(), "SELECT NULL::"+typ).Scan(new(docText)); err == nil {
+			t.Errorf("NULL::%s went into a string", typ)
+		}
+	}
+	var m map[string]int
+	if err := db.QueryRow(t.Context(), `SELECT '{"a": 1}'::jsonb`).Scan(&m); err != nil || m["a"] != 1 {
+		t.Errorf("into a map: %v, %v", m, err)
+	}
+}
 
 // A BYTEA column fills the strings of each row, and is NULL only for a pointer.
 func TestByteaIntoString(t *testing.T) {

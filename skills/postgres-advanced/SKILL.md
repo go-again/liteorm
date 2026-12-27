@@ -42,7 +42,7 @@ query.JSON("data").ContainsJSON(map[string]any{"active": true}) // jsonb @> (val
 
 Path extraction (`Eq`/`Ne`/`Like`/`In`) works on SQLite too; `ContainsJSON` (`@>`) is Postgres-only. For the key-existence operators `?`, `?|`, `?&` write the operator's `?` twice in a raw fragment: `Where("data ?? ?", "k")`, `Where("data ??| ?", []string{"a", "b"})`.
 
-The field must be able to hold JSON (`type:jsonb`, `codec:json`, a `string`, `[]byte`, or a `Scanner`/`Valuer`), else the query is a build error; `query.JSON("data").Unvalidated()` waives it.
+The field must be able to hold JSON (`type:jsonb`, `codec:json`, a `string`, `[]byte`, or a `Scanner`/`Valuer`), else the query is a build error; `query.JSON("data").Unvalidated()` waives it. A string or `[]byte` type, named or not, reads the JSON text as it is (`"active"` with its quotes, JSON null as `null`).
 
 ## Array operators
 

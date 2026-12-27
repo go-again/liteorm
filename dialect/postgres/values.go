@@ -3,6 +3,8 @@ package postgres
 import (
 	"database/sql"
 	"database/sql/driver"
+	"encoding/json"
+	"encoding/xml"
 	"fmt"
 	"reflect"
 	"slices"
@@ -51,14 +53,15 @@ func withResultFormats(args []any) []any {
 	return append([]any{resultFormats()}, args...)
 }
 
-// byteaString scans a BYTEA value into a string, or through pointers to one, of
-// which NULL sets the outermost to nil.
-type byteaString struct{ dst reflect.Value }
+// rawText scans a value into a string or a slice of bytes as it is, or through pointers to
+// one, of which NULL sets the outermost to nil: the bytes of a BYTEA, and the text of a JSON,
+// JSONB or XML value, which pgx would decode for a type of the program's own.
+type rawText struct{ dst reflect.Value }
 
-func (b *byteaString) ScanBytes(v []byte) error {
+func (b *rawText) ScanBytes(v []byte) error {
 	dst := b.dst
 	if v == nil {
-		if dst.Kind() != reflect.Pointer {
+		if dst.Kind() == reflect.String {
 			return fmt.Errorf("postgres: cannot scan NULL into *%s", dst.Type())
 		}
 		dst.SetZero()
@@ -68,13 +71,17 @@ func (b *byteaString) ScanBytes(v []byte) error {
 		dst.Set(reflect.New(dst.Type().Elem()))
 		dst = dst.Elem()
 	}
-	dst.SetString(string(v))
+	if dst.Kind() == reflect.String {
+		dst.SetString(string(v))
+	} else {
+		dst.SetBytes(slices.Clone(v))
+	}
 	return nil
 }
 
 // uuidBytes scans a UUID that comes as text into a slice of bytes as its 16 bytes, as pgx
 // scans one that comes in binary; it would store the characters. NULL and pointers go as
-// with byteaString.
+// with rawText.
 type uuidBytes struct{ dst reflect.Value }
 
 func (u *uuidBytes) ScanUUID(v pgtype.UUID) error {
@@ -95,6 +102,18 @@ func isString(t reflect.Type) bool { return t.Kind() == reflect.String }
 func isBytes(t reflect.Type) bool {
 	return t.Kind() == reflect.Slice && t.Elem().Kind() == reflect.Uint8
 }
+
+// isDocument reports whether a field of type t holds the text of a JSON or XML value: a
+// string or bytes, without a method that decodes one.
+func isDocument(t reflect.Type) bool {
+	p := reflect.PointerTo(t)
+	return (isString(t) || isBytes(t)) && !p.Implements(jsonUnmarshaler) && !p.Implements(xmlUnmarshaler)
+}
+
+var (
+	jsonUnmarshaler = reflect.TypeFor[json.Unmarshaler]()
+	xmlUnmarshaler  = reflect.TypeFor[xml.Unmarshaler]()
+)
 
 // scanDests returns dest with each destination of the columns cols that is an is, or a
 // pointer to one, replaced by what scanner makes for it. A destination that scans itself
