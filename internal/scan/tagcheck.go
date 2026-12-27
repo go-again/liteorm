@@ -10,8 +10,8 @@ import (
 // TagErrorOf returns what is wrong with the tags of the model t, or nil: an
 // option of an orm tag that LiteORM doesn't know, an omitzero with nothing to store for a
 // zero value, or an autocreatetime or autoupdatetime with a value they don't have. Two
-// fields with one column are an error of it too. It is the part of ModelErrorOf that both front-ends report in the same words, each after a
-// prefix of its own.
+// fields with one column are an error of it too. It is the part of ModelErrorOf that both
+// front-ends report in the same words, each after a prefix of its own.
 //
 // What only the orm package has a use for is left to it: the relations, the indexes and
 // the constraints. So is an unknown option of a field that is an association by a known
