@@ -915,6 +915,7 @@ func (b *selectCore) exists(ctx context.Context) (bool, error) {
 	}
 	switch {
 	case len(sel.Union) > 0 && sel.Lock == nil:
+		sel.OrderBy, sel.HasLimit, sel.HasOffset = nil, false, false
 		sel = overCompound(sel, "1", b.sess.Dialect())
 	case len(sel.Union) > 0, len(sel.GroupBy) > 0 && b.projects():
 		// The arms need their select lists, and a HAVING may name an item of its own.

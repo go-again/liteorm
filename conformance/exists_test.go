@@ -51,6 +51,12 @@ func TestExistsAllBackends(t *testing.T) {
 						Where("o.grp = ?", n).UnionAll(sel(b.db).Project("id", "id").Filter(id.Eq(0)))
 				},
 				"compound": func(n int64) builder { return sel(b.db).Filter(id.Eq(0)).Union(sel(b.db).Filter(grp.Eq(n))) },
+				"compound, paged": func(n int64) builder {
+					return sel(b.db).Filter(id.Eq(0)).UnionAll(sel(b.db).Filter(grp.Eq(n))).OrderBy(query.Desc(name)).Limit(1).Offset(7)
+				},
+				"compound, limit 0": func(n int64) builder {
+					return sel(b.db).Filter(id.Eq(0)).UnionAll(sel(b.db).Filter(grp.Eq(n))).Limit(0)
+				},
 				"subquery": func(n int64) builder {
 					return query.FromSubquery[existsItem](b.db, "s", sel(b.db).Filter(grp.Eq(n)))
 				},
