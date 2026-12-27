@@ -91,17 +91,18 @@ func (b *selectCore) start(sess liteorm.Session, t reflect.Type) {
 // base returns b without its row type, for what takes a builder of any.
 func (b *SelectBuilder[T]) base() *selectCore { return &b.core }
 
-// appendRaw appends frag with its args to the clause that to points to.
+// appendRaw appends frag with its args to the clause that to points to, as appendAll does.
 //
 //go:noinline
 func appendRaw(to *[]sqlgen.Expr, frag string, args []any) {
-	*to = append(*to, sqlgen.Expr{SQL: frag, Args: args, Raw: true})
+	*to = append(slices.Clip(*to), sqlgen.Expr{SQL: frag, Args: args, Raw: true})
 }
 
-// appendAll appends vs to the clause that to points to.
+// appendAll appends vs to the clause that to points to. It leaves the array of the clause
+// alone, which a copy of the builder may share.
 //
 //go:noinline
-func appendAll[E any](to *[]E, vs []E) { *to = append(*to, vs...) }
+func appendAll[E any](to *[]E, vs []E) { *to = append(slices.Clip(*to), vs...) }
 
 // fail records err as the error of building b, unless there is one.
 func (b *selectCore) fail(err error) {

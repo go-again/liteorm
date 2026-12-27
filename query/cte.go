@@ -36,7 +36,7 @@ func (b *selectCore) with(name string, sub Subquery, recursive bool) {
 	}
 	b.requiredFeat |= dialect.FeatCTE | in.featUnion()
 	b.takeWith(&sel)
-	b.sel.With = append(b.sel.With, sqlgen.CTE{Name: name, Recursive: recursive, Select: sel})
+	b.sel.With = append(slices.Clip(b.sel.With), sqlgen.CTE{Name: name, Recursive: recursive, Select: sel})
 }
 
 // takeWith moves the common table expressions of sel, which becomes a part of b, to b, since
@@ -144,5 +144,5 @@ func (b *selectCore) joinSub(kind JoinKind, alias string, sub Subquery, on strin
 		on, args = sqlgen.ExpandLists(d, on, args)
 		clause += " ON " + sqlgen.CloseComment(d, on)
 	}
-	b.sel.Joins = append(b.sel.Joins, sqlgen.Expr{SQL: clause, Args: slices.Concat(subArgs, args)})
+	b.sel.Joins = append(slices.Clip(b.sel.Joins), sqlgen.Expr{SQL: clause, Args: slices.Concat(subArgs, args)})
 }

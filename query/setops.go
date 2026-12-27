@@ -2,6 +2,7 @@ package query
 
 import (
 	"fmt"
+	"slices"
 
 	"liteorm.org/dialect"
 	"liteorm.org/internal/sqlgen"
@@ -67,7 +68,7 @@ func (b *selectCore) compound(other *selectCore, op sqlgen.SetOp, all bool) {
 		b.requiredFeat |= dialect.FeatIntersectExcept
 	}
 	b.requiredFeat |= other.requiredFeat
-	b.sel.Union = append(b.sel.Union, sqlgen.CompoundTerm{Op: op, All: all, Select: sel})
+	b.sel.Union = append(slices.Clip(b.sel.Union), sqlgen.CompoundTerm{Op: op, All: all, Select: sel})
 }
 
 // DistinctOn adds SELECT DISTINCT ON (cols) — keep the first row of each distinct
@@ -130,10 +131,12 @@ func (b *SelectBuilder[T]) ForShare() *SelectBuilder[T] {
 
 //go:noinline
 func (b *selectCore) lock(strength sqlgen.LockStrength) {
-	if b.sel.Lock == nil {
-		b.sel.Lock = &sqlgen.Lock{}
+	var l sqlgen.Lock // a new one, since a copy of the builder may share the old
+	if b.sel.Lock != nil {
+		l = *b.sel.Lock
 	}
-	b.sel.Lock.Strength = strength
+	l.Strength = strength
+	b.sel.Lock = &l
 	b.requiredFeat |= dialect.FeatRowLocking
 }
 
@@ -160,7 +163,9 @@ func (b *selectCore) lockWait(wait sqlgen.LockWait) {
 	if b.sel.Lock == nil {
 		b.lock(sqlgen.LockUpdate)
 	}
-	b.sel.Lock.Wait = wait
+	l := *b.sel.Lock
+	l.Wait = wait
+	b.sel.Lock = &l
 }
 
 // gateFeatures rejects a statement whose requested clauses need a feature the
