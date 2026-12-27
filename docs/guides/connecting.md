@@ -127,6 +127,10 @@ A `DATE` column gets the date the time shows in Go, whatever the option says.
 
 The option is about what goes between Go and the database. What the server computes, such as a `default:now()` on a `TIMESTAMP` column, is local time in the `TimeZone` of the session, so name the same zone in the DSN (`timezone=Europe/Berlin`) if the database relies on that. When the columns are in different zones, name the zone on the field instead: `orm:"starts_at,tz:America/Chicago"` takes precedence over the option; see [a column in another time zone](declaring-models.md#a-column-in-another-time-zone).
 
+### Values that don't fit a parameter
+
+A value either reaches the database as what it is, or the statement is an error. For an integer column or parameter, a `float64` or `float32` must be a whole number: `Where("n = ?", 2.5)` on a `BIGINT` is an error, where pgx alone would cut it to 2 and find the rows with a 2. Cast the column if you want to compare the two as numbers, `n::float8 = ?`, and round in Go what you want to store. A `float64` beyond the range of a `REAL` is refused too, and so is a `[]byte` for a `UUID` that is neither its 16 bytes nor its text. What you run on the pool of `postgres.Pool` yourself follows the same rules.
+
 ### pgx's query modes
 
 `default_query_exec_mode` in the DSN sets how pgx sends a statement. Leave it out unless a connection pooler needs another mode, which a current PgBouncer doesn't; see [behind a connection pooler](postgres.md#behind-a-connection-pooler). LiteORM stores, compares and reads a value alike in each of them.

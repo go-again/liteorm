@@ -87,6 +87,7 @@ func OpenConfig(ctx context.Context, cfg *pgxpool.Config, opts ...liteorm.Option
 	c := &conn{cfg: cfg, loc: time.UTC, registered: new(userTypes)}
 	liteorm.New(c, sqlgen.Postgres, opts...) // applies WithPool and WithTimestampLocation to c
 	applyLocation(cfg, c.loc)
+	exactValues(cfg)
 	c.registered.hook(cfg)
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
