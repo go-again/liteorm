@@ -299,6 +299,10 @@ const (
 	// select list with the same name instead, a bug of MySQL that MariaDB doesn't have. The
 	// query builder then gives the item an alias.
 	FeatSelectItemShadowsColumn
+	// FeatNullablePrimaryKey: the column of a primary key holds NULL, in any number of rows,
+	// unless it is declared NOT NULL or is the row id, INTEGER PRIMARY KEY (SQLite).
+	// Elsewhere a primary key is never NULL.
+	FeatNullablePrimaryKey
 )
 
 // Has reports whether f includes all of the given feature bits.

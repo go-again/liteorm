@@ -116,6 +116,7 @@ Each dialect advertises optional capabilities as feature flags the query builder
 | Backslash escapes in `'…'` and `"…"` strings (`?` markers, migration scripts) | `FeatBackslashEscapes` | — | — | yes, unless `sql_mode` has `NO_BACKSLASH_ESCAPES` | — |
 | `ADD COLUMN` keyword | `FeatAddColumnKeyword` | yes | yes | yes | — (`ADD`) |
 | Autoincrement after `PRIMARY KEY` | `FeatAutoIncrementAfterPrimaryKey` | yes | — | — | — |
+| A primary key can hold NULL (`AutoMigrate` says `NOT NULL` for a key that isn't `INTEGER`) | `FeatNullablePrimaryKey` | yes | — | — | — |
 | A selected column is taken for the one in `ORDER BY` beside [a subquery of the same table](../guides/query-joins.md#a-table-joined-with-a-subquery-of-itself) (the builder gives it an alias) | `FeatSelectItemShadowsColumn` | — | — | yes (not MariaDB) | — |
 | [Foreign key action](../guides/indexes-constraints.md#what-happens-to-the-referring-rows) `restrict` | `FeatForeignKeyRestrict` | yes | yes | yes | — |
 | Foreign key action `set default` | `FeatForeignKeySetDefault` | yes | yes | — | yes |

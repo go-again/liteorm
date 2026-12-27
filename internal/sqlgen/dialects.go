@@ -177,7 +177,7 @@ func (sqliteDialect) Features() dialect.Feature {
 		dialect.FeatAutoIncrementAfterPrimaryKey | dialect.FeatCaseInsensitiveTableNames | dialect.FeatFullJoin |
 		dialect.FeatInsertDefaultValues | dialect.FeatOffsetRequiresLimit | dialect.FeatBracketQuote |
 		dialect.FeatRegexp | dialect.FeatJSONKeyIsPath | dialect.FeatNullsOrder |
-		dialect.FeatForeignKeyRestrict | dialect.FeatForeignKeySetDefault
+		dialect.FeatForeignKeyRestrict | dialect.FeatForeignKeySetDefault | dialect.FeatNullablePrimaryKey
 }
 func (sqliteDialect) AppendPlaceholder(b []byte, _ int) []byte { return append(b, '?') }
 func (sqliteDialect) QuoteIdent(b []byte, ident string) []byte { return quoteWith(b, '"', '"', ident) }

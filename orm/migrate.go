@@ -1352,7 +1352,8 @@ func columnDef(f *Field, d dialect.Dialect, inlinePK bool) string {
 	var b strings.Builder
 	b.Write(d.QuoteIdent(nil, f.Column))
 	b.WriteByte(' ')
-	b.WriteString(columnType(f, d))
+	typ := columnType(f, d)
+	b.WriteString(typ)
 	auto := ""
 	if f.AutoIncrement {
 		auto = d.AutoIncrement(&f.dialField)
@@ -1375,7 +1376,9 @@ func columnDef(f *Field, d dialect.Dialect, inlinePK bool) string {
 			b.WriteString(" PRIMARY KEY")
 		}
 	}
-	if f.NotNull && !pk {
+	// The row id takes a NULL for the next number, which NOT NULL wouldn't change.
+	nullableKey := d.Features().Has(dialect.FeatNullablePrimaryKey) && !strings.EqualFold(typ, "INTEGER")
+	if f.NotNull && (!pk || nullableKey) {
 		b.WriteString(" NOT NULL")
 	}
 	if f.migratesDefault() {

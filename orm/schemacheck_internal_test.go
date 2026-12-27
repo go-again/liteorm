@@ -218,7 +218,7 @@ func TestGeneratedColumnsTable(t *testing.T) {
 		{reflect.TypeFor[gkSecond](), sqlgen.MySQL, "`tenant_id` BIGINT NOT NULL, `id` BIGINT AUTO_INCREMENT NOT NULL, PRIMARY KEY (`tenant_id`, `id`), INDEX (`id`)"},
 		{reflect.TypeFor[gkFirst](), sqlgen.MySQL, "`id` BIGINT AUTO_INCREMENT NOT NULL, `tenant_id` BIGINT NOT NULL, PRIMARY KEY (`id`, `tenant_id`)"},
 		{reflect.TypeFor[gkBoth](), sqlgen.Postgres, `"a" BIGSERIAL NOT NULL, "b" BIGSERIAL NOT NULL, PRIMARY KEY ("a", "b")`},
-		{reflect.TypeFor[gkBeside](), sqlgen.SQLite, `"code" TEXT PRIMARY KEY, "no" INTEGER`},
+		{reflect.TypeFor[gkBeside](), sqlgen.SQLite, `"code" TEXT PRIMARY KEY NOT NULL, "no" INTEGER`},
 		{reflect.TypeFor[gkBeside](), sqlgen.MySQL, "`code` VARCHAR(20) PRIMARY KEY, `no` BIGINT AUTO_INCREMENT, INDEX (`no`)"},
 		{reflect.TypeFor[gkBeside](), sqlgen.MSSQL, `[code] NVARCHAR(20) PRIMARY KEY, [no] BIGINT IDENTITY(1,1)`},
 		{reflect.TypeFor[gkSecond](), sqlgen.MSSQL, `[tenant_id] BIGINT NOT NULL, [id] BIGINT IDENTITY(1,1) NOT NULL, PRIMARY KEY ([tenant_id], [id])`},
