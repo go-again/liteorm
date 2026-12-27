@@ -59,6 +59,26 @@ func (c *poolerConn) Read(p []byte) (int, error) {
 	return c.rest.Read(p)
 }
 
+// behindPooler reports whether db is a Postgres database behind a pooler: the login names
+// another process than the server does.
+func behindPooler(t *testing.T, db *liteorm.DB) (is bool) {
+	t.Helper()
+	pool, ok := postgres.Pool(db)
+	if !ok {
+		return false
+	}
+	ctx := context.Background()
+	if err := pool.AcquireFunc(ctx, func(c *pgxpool.Conn) error {
+		var pid uint32
+		err := c.QueryRow(ctx, "SELECT pg_backend_pid()").Scan(&pid)
+		is = pid != c.Conn().PgConn().PID()
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return is
+}
+
 // poolerDB opens the Postgres test database as if it were behind a pooler that names mode as
 // its pool_mode, or none.
 func poolerDB(t *testing.T, conns int32, mode string) *liteorm.DB {
@@ -73,6 +93,14 @@ func poolerDB(t *testing.T, conns int32, mode string) *liteorm.DB {
 	}
 	if cfg.ConnConfig.TLSConfig != nil {
 		t.Skip("the login can't be changed under TLS")
+	}
+	plain, err := postgres.Open(context.Background(), dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = plain.Close() }()
+	if behindPooler(t, plain) {
+		t.Skip("LITEORM_PG_DSN goes through a pooler of its own")
 	}
 	cfg.MaxConns = conns
 	dial := cfg.ConnConfig.DialFunc

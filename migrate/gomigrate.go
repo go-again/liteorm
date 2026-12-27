@@ -601,13 +601,16 @@ func (m *GoMigrator) locked(ctx context.Context, fn func(db *liteorm.DB, held bo
 	return m.lockedBeside(ctx, fn)
 }
 
+// errOneConnection refuses a migration whose lock has no connection to be held on.
+var errOneConnection = errors.New("behind a connection pooler, a migration without a transaction needs a second connection for the lock: give the GoMigrator a pool of two or more")
+
 // lockedBeside is locked behind a pooler of connections. The server's connection that would
 // hold the lock may be another one by the next statement, and one that this program can't
 // get back to can't be unlocked: every runner would wait for it. So a transaction of a
 // second connection holds the lock, which keeps its connection of the server.
 func (m *GoMigrator) lockedBeside(ctx context.Context, fn func(db *liteorm.DB, held bool) error) error {
 	if s, ok := m.db.Stats(); !ok || s.MaxOpenConnections == 1 {
-		return errors.New("behind a connection pooler, a migration without a transaction needs a second connection for the lock: give the GoMigrator a pool of two or more")
+		return errOneConnection
 	}
 	var lock *liteorm.BoundTx
 	if err := m.whenFree(ctx, func() error {

@@ -74,6 +74,7 @@ var wrappedDetails = map[string]bool{
 	"migrate/gomigrate.go:GoMigrator.add":        true,
 	"migrate/gomigrate.go:GoMigrator.remove":     true,
 	"migrate/gomigrate.go:errLockHeld":           true,
+	"migrate/gomigrate.go:errOneConnection":      true,
 	"migrate/source.go:errLateNoTx":              true, // wrapped as "migrate: <file>: %w"
 	"migrate/source.go:errPreambleSQL":           true,
 	"migrate/source.go:parseDirective":           true,

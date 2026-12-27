@@ -108,7 +108,7 @@ A login that PgBouncer refuses is `liteorm.ErrAuth`, as one that the server refu
 A server connection keeps the statements that were prepared on it, and what they return. When a column that a statement returns gets another type, or a `SELECT *` more or fewer columns, the statement fails with `cached plan must not change result type` (`0A000`). Statements that LiteORM builds name their columns, so a new column in the table doesn't concern them.
 
 - Over a direct connection each statement fails once on each connection that has it prepared, and works from then on.
-- Behind PgBouncer it goes on failing until the pooler replaces its connections to the server, after `server_lifetime`, an hour by default. Run `RECONNECT` on PgBouncer's admin console after such a migration.
+- Behind PgBouncer it goes on failing until the pooler replaces its connections to the server, after `server_lifetime`, an hour by default. Run `RECONNECT` on PgBouncer's admin console after such a migration. In the query mode `cache_describe` the error doesn't come up, for the price that the server plans every statement anew.
 
 **The types of the arguments are kept as well, without an error.** After `ALTER COLUMN … TYPE`, a program that is still running sends values as the old type: into a column that was an `INTEGER` and is now `NUMERIC` it writes 2 for 2.1, and into one that was a `TIMESTAMP` and is now a `TIMESTAMPTZ`, a time in the zone of the session. So stop the programs that write the column before you change its type, run `RECONNECT` if there is a PgBouncer, and start them again. Where they can't stop, add a new column instead and [move over to it](deploying-migrations.md#online-vs-offline-changes).
 
