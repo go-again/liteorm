@@ -136,6 +136,90 @@ db, err := sqlite.Open(ctx, ":memory:", liteorm.WithClock(func() time.Time { ret
 now = now.Add(time.Hour) // the next write is an hour later
 ```
 
+## Make a statement fail
+
+What your code does when the database fails halfway needs a test too: does the transaction roll back, does it try again? An [observer](observability.md) can watch a statement and cancel its context, but not give it an error. For that, put a `Querier` of your own between LiteORM and the backend. This is all of it:
+
+```go
+// failing runs statements on a Querier, but for those that fail returns an error for.
+type failing struct {
+	liteorm.Querier
+	fail func(query string) error
+}
+
+func (f failing) Query(ctx context.Context, query string, args ...any) (liteorm.Rows, error) {
+	if err := f.fail(query); err != nil {
+		return nil, err
+	}
+	return f.Querier.Query(ctx, query, args...)
+}
+
+func (f failing) Exec(ctx context.Context, query string, args ...any) (liteorm.Result, error) {
+	if err := f.fail(query); err != nil {
+		return nil, err
+	}
+	return f.Querier.Exec(ctx, query, args...)
+}
+
+func (f failing) Begin(ctx context.Context) (liteorm.BackendTx, error) {
+	return f.BeginTx(ctx, liteorm.TxOptions{})
+}
+
+func (f failing) BeginTx(ctx context.Context, opts liteorm.TxOptions) (liteorm.BackendTx, error) {
+	tx, err := f.Querier.(liteorm.Beginner).BeginTx(ctx, opts)
+	return failingTx{failing{tx, f.fail}, tx}, err
+}
+
+type failingTx struct {
+	failing
+	tx liteorm.BackendTx
+}
+
+func (t failingTx) Begin(ctx context.Context) (liteorm.BackendTx, error) {
+	tx, err := t.tx.Begin(ctx) // a savepoint
+	return failingTx{failing{tx, t.fail}, tx}, err
+}
+func (t failingTx) Commit(ctx context.Context) error   { return t.tx.Commit(ctx) }
+func (t failingTx) Rollback(ctx context.Context) error { return t.tx.Rollback(ctx) }
+
+func withFailure(db *liteorm.DB, fail func(query string) error) *liteorm.DB {
+	return liteorm.New(failing{db.Querier(), fail}, db.Dialect())
+}
+```
+
+`fail` gets the SQL of each statement and returns the error it fails with, or `nil` to run it. Migrate and check with the real handle, and give the wrapped one to the code under test:
+
+```go
+func TestRegisterRollsBack(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+	broken := errors.New("disk full")
+	bad := withFailure(db, func(query string) error {
+		if strings.HasPrefix(query, `INSERT INTO "posts"`) {
+			return broken
+		}
+		return nil
+	})
+
+	if err := Register(ctx, bad, "ada@example.com"); !errors.Is(err, broken) {
+		t.Fatalf("want the error of the insert, got %v", err)
+	}
+	if n, err := query.Select[User](db).Count(ctx); err != nil || n != 0 {
+		t.Fatalf("%d users are left, %v", n, err)
+	}
+}
+```
+
+Return an error that wraps a sentinel, such as `liteorm.ErrSerialization`, to see [`TransactionRetry`](transactions.md) run the function again, and count the calls in `fail` to let a later one pass.
+
+The wrapped handle has the parts of the backend the wrapper passes on, and no others:
+
+- Statements, transactions and savepoints work. `RunPinned` and `Ping` return an error that matches `liteorm.ErrUnsupported`, and `Stats` reports none, so run `AutoMigrate` and migrations on the real handle. Its `Close` does nothing.
+- `InsertMany` on Postgres sends `INSERT`s that `fail` sees, not a `COPY`.
+- The functions of a backend that need its own handle, such as `mysql.SQLDB`, `postgres.Pool` and `WrapTx`, don't know it.
+- The options of the real handle aren't carried over: pass `liteorm.WithLogger`, `liteorm.WithClock` and the like to `liteorm.New` where the test needs them.
+- The database never sees the statement. After a real error, Postgres refuses the rest of the transaction; here it goes on.
+
 ## Assert on normalized errors
 
 Don't match a driver's error string — it differs per backend and is brittle. LiteORM normalizes constraint and not-found failures into [sentinel errors](errors.md) you test with `errors.Is`, so a test asserting "this insert violates a unique constraint" describes the behavior portably:

@@ -194,7 +194,7 @@ func newTestDB(t *testing.T) *liteorm.DB {
 }
 ```
 
-With a shared, slow-to-migrate schema, begin a transaction per test, pass the `tx` to the code under test, and roll it back. Assert on the sentinels (`errors.Is(err, liteorm.ErrUnique)`), never on message text. Text comparison, decimals and lock behavior differ between backends, so run what depends on them against the production one.
+With a shared, slow-to-migrate schema, begin a transaction per test, pass the `tx` to the code under test, and roll it back. Assert on the sentinels (`errors.Is(err, liteorm.ErrUnique)`), never on message text. Text comparison, decimals and lock behavior differ between backends, so run what depends on them against the production one. To make a chosen statement fail, wrap `db.Querier()` in a `Querier` and `Beginner` of your own and pass it to `liteorm.New`; copy the wrapper from [the testing guide](../../docs/guides/testing.md#make-a-statement-fail) (observers can't return an error).
 
 ## Check performance
 
