@@ -281,7 +281,7 @@ func (s *sliceRowSource) Err() error { return nil }
 // key the database assigns, which can never conflict (tag it noauto, or omitzero and set
 // it, to write it, or use a natural unique key); update columns with UpsertDoNothing; no columns
 // left to update; on SQL Server (MERGE) no conflict columns, or an update column
-// that isn't inserted; on MySQL a DoNothing with no conflict column.
+// that isn't inserted.
 //
 // When T is an orm soft-delete model and oc.Columns are exactly the columns of
 // one of its unique indexes, which constrain only the rows that are not

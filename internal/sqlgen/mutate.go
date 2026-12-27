@@ -689,8 +689,9 @@ func (ins Insert) appendOnConflict(b []byte, d dialect.Dialect, n *int, args []a
 }
 
 // appendOnDuplicateKey renders `ON DUPLICATE KEY UPDATE …`. That syntax has no
-// DO NOTHING, so ConflictDoNothing assigns the first conflict column to itself, a no-op
-// that needs a conflict column.
+// DO NOTHING, so ConflictDoNothing assigns a column to itself, a no-op: the first conflict
+// column, or without one the first that is written. The row can conflict on any unique key
+// either way.
 func (ins Insert) appendOnDuplicateKey(b []byte, d dialect.Dialect, n *int, args []any) ([]byte, []any, error) {
 	c := ins.OnConflict
 	if len(c.Where) > 0 {
@@ -698,15 +699,13 @@ func (ins Insert) appendOnDuplicateKey(b []byte, d dialect.Dialect, n *int, args
 	}
 	b = append(b, " ON DUPLICATE KEY UPDATE "...)
 	if c.Action == ConflictDoNothing {
-		if len(c.Columns) == 0 {
-			return nil, nil, fmt.Errorf("liteorm: DO NOTHING upsert on %s needs a conflict column", d.Name())
-		}
 		if ins.Count != nil {
 			col := string(d.QuoteIdent(nil, ins.Count.Column))
 			return append(b, col+" = IF("+countVar+" := "+countVar+" - 1, "+col+", "+col+")"...), args, nil
 		}
-		b = append(d.QuoteIdent(b, c.Columns[0]), " = "...)
-		return d.QuoteIdent(b, c.Columns[0]), args, nil
+		col := slices.Concat(c.Columns, ins.Columns)[0]
+		b = append(d.QuoteIdent(b, col), " = "...)
+		return d.QuoteIdent(b, col), args, nil
 	}
 	return ins.appendConflictSet(b, d, n, args)
 }

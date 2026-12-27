@@ -54,7 +54,7 @@ var insertGolden = map[string]map[string]string{
 	"nothing no target": {
 		"sqlite":   `INSERT INTO "t" ("a", "b", "c") VALUES (?, ?, ?) ON CONFLICT DO NOTHING RETURNING "id", "a"`,
 		"postgres": `INSERT INTO "t" ("a", "b", "c") VALUES ($1, $2, $3) ON CONFLICT DO NOTHING RETURNING "id", "a"`,
-		"mysql":    `error: liteorm: DO NOTHING upsert on mysql needs a conflict column`,
+		"mysql":    "INSERT INTO `t` (`a`, `b`, `c`) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE `a` = `a`",
 		"mssql":    `error: liteorm: upsert into "t" needs a conflict column on a MERGE dialect`,
 	},
 	"quoted identifiers": {

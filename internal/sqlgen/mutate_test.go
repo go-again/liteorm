@@ -109,7 +109,7 @@ func TestUpsertShapeErrors(t *testing.T) {
 		{"nothing", ins(sqlgen.Conflict{Columns: []string{"email"}, Action: sqlgen.ConflictDoNothing}), nil},
 		{"update with no update columns", ins(sqlgen.Conflict{Columns: []string{"email"}}), all},
 		{"no target, no update columns", ins(sqlgen.Conflict{}), all},
-		{"nothing with no target", ins(sqlgen.Conflict{Action: sqlgen.ConflictDoNothing}), []dialect.Dialect{sqlgen.MySQL, sqlgen.MSSQL}},
+		{"nothing with no target", ins(sqlgen.Conflict{Action: sqlgen.ConflictDoNothing}), []dialect.Dialect{sqlgen.MSSQL}},
 		{"update with no target", ins(sqlgen.Conflict{Update: []string{"name"}}), []dialect.Dialect{sqlgen.MSSQL}},
 		{"target not inserted", ins(sqlgen.Conflict{Columns: []string{"id"}, Update: []string{"name"}}), all},
 		{"nothing, target not inserted", ins(sqlgen.Conflict{Columns: []string{"id"}, Action: sqlgen.ConflictDoNothing}), all},

@@ -198,13 +198,13 @@ func TestUpsertDoNothing(t *testing.T) {
 		})
 	}
 
-	// A bare DO NOTHING (no conflict target) is valid on SQLite/Postgres; MySQL
-	// cannot express it and must error rather than emit broken SQL.
+	// A bare DO NOTHING (no conflict target) is any conflict; MySQL assigns a column
+	// that is written to itself.
 	bare := sqlgen.Insert{Table: "t", Columns: []string{"a"}, Rows: [][]any{{1}}, OnConflict: &sqlgen.Conflict{Action: sqlgen.ConflictDoNothing}}
 	if got, _, err := bare.Build(sqlgen.SQLite); err != nil || got != `INSERT INTO "t" ("a") VALUES (?) ON CONFLICT DO NOTHING` {
 		t.Errorf("bare sqlite: got %q err %v", got, err)
 	}
-	if _, _, err := bare.Build(sqlgen.MySQL); err == nil {
-		t.Error("bare DO NOTHING on MySQL should error (needs a conflict column)")
+	if got, _, err := bare.Build(sqlgen.MySQL); err != nil || got != "INSERT INTO `t` (`a`) VALUES (?) ON DUPLICATE KEY UPDATE `a` = `a`" {
+		t.Errorf("bare mysql: got %q err %v", got, err)
 	}
 }

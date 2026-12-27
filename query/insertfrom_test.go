@@ -82,7 +82,7 @@ func TestInsertFromSQL(t *testing.T) {
 			[]string{
 				`INSERT INTO "jobs" ("kind", "resource_id") SELECT $1, "networks"."id" FROM "networks" LIMIT 1 ON CONFLICT DO NOTHING`,
 				`INSERT INTO "jobs" ("kind", "resource_id") SELECT ?, "networks"."id" FROM "networks" WHERE 1 = 1 LIMIT 1 ON CONFLICT DO NOTHING`,
-				"", "",
+				"INSERT INTO `jobs` (`kind`, `resource_id`) SELECT ?, `_c2` FROM (SELECT (`networks`.`id`) AS `_c2` FROM `networks` LIMIT 1) AS `_src` ON DUPLICATE KEY UPDATE `kind` = `kind`", "",
 			},
 			[]any{"network"},
 		},
