@@ -1,6 +1,6 @@
 # Writing data
 
-The [query builder](query.md) writes rows two ways: a typed `Repo[T]` for the common single-row CRUD keyed by primary key, and `Update[T]` / `Delete[T]` builders for writing *many* rows by condition. This page uses the `Product` model from the [hub](query.md).
+The [query builder](query.md) writes rows two ways: a typed `Repo[T]` for the common single-row CRUD keyed by primary key, `Update[T]` / `Delete[T]` builders for writing *many* rows by condition, and `InsertFrom[T]` for inserting the rows of a query. This page uses the `Product` model from the [hub](query.md).
 
 For exhaustive API detail, see the reference at [pkg.go.dev/liteorm.org/query](https://pkg.go.dev/liteorm.org/query).
 
@@ -57,7 +57,7 @@ err := repo.InsertMany(ctx, []Product{
 
 ## Upsert
 
-`Upsert(ctx, v, query.OnConflict("col"))` inserts `v` or, on a conflict with the named columns, updates the row. By default every inserted column that is neither a conflict column, nor a part of the primary key, nor an `autocreatetime` column, nor excluded from updates by its permissions is overwritten; chain `.DoUpdate(...)` to overwrite only specific columns (naming one whose field is not both creatable and updatable is an error):
+`Upsert(ctx, v, query.OnConflict("col"))` inserts `v` or, on a conflict with the named columns, updates the row. By default every inserted column that is neither a conflict column, nor a part of the primary key, nor an `autocreatetime` column, nor excluded from updates by its permissions is overwritten; chain `.DoUpdate(...)` to overwrite only specific columns (naming a key the database assigns, or a column whose field is not both creatable and updatable, is an error):
 
 ```go
 restock := Product{Name: "USB Cable", Category: "electronics", Price: 8.49, Stock: 500, Active: true}
@@ -73,7 +73,7 @@ err := repo.Upsert(ctx, &hour, query.OnConflict("day", "page").
 	Set(hits.ToExpr("? + ?", hits, hits.Proposed()))) // the existing one plus the proposed one
 ```
 
-Only the columns that `Set` and `DoUpdate` name change; naming one in both is an error, and so is assigning a column that updates don't write, by its permissions or as a key the database assigns, unless it is `Unvalidated`. `Inc` and `Dec` change the existing value by a fixed number. Pass the columns of an expression as arguments rather than writing their names into the text: a bare name is ambiguous on Postgres, and MySQL reads there the new value of a column set earlier in the list.
+Only the columns that `Set` and `DoUpdate` name change; naming one in both is an error, and so is assigning a column that updates don't write, by its permissions or as a key the database assigns. `Set` takes such a column when it is `Unvalidated`. `Inc` and `Dec` change the existing value by a fixed number. Pass the columns of an expression as arguments rather than writing their names into the text: a bare name is ambiguous on Postgres, and MySQL reads there the new value of a column set earlier in the list.
 
 ### Update the row only on a condition
 
@@ -175,6 +175,73 @@ A primary key, and a field whose [permissions](declaring-models.md#read-and-writ
 A column passed to `ToExpr` as an argument, and the one `Inc` and `Dec` change, is the value from before the statement, whatever the order of the assignments. MySQL and MariaDB run them one after another, so there LiteORM puts an expression that reads a column before the assignment of that column; two assignments that read each other's column, a swap, are an error matching `liteorm.ErrUnsupported` there. In the text of an expression a name means what the backend takes it for.
 
 For a correlated DELETE, scope it with a subquery predicate (`InQuery` / `Exists`) — portable across every dialect. See [joins & subqueries](query-joins.md).
+
+## INSERT … SELECT
+
+`query.InsertFrom[T](sess, source)` inserts one row into the table of `T` for each row that a query finds, in one statement, so no row travels to your program and back. `source` is any `Select`, of whatever model. This gives each active network its work item, and leaves alone the ones that have it:
+
+```go
+var (
+	id         = query.Col[int64]("id") // of Network
+	kind       = query.Col[string]("kind")
+	resourceID = query.Col[int64]("resource_id")
+	dueAt      = query.Col[time.Time]("due_at")
+	seq        = query.Col[int64]("seq")
+)
+
+n, err := query.InsertFrom[Work](tx, query.Select[Network](tx).Filter(query.Col[bool]("active").Eq(true))).
+	Set(
+		kind.To("network"),             // a value
+		resourceID.ToExpr("?", id),     // a column of the source
+		dueAt.ToExpr("now()"),          // an expression of the database
+		seq.To(0),
+	).
+	OnConflict(query.OnConflict("kind", "resource_id").DoNothing()).
+	Exec(ctx) // rows inserted, without those left out
+```
+
+```sql
+INSERT INTO "work" ("kind", "resource_id", "due_at", "seq")
+SELECT $1, "network"."id", now(), $2 FROM "network" WHERE "active" = $3
+ON CONFLICT ("kind", "resource_id") DO NOTHING
+```
+
+`Set` takes the assignments of an update, and each names the column it fills, so nothing depends on the order of a column list:
+
+- `To(v)` stores a value as an insert of a `T` stores the field, with its [codec](field-codecs.md). `To` and `ToNull` refuse a NULL that the model couldn't read, as in an update.
+- `ToExpr` is an expression over a row of the source. Pass the source's columns as arguments: they are checked against the source's model and written with the name of its table or alias. A name in the text is sent as it is. With `GroupBy` on the source an aggregate works too: `total.ToExpr("sum(?)", amount)`.
+- `Inc` and `Dec` are an error, since a new row has no value to change.
+
+An unknown column, one named twice, and one that an insert doesn't write are errors before anything runs. The last kind is a field that isn't creatable and a key the database assigns; tag such a key [`omitzero`](conventions.md#setting-the-key-of-a-new-row) to copy keys, or name the column `Unvalidated`.
+
+**A column you don't name gets the default of its table,** or NULL when it has none, and never Go's zero value. It is the default the table has that counts, which `AutoMigrate` creates from the tag; what [`omitzero` and `default:`](declaring-models.md#zero-values-and-defaults) say about a zero field plays no part, since there is no field to be zero. The other way round, a value you name is stored: `state.To("")` stores the empty string, also in a field that is tagged `omitzero`. `autocreatetime` and `autoupdatetime` columns aren't stamped, as with `query.Update`, so name them: `createdAt.To(time.Now())`. Left out, such a column is NULL, which a plain `time.Time` can't read, or the insert fails when the column is `notnull`.
+
+**The source** can have filters, joins, groups, order, limit, common table expressions, a `FromSubquery` and [set operations](query-advanced.md), and it can read the table of `T` itself. It is built for the session you give `InsertFrom`. A few things differ from running it as a query of its own:
+
+- The assignments replace its select list, so `Project` has no effect.
+- `Distinct` and `DistinctOn` apply to the assigned values: `Select[Post](db).Distinct()` with `name.ToExpr("?", tag)` inserts each tag once. Give a fixed value with `To(5)` there: `ToExpr("?", 5)` is a type error on Postgres.
+- With `Union`, `Intersect` or `Except` the arms keep their select lists, and the assignments read the columns of the result.
+- As in every `Select`, soft-deleted rows are among the rows. Add `Filter(deletedAt.IsNull())` to leave them out.
+
+**`OnConflict` with `DoNothing`** leaves out the rows whose conflict columns meet an existing row, or an earlier row of the same statement: of several rows of the source with one key the first goes in, by the order of the source when it has one. The conflict columns must be among those in `Set`. Without columns, `query.OnConflict().DoNothing()` leaves out a row that conflicts on any unique key, on Postgres and SQLite; the other databases need a column. On MySQL and MariaDB a conflict on another unique key than the one you name leaves the row out as well. Several sessions can run the statement at the same time: each row is inserted by one of them, and only that one counts it. What happens after a deadlock is as for [`InsertIfAbsent`](#deadlocks-and-rows-to-skip).
+
+**`OnConflict` that updates** works on the existing row as in an [`Upsert`](#upsert): `DoUpdate` names the columns that get the value the insert proposes, `Set` assigns others, and without either every column updates that an upsert would update by default. The columns of `DoUpdate` must be among those in the `Set` of the insert. In the assignments of the conflict a column is one of the existing row, and `Proposed()` the value from the insert; the source itself isn't in scope there.
+
+```go
+total, day := query.Col[int64]("total"), query.Col[string]("day")
+
+n, err := query.InsertFrom[DailyTotal](db, query.Select[Sale](db).Filter(day.Eq(today)).GroupBy(day.Expr())).
+	Set(day.ToExpr("?", day), total.ToExpr("sum(?)", query.Col[int64]("amount"))).
+	OnConflict(query.OnConflict("day").DoUpdate("total")).
+	Exec(ctx) // rows inserted or updated
+```
+
+- `Exec` counts each row that was inserted or updated once, also one that already held the values.
+- With `Filter`, an existing row that doesn't meet the conditions is left as it is and not counted. Unlike in an `Upsert` that is no error, since the statement is about many rows. MySQL and MariaDB have no such condition, and return an error that matches `liteorm.ErrUnsupported`.
+- No two rows of the source may have the same conflict columns. Postgres and SQL Server return an error and write nothing, while SQLite, MySQL and MariaDB apply them in turn. Group the source by those columns, as above.
+- No `autoupdatetime` column is stamped: `Set(updatedAt.To(time.Now()))` on the insert and `DoUpdate("updated_at")` on the conflict do it.
+
+`Returning(ctx)` in the place of `Exec` gives the rows it would count as `[]T`, with their keys and defaults, on every backend but MySQL and MariaDB.
 
 ## Writing another table
 

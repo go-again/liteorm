@@ -57,6 +57,11 @@ func errLiteral(call *ast.CallExpr) (*ast.BasicLit, bool) {
 // wraps them in an error that carries the prefix and the context (field, file,
 // index), so the detail itself carries neither. Keys are file:declaration.
 var wrappedDetails = map[string]bool{
+	"internal/scan/tagcheck.go:plan.refuse":      true, // wrapped as "liteorm: %w" and "orm: %w"
+	"internal/scan/tagcheck.go:plan.checkColumn": true, // wrapped by plan.refuse as "model M: %w"
+	"internal/scan/tagcheck.go:UnknownOption":    true, // wrapped by plan.refuse as "model M: %w", and as "orm: model M: %w"
+	"internal/scan/tagcheck.go:checkColumnTag":   true,
+	"internal/scan/tagcheck.go:plan.checkPart":   true,
 	"internal/scan/tags.go:checkDBOptions":       true, // via ResolveColumn, wrapped as "liteorm: model M: %w" and "orm: model M: %w"
 	"internal/scan/zone.go:columnZone":           true, // via ResolveModelColumn, wrapped as "liteorm: model M: %w"
 	"internal/scan/tags.go:ormColumnName":        true,
@@ -85,7 +90,7 @@ var wrappedDetails = map[string]bool{
 	"internal/scan/taglist.go:ParseFlag":         true, // wrapped as "orm: LOB field F: bad dedup value %q: %w" and "orm: field F fts tag k=v: %w"
 	"orm/schema.go:readFieldMeta":                true, // wrapped as "orm: model M: %w"
 	"orm/schema.go:resolveAutoTimes":             true,
-	"internal/scan/options.go:ParseAutoTime":     true, // wrapped by readFieldMeta as "field F: O: %w"
+	"internal/scan/options.go:ParseAutoTime":     true, // wrapped by checkColumnTag as "field F: O: %w"
 	"internal/scan/options.go:ConstraintActions": true, // wrapped as "orm: Owner.Field: %w"
 	"orm/foreignkey.go:Relation.readConstraint":  true, // likewise
 	"orm/search.go:parseMetric":                  true, // wrapped as "orm: field F: %w"

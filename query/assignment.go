@@ -13,8 +13,9 @@ import (
 	"liteorm.org/internal/sqlgen"
 )
 
-// Assignment is one column assignment of an UPDATE, for UpdateBuilder.Set, or of
-// the update an upsert makes on a conflict, for OnConflictSpec.Set. Build
+// Assignment is one column assignment of an UPDATE, for UpdateBuilder.Set, of
+// the update an upsert makes on a conflict, for OnConflictSpec.Set, or of the rows
+// that InsertFrom inserts. Build
 // it from a typed column, Col or a generated one: To sets a value, ToNull sets
 // NULL, ToExpr sets an SQL expression, and Inc and Dec change a number in place.
 //
@@ -68,6 +69,8 @@ func (c Column[V]) ToNull() Assignment { return c.assign(assignNull, nil) }
 // the insert would have stored:
 //
 //	hits.ToExpr("? + ?", hits, hits.Proposed())
+//
+// In an insert from a query (InsertFrom) a column is one of the query's row.
 //
 // Name the columns of an upsert's expression this way. In the text itself a bare
 // name is ambiguous on some backends, and MySQL and MariaDB read there the new value
@@ -167,11 +170,14 @@ func (a *Assignment) followed(d dialect.Dialect) *Assignment {
 	return &to
 }
 
+// errEmptyAssignment is the error for an Assignment that no Column method built.
+var errEmptyAssignment = errors.New("query: empty Assignment: build one from a column, as in Col[string](\"name\").To(\"x\")")
+
 // clause resolves a, for an update of table on sess, against the fields of its model.
 func clause(a *Assignment, table string, fields scan.Fields, sess liteorm.Session) (sqlgen.SetClause, error) {
 	set := sqlgen.SetClause{Column: a.col.name}
 	if a.kind == 0 {
-		return set, errors.New("query: empty Assignment: build one from a column, as in Col[string](\"name\").To(\"x\")")
+		return set, errEmptyAssignment
 	}
 	if a.col.tbl != "" && a.col.tbl != table {
 		return set, fmt.Errorf("query: an update of %q cannot assign column %q of %q", table, a.col.name, a.col.tbl)
@@ -200,16 +206,21 @@ func clause(a *Assignment, table string, fields scan.Fields, sess liteorm.Sessio
 			set.Args = []any{ref, a.val}
 		}
 	default:
-		if a.col.unvalidated {
-			set.Arg = a.val
-			break
-		}
-		set.Arg, err = bindField(f, &colArg{col: a.col, typ: a.typ, v: a.val, use: useStore}, table, sess.Dialect())
-		if err == nil && isNull(a.val) {
-			err = checkNull(a, f, table, sess)
-		}
+		set.Arg, err = storedArg(a, f, table, sess)
 	}
 	return set, err
+}
+
+// storedArg returns what a To assignment a of a column with the field f binds.
+func storedArg(a *Assignment, f scan.ColumnField, table string, sess liteorm.Session) (any, error) {
+	if a.col.unvalidated {
+		return a.val, nil
+	}
+	arg, err := bindField(f, &colArg{col: a.col, typ: a.typ, v: a.val, use: useStore}, table, sess.Dialect())
+	if err == nil && isNull(a.val) {
+		err = checkNull(a, f, table, sess)
+	}
+	return arg, err
 }
 
 // checkNull rejects NULL for a column that may not hold one, or whose rows the model then

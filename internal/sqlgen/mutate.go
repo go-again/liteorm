@@ -136,6 +136,8 @@ const LastInsertIDQuery = "SELECT LAST_INSERT_ID()"
 // no such column, as one that a program made by hand. As a batch with parameters it
 // runs in a scope of its own, at whose end the server restores the setting, so an error
 // that stops the batch before OFF doesn't leave the connection with the setting on.
+//
+// With Query the rows are those of a query, and Rows is empty; only then does Count apply.
 type Insert struct {
 	Table          string
 	Columns        []string
@@ -146,6 +148,9 @@ type Insert struct {
 	ReturningTypes []string
 
 	WritesAutoIncrement bool
+
+	Query *InsertQuery
+	Count *RowCount
 }
 
 // Build renders ins for the dialect. Upsert syntax and the returning-clause
@@ -171,6 +176,9 @@ func (ins Insert) Build(d dialect.Dialect) (string, []any, error) {
 func (ins Insert) build(d dialect.Dialect) (string, []any, error) {
 	if err := ins.validate(); err != nil {
 		return "", nil, err
+	}
+	if ins.Query != nil {
+		return ins.buildSelect(d)
 	}
 	// SQL Server has no INSERT…ON CONFLICT; an upsert is a MERGE.
 	if ins.OnConflict != nil && d.Features().Has(dialect.FeatMerge) {
@@ -218,6 +226,9 @@ func (ins Insert) build(d dialect.Dialect) (string, []any, error) {
 // no columns writes one row of column defaults, so it takes exactly one row and
 // no conflict clause.
 func (ins Insert) validate() error {
+	if ins.Query != nil {
+		return ins.checkConflict()
+	}
 	if len(ins.Rows) == 0 {
 		return fmt.Errorf("liteorm: INSERT into %q has no rows", ins.Table)
 	}
@@ -234,6 +245,11 @@ func (ins Insert) validate() error {
 			return fmt.Errorf("liteorm: INSERT into %q row %d has %d values, want %d columns", ins.Table, ri, len(row), len(ins.Columns))
 		}
 	}
+	return ins.checkConflict()
+}
+
+// checkConflict is validate for the conflict clause.
+func (ins Insert) checkConflict() error {
 	if c := ins.OnConflict; c != nil {
 		switch c.Action {
 		case ConflictDoUpdate:
@@ -459,30 +475,15 @@ func (ins Insert) buildMerge(d dialect.Dialect) (string, []any, error) {
 	b = d.QuoteIdent(b, ins.Table)
 	b = append(b, " WITH (HOLDLOCK) AS tgt"...)
 	b, args := ins.appendMergeSource(b, d)
-	b = append(b, " ON "...)
-	b = appendMergeOn(b, d, c.Columns)
-	if c.SoftDeleteColumn != "" {
-		b = append(b, " AND tgt."...)
-		b = d.QuoteIdent(b, c.SoftDeleteColumn)
-		b = append(b, " IS NULL"...)
-		if containsColumn(ins.Columns, c.SoftDeleteColumn) {
-			b = append(b, " AND src."...)
-			b = d.QuoteIdent(b, c.SoftDeleteColumn)
-			b = append(b, " IS NULL"...)
-		}
-	}
+	b = ins.appendMergeMatch(append(b, " ON "...), d)
 	if c.Action == ConflictDoUpdate {
-		b = append(b, " WHEN MATCHED"...)
 		n := len(args) + 1
 		var err error
-		if b, args, err = ins.appendConflictWhere(b, d, " AND ", &n, args); err != nil {
-			return "", nil, err
-		}
-		if b, args, err = ins.appendConflictSet(append(b, " THEN UPDATE SET "...), d, &n, args); err != nil {
+		if b, args, err = ins.appendMergeUpdate(b, d, &n, args); err != nil {
 			return "", nil, err
 		}
 	}
-	b = ins.appendMergeInsert(b, d)
+	b = ins.appendMergeInsert(append(b, " WHEN NOT MATCHED"...), d)
 	if returning {
 		b = appendOutputInto(b, d, ins.Returning, "INSERTED.", insertedTable)
 	}
@@ -492,6 +493,21 @@ func (ins Insert) buildMerge(d dialect.Dialect) (string, []any, error) {
 		b = appendOutputSelect(b, d, ins.Returning, insertedTable)
 	}
 	return finish(b, args)
+}
+
+// appendMergeMatch renders the condition under which a row of the target is the one that a
+// row of the source conflicts with.
+func (ins Insert) appendMergeMatch(b []byte, d dialect.Dialect) []byte {
+	c := ins.OnConflict
+	b = appendMergeOn(b, d, c.Columns)
+	if c.SoftDeleteColumn == "" {
+		return b
+	}
+	b = append(d.QuoteIdent(append(b, " AND tgt."...), c.SoftDeleteColumn), " IS NULL"...)
+	if ins.writesSoftDelete() {
+		b = append(d.QuoteIdent(append(b, " AND src."...), c.SoftDeleteColumn), " IS NULL"...)
+	}
+	return b
 }
 
 // appendMergeSource renders the MERGE source, `USING (VALUES …) AS src (cols)`:
@@ -515,10 +531,19 @@ func (ins Insert) appendMergeSource(b []byte, d dialect.Dialect) ([]byte, []any)
 	return append(b, ')'), args
 }
 
-// appendMergeInsert renders the WHEN NOT MATCHED arm, which inserts the source
-// row: `INSERT (cols) VALUES (src.cols)`.
+// appendMergeUpdate renders the WHEN MATCHED arm, which updates the target row.
+func (ins Insert) appendMergeUpdate(b []byte, d dialect.Dialect, n *int, args []any) ([]byte, []any, error) {
+	b, args, err := ins.appendConflictWhere(append(b, " WHEN MATCHED"...), d, " AND ", n, args)
+	if err != nil {
+		return nil, nil, err
+	}
+	return ins.appendConflictSet(append(b, " THEN UPDATE SET "...), d, n, args)
+}
+
+// appendMergeInsert renders the action of the WHEN NOT MATCHED arm, which inserts the source
+// row: `THEN INSERT (cols) VALUES (src.cols)`.
 func (ins Insert) appendMergeInsert(b []byte, d dialect.Dialect) []byte {
-	b = append(b, " WHEN NOT MATCHED THEN INSERT ("...)
+	b = append(b, " THEN INSERT ("...)
 	b = appendCols(b, d, ins.Columns)
 	b = append(b, ") VALUES ("...)
 	b = appendPrefixedCols(b, d, ins.Columns, "src.")
@@ -675,6 +700,10 @@ func (ins Insert) appendOnDuplicateKey(b []byte, d dialect.Dialect, n *int, args
 	if c.Action == ConflictDoNothing {
 		if len(c.Columns) == 0 {
 			return nil, nil, fmt.Errorf("liteorm: DO NOTHING upsert on %s needs a conflict column", d.Name())
+		}
+		if ins.Count != nil {
+			col := string(d.QuoteIdent(nil, ins.Count.Column))
+			return append(b, col+" = IF("+countVar+" := "+countVar+" - 1, "+col+", "+col+")"...), args, nil
 		}
 		b = append(d.QuoteIdent(b, c.Columns[0]), " = "...)
 		return d.QuoteIdent(b, c.Columns[0]), args, nil

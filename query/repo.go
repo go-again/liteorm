@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"strings"
 
 	liteorm "liteorm.org"
 	"liteorm.org/dialect"
@@ -274,7 +275,8 @@ func (s *sliceRowSource) Err() error { return nil }
 // excluded from updates by its field's permissions (orm readonly, gorm -> or <-:false, create-only
 // <-:create), nor an autocreatetime one, so the row keeps the time it was created; name such
 // a column in DoUpdate to overwrite it. An explicit update column of a field that is not
-// both creatable and updatable is an error. It returns an error, before running anything, for
+// both creatable and updatable is an error, and so is a key the database assigns: the row
+// keeps its key. It returns an error, before running anything, for
 // a shape that can't run: a conflict column the insert does not write, such as a
 // key the database assigns, which can never conflict (tag it noauto, or omitzero and set
 // it, to write it, or use a natural unique key); update columns with UpsertDoNothing; no columns
@@ -368,9 +370,6 @@ func (r repoCore) upsertMany(ctx context.Context, vs reflect.Value, oc OnConflic
 		return nil
 	}
 	scan.MustBeModel(r.model, vs.Type().Elem())
-	if err := scan.ModelErrorOf(r.model, r.sess.Dialect()); err != nil {
-		return err
-	}
 	ins, err := r.upsert(oc)
 	if err != nil {
 		return err
@@ -386,11 +385,20 @@ func (r repoCore) upsertMany(ctx context.Context, vs reflect.Value, oc OnConflic
 
 // upsert returns the INSERT of the upsert oc, without its rows.
 func (r repoCore) upsert(oc OnConflictSpec) (sqlgen.Insert, error) {
-	cols, table := scan.CreateColumnsOf(r.model), scan.TableNameOf(r.model)
-	ins := sqlgen.Insert{Table: table, Columns: cols}
-	set, err := conflictSet(oc.Assignments, table, scan.FieldsOfType(r.model), scan.UpdateColumnsOf(r.model), r.sess)
+	ins := sqlgen.Insert{Table: scan.TableNameOf(r.model), Columns: scan.CreateColumnsOf(r.model)}
+	err := scan.ModelErrorOf(r.model, r.sess.Dialect())
 	if err != nil {
 		return ins, err
+	}
+	ins.OnConflict, err = r.conflict(oc, ins.Table, ins.Columns)
+	return ins, err
+}
+
+// conflict resolves oc for an insert into table that writes the columns cols.
+func (r repoCore) conflict(oc OnConflictSpec, table string, cols []string) (*sqlgen.Conflict, error) {
+	set, err := conflictSet(oc.Assignments, table, scan.FieldsOfType(r.model), scan.UpdateColumnsOf(r.model), r.sess)
+	if err != nil {
+		return nil, err
 	}
 	update := oc.Update
 	if oc.Action == UpsertDoUpdate {
@@ -402,30 +410,38 @@ func (r repoCore) upsert(oc OnConflictSpec) (sqlgen.Insert, error) {
 			}
 			update = slices.DeleteFunc(subtract(cols, kept), func(c string) bool { return !slices.Contains(updatable, c) })
 		} else if err := checkUpsertUpdate(r.model, update, cols, updatable); err != nil {
-			return ins, err
+			return nil, err
 		}
 		if len(update)+len(set) == 0 {
-			return ins, fmt.Errorf("query: upsert into %q has no columns to update: use DoNothing to keep the row as it is, or name columns in DoUpdate", table)
+			return nil, fmt.Errorf("query: upsert into %q has no columns to update: use DoNothing to keep the row as it is, or name columns in DoUpdate", table)
 		}
 	}
 	where, err := oc.where(r.model, table, r.sess.Dialect())
 	if err != nil {
-		return ins, err
+		return nil, err
 	}
-	ins.OnConflict = &sqlgen.Conflict{
+	return &sqlgen.Conflict{
 		Columns: oc.Columns, Update: update, Set: set, Action: oc.Action, Where: where,
 		SoftDeleteColumn: scan.LiveRowsConflictColumn(r.model, oc.Columns),
-	}
-	return ins, nil
+	}, nil
 }
 
 // checkUpsertUpdate rejects an explicit upsert update column whose field's
-// permissions keep it out of the insert or the update. A column T does not map,
-// and the auto-increment key, are left to the dialect.
+// permissions keep it out of the insert or the update, and a key the database assigns,
+// which would give the existing row another key. A column T does not map is left to the
+// dialect.
 func checkUpsertUpdate(t reflect.Type, update, inserted, updatable []string) error {
-	written := scan.ColumnsOf(t, true)
+	mapped := scan.ColumnsOf(t, false)
+	key, assigned := scan.AutoPrimaryKey(t)
 	for _, u := range update {
-		if !slices.Contains(written, u) {
+		if assigned && strings.EqualFold(u, key) {
+			why := "is not written (auto-increment)"
+			if slices.Contains(inserted, key) {
+				why = "is written on create only"
+			}
+			return fmt.Errorf("query: upsert on %q: update column %q %s", scan.TableNameOf(t), u, why)
+		}
+		if !slices.Contains(mapped, u) {
 			continue
 		}
 		if !slices.Contains(inserted, u) || !slices.Contains(updatable, u) {

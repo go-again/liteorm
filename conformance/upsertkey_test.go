@@ -126,3 +126,58 @@ func TestUpsertKeepsTheKey(t *testing.T) {
 		})
 	}
 }
+
+// ukAuto has a key that the database assigns, and ukZero one that it assigns when it is zero.
+type ukAuto struct {
+	ID   int64  `orm:"id,pk"`
+	Slug string `orm:"slug,unique,size:20"`
+}
+
+type ukZero struct {
+	ID   int64  `orm:"id,pk,omitzero"`
+	Slug string `orm:"slug,unique,size:20"`
+}
+
+func (ukAuto) TableName() string { return "uk_autos" }
+func (ukZero) TableName() string { return "uk_zeros" }
+
+// TestUpsertRefusesAnAssignedKey: no upsert of either front-end gives an existing row
+// another key when the database assigns it, also when DoUpdate or Set names the key.
+func TestUpsertRefusesAnAssignedKey(t *testing.T) {
+	ctx := context.Background()
+	id := query.Col[int64]("id")
+	specs := map[string]query.OnConflictSpec{
+		"DoUpdate": query.OnConflict("slug").DoUpdate("id"),
+		"Set":      query.OnConflict("slug").Set(id.To(9)),
+	}
+	for _, b := range liveBackends(t) {
+		t.Run(string(b.id), func(t *testing.T) {
+			dropTables(t, b.db, "uk_autos", "uk_zeros")
+			t.Cleanup(func() { dropTables(t, b.db, "uk_autos", "uk_zeros") })
+			if err := orm.AutoMigrateAll(ctx, b.db, []any{ukAuto{}, ukZero{}}); err != nil {
+				t.Fatal(err)
+			}
+			auto, zero := ukAuto{Slug: "a"}, ukZero{Slug: "a"}
+			if err := query.NewRepo[ukAuto](b.db).Insert(ctx, &auto); err != nil {
+				t.Fatal(err)
+			}
+			if err := query.NewRepo[ukZero](b.db).Insert(ctx, &zero); err != nil {
+				t.Fatal(err)
+			}
+			for name, oc := range specs {
+				for call, upsert := range upserts[ukAuto](b) {
+					if err := upsert(&ukAuto{ID: 9, Slug: "a"}, oc); err == nil || !strings.Contains(err.Error(), `column "id"`) {
+						t.Errorf("%s with %s: %v, want an error that names the key", call, name, err)
+					}
+				}
+				for call, upsert := range upserts[ukZero](b) {
+					if err := upsert(&ukZero{ID: 9, Slug: "a"}, oc); err == nil || !strings.Contains(err.Error(), `column "id"`) {
+						t.Errorf("%s with %s, omitzero: %v, want an error that names the key", call, name, err)
+					}
+				}
+			}
+			checkRows(t, b, auto)
+			checkRows(t, b, zero)
+		})
+	}
+}

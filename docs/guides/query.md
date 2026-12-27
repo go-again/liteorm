@@ -20,7 +20,7 @@ defer db.Close()
 
 ## Your model type
 
-A model is a plain struct. The table name comes from a `TableName() string` method if you define one, otherwise it's the snake_case of the type name — singular by default, or pluralized if you opt in with `orm.UseNamingStrategy(orm.NativePluralNaming)`; `orm.UseNamingStrategy(orm.GormNaming)` is for a database gorm created (both front-ends share these settings). The first token of an `orm:"..."` tag is the column name, and the builder refuses a model whose tag starts with an option (`orm:"pk,autoincrement"`) before running any SQL.
+A model is a plain struct. The table name comes from a `TableName() string` method if you define one, otherwise it's the snake_case of the type name — singular by default, or pluralized if you opt in with `orm.UseNamingStrategy(orm.NativePluralNaming)`; `orm.UseNamingStrategy(orm.GormNaming)` is for a database gorm created (both front-ends share these settings). The first token of an `orm:"..."` tag is the column name, and the builder refuses a model whose tag starts with an option (`orm:"pk,autoincrement"`) or [has one that LiteORM doesn't know](declaring-models.md#the-tag-grammar) (`orm:"name,uniq"`) before running any SQL.
 
 ```go
 type Product struct {
@@ -50,7 +50,7 @@ From there the builder splits into task areas:
 | filter, order, paginate, fetch rows | [Reading data](query-reading.md) |
 | join tables, IN / EXISTS subqueries, derived tables | [Joins & subqueries](query-joins.md) |
 | CTEs, window functions, set ops, DISTINCT ON, row locks | [Advanced SQL](query-advanced.md) |
-| insert, bulk, upsert, multi-row UPDATE/DELETE, RETURNING | [Writing data](query-writing.md) |
+| insert, bulk, upsert, multi-row UPDATE/DELETE, INSERT … SELECT, RETURNING | [Writing data](query-writing.md) |
 | stream large results, pluck, group, aggregate | [Streaming & aggregates](query-streaming.md) |
 | drop to hand-written SQL | [Raw SQL](query-raw.md) |
 

@@ -12,7 +12,8 @@ import (
 
 // WithCTE prepends a common table expression named `name` whose body is sub;
 // reference it as the FROM source with From(name). sub may have a different row
-// type than the enclosing query. Gated by FeatCTE.
+// type than the enclosing query. The CTEs of sub itself go before it, in the same WITH, so
+// their names must differ from the others. Gated by FeatCTE.
 func (b *SelectBuilder[T]) WithCTE(name string, sub Subquery) *SelectBuilder[T] {
 	b.core.with(name, sub, false)
 	return b
@@ -34,7 +35,18 @@ func (b *selectCore) with(name string, sub Subquery, recursive bool) {
 		return
 	}
 	b.requiredFeat |= dialect.FeatCTE | in.featUnion()
+	b.takeWith(&sel)
 	b.sel.With = append(b.sel.With, sqlgen.CTE{Name: name, Recursive: recursive, Select: sel})
+}
+
+// takeWith moves the common table expressions of sel, which becomes a part of b, to b, since
+// a statement has them at its beginning.
+func (b *selectCore) takeWith(sel *sqlgen.Select) {
+	if len(sel.With) > 0 {
+		b.sel.With = slices.Concat(b.sel.With, sel.With)
+		b.requiredFeat |= dialect.FeatCTE
+		sel.With = nil
+	}
 }
 
 // From overrides the FROM source to `name` — typically a CTE defined with
@@ -64,7 +76,8 @@ func (b *selectCore) from(name string) {
 
 // FromSubquery starts a SELECT whose FROM is the derived table (sub) AS alias. T is
 // the row shape the subquery produces; its columns are qualified by alias. Derived
-// tables are universally supported, so this is not feature-gated.
+// tables are universally supported, so this is not feature-gated. The CTEs of sub become
+// those of the SELECT.
 func FromSubquery[T any](sess liteorm.Session, alias string, sub Subquery) *SelectBuilder[T] {
 	b := new(SelectBuilder[T])
 	b.core.startFrom(sess, reflect.TypeFor[T](), alias, sub.base())
@@ -83,6 +96,7 @@ func (b *selectCore) startFrom(sess liteorm.Session, t reflect.Type, alias strin
 		return
 	}
 	b.requiredFeat |= sub.featUnion()
+	b.takeWith(&sel)
 	b.sel.FromSubquery = &sel
 	b.sel.FromAlias = alias
 	b.sel.Columns = columnsOf(t, alias)
