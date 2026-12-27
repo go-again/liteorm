@@ -370,9 +370,6 @@ func (r repoCore) upsertMany(ctx context.Context, vs reflect.Value, oc OnConflic
 		return nil
 	}
 	scan.MustBeModel(r.model, vs.Type().Elem())
-	if err := scan.ModelErrorOf(r.model, r.sess.Dialect()); err != nil {
-		return err
-	}
 	ins, err := r.upsert(oc)
 	if err != nil {
 		return err
@@ -389,7 +386,10 @@ func (r repoCore) upsertMany(ctx context.Context, vs reflect.Value, oc OnConflic
 // upsert returns the INSERT of the upsert oc, without its rows.
 func (r repoCore) upsert(oc OnConflictSpec) (sqlgen.Insert, error) {
 	ins := sqlgen.Insert{Table: scan.TableNameOf(r.model), Columns: scan.CreateColumnsOf(r.model)}
-	var err error
+	err := scan.ModelErrorOf(r.model, r.sess.Dialect())
+	if err != nil {
+		return ins, err
+	}
 	ins.OnConflict, err = r.conflict(oc, ins.Table, ins.Columns)
 	return ins, err
 }

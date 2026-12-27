@@ -91,25 +91,24 @@ type Field struct {
 	// Save and FirstOrCreate) write it; Updatable: updates write it. Writable is
 	// Creatable || Updatable. CreateColumns also leaves out an auto-increment key
 	// without OmitZero, and UpdateColumns every primary-key column, whatever these say.
-	Readable    bool
-	Creatable   bool
-	Updatable   bool
-	Writable    bool
-	Size        int               // length of a text or binary column ("size:"); 0 is the dialect's default, negative ("size:max") is no limit
-	NoMigrate   bool              // a column AutoMigrate, Diff and GenerateMigration never create, alter or report (orm "nomigrate" / gorm "-:migration")
-	Codec       string            // field codec name (orm/gorm "codec:"/"serializer:"), empty for none
-	createUnit  scan.AutoTimeUnit // the unit an integer AutoCreate field is stamped in
-	updateUnit  scan.AutoTimeUnit // the unit an integer AutoUpdate field is stamped in
-	sqlType     string            // explicit type override (orm/gorm "type:"), else dialect-derived
-	typeNamed   bool              // the Go type names the column type (dialect.ColumnTyper), and no option overrides it
-	longText    bool              // the column holds text of any length, unless a key or an index needs a limit (see unboundText)
-	goType      reflect.Type      // the Go field's type
-	dialField   dialect.Field
-	indexDecls  []indexDecl // index memberships from the tag, grouped by resolveIndexes
-	omitZeroSet bool        // an orm tag gives an auto-increment key omitzero and no default
-	autoAsked   bool        // AutoIncrement is set by an option, and not only by the type of a key
-	embeddedID  bool        // the ID of a struct embedded with a prefix, which is no key of the model
-	idxErr      error       // an index tag that can't be honoured, surfaced by resolveIndexes
+	Readable   bool
+	Creatable  bool
+	Updatable  bool
+	Writable   bool
+	Size       int               // length of a text or binary column ("size:"); 0 is the dialect's default, negative ("size:max") is no limit
+	NoMigrate  bool              // a column AutoMigrate, Diff and GenerateMigration never create, alter or report (orm "nomigrate" / gorm "-:migration")
+	Codec      string            // field codec name (orm/gorm "codec:"/"serializer:"), empty for none
+	createUnit scan.AutoTimeUnit // the unit an integer AutoCreate field is stamped in
+	updateUnit scan.AutoTimeUnit // the unit an integer AutoUpdate field is stamped in
+	sqlType    string            // explicit type override (orm/gorm "type:"), else dialect-derived
+	typeNamed  bool              // the Go type names the column type (dialect.ColumnTyper), and no option overrides it
+	longText   bool              // the column holds text of any length, unless a key or an index needs a limit (see unboundText)
+	goType     reflect.Type      // the Go field's type
+	dialField  dialect.Field
+	indexDecls []indexDecl // index memberships from the tag, grouped by resolveIndexes
+	autoAsked  bool        // AutoIncrement is set by an option, and not only by the type of a key
+	embeddedID bool        // the ID of a struct embedded with a prefix, which is no key of the model
+	idxErr     error       // an index tag that can't be honoured, surfaced by resolveIndexes
 }
 
 // Relation is an association. For has-many/belongs-to, OwnerKey/TargetKey are the
@@ -294,6 +293,10 @@ func buildSchema(t reflect.Type) (*Schema, error) {
 	if t.Kind() != reflect.Struct {
 		return nil, fmt.Errorf("orm: model type %v is not a struct", t)
 	}
+	// The options that query has a use for too.
+	if err := scan.TagErrorOf(t); err != nil {
+		return nil, fmt.Errorf("orm: %w", err)
+	}
 	s := &Schema{Type: t, Table: tableName(t), Relations: map[string]*Relation{}, hiddenSoftDeletes: scan.HiddenSoftDeletes(t)}
 	if err := walkColumns(t, nil, "", s); err != nil {
 		return nil, err
@@ -315,9 +318,6 @@ func buildSchema(t reflect.Type) (*Schema, error) {
 				s.generatedPart = cmp.Or(s.generatedPart, pk)
 				s.counters = append(s.counters, pk)
 				continue
-			}
-			if pk.AutoIncrement && pk.omitZeroSet {
-				return nil, fmt.Errorf("orm: model %s: field %s: omitzero needs a default: on part of a composite key", t.Name(), pk.GoName)
 			}
 			pk.AutoIncrement = false
 			pk.dialField.AutoIncrement = false
@@ -385,9 +385,6 @@ func walkColumns(t reflect.Type, prefix []int, colPrefix string, s *Schema) erro
 		ft := sf.Type
 		idx := append(slices.Clone(prefix), i)
 		if ep, emb := scan.EmbeddedInfo(sf); emb {
-			if err := checkOptions(s, sf, false); err != nil {
-				return err
-			}
 			et := ft
 			for et.Kind() == reflect.Pointer {
 				et = et.Elem()
@@ -418,32 +415,17 @@ func walkColumns(t reflect.Type, prefix []int, colPrefix string, s *Schema) erro
 	return nil
 }
 
-// checkOptions rejects an orm tag option LiteORM does not know, naming the
-// model, field and option. A column field's first token is its name; every
-// token of an embed's or relation's tag is an option. Gorm tags are not
-// checked: they carry many options LiteORM does not model.
-func checkOptions(s *Schema, sf reflect.StructField, column bool) error {
-	kind, tag := scan.LookupTag(sf)
+// checkNoConstraint rejects a constraint option in the orm tag of the column field sf: the
+// foreign key is that of a relation field.
+func checkNoConstraint(s *Schema, sf reflect.StructField) error {
+	kind, opts := columnOptions(sf)
 	if kind != scan.TagORM {
 		return nil
 	}
-	opts := kind.Split(tag)
-	if column {
-		opts = opts[1:]
-	}
-	for _, o := range scan.ParseOptions(opts) {
-		k := o.Raw
-		if column && scan.IsConstraintOption(o.Key) {
-			return fmt.Errorf("orm: model %s: field %s: the orm tag option %q belongs on the relation field, not on the column", s.Type.Name(), sf.Name, k)
+	for _, o := range opts {
+		if scan.IsConstraintOption(o.Key) {
+			return fmt.Errorf("orm: model %s: field %s: the orm tag option %q belongs on the relation field, not on the column", s.Type.Name(), sf.Name, o.Raw)
 		}
-		if scan.IsOption(k) {
-			continue
-		}
-		hint := ""
-		if strings.ContainsAny(k, " ()<>=!'\"") {
-			hint = " (the orm tag splits on commas: a check:, default: or type: value containing one needs the gorm tag)"
-		}
-		return fmt.Errorf("orm: model %s: field %s: unknown orm tag option %q%s", s.Type.Name(), sf.Name, k, hint)
 	}
 	return nil
 }
@@ -453,10 +435,8 @@ func addColumn(sf reflect.StructField, idx []int, colPrefix string, ci scan.Colu
 	if err != nil {
 		return fmt.Errorf("orm: model %s: %w", s.Type.Name(), err)
 	}
-	if m.indexErr == nil {
-		if err := checkOptions(s, sf, true); err != nil {
-			return err
-		}
+	if err := checkNoConstraint(s, sf); err != nil {
+		return err
 	}
 	if err := resolveAutoTimes(sf, &m); err != nil {
 		return fmt.Errorf("orm: model %s: %w", s.Type.Name(), err)
@@ -529,13 +509,6 @@ func addColumn(sf reflect.StructField, idx []int, colPrefix string, ci scan.Colu
 			AutoIncrement: ci.Auto, Nullable: !notNull, Size: m.size, NoZone: ci.Zone != nil,
 		},
 	}
-	switch {
-	case !m.omitZero || m.gormTag || strings.TrimSpace(m.def) != "":
-	case f.AutoIncrement && f.PrimaryKey:
-		f.omitZeroSet = true
-	case !f.embeddedID: // the option of an embedded ID is for the struct's own table
-		return fmt.Errorf("orm: model %s: field %s: omitzero needs a default: to store for a zero value, or an auto-increment primary key", s.Type.Name(), sf.Name)
-	}
 	s.Fields = append(s.Fields, f)
 	if f.PrimaryKey {
 		s.PKs = append(s.PKs, f)
@@ -587,8 +560,8 @@ func walkRelations(t reflect.Type, prefix []int, s *Schema) error {
 		if !scan.IsRelationField(sf) || scan.ShadowedIn(s.Type).Has(idx) {
 			continue
 		}
-		if err := checkOptions(s, sf, false); err != nil {
-			return err
+		if err := scan.UnknownOption(sf, false); err != nil {
+			return fmt.Errorf("orm: model %s: %w", s.Type.Name(), err)
 		}
 		rel, err := inferRelation(s.Type, sf, idx, s)
 		if err != nil {
@@ -628,7 +601,7 @@ func tableName(t reflect.Type) string { return scan.TableNameOf(t) }
 type fieldMeta struct {
 	notNull, softDelete, hasDef, noMigrate bool
 	softDeleteSet                          bool // the tag gives soft_delete, on or off
-	omitZero, gormTag                      bool
+	gormTag                                bool
 	autoCreate, autoUpdate                 autoTime
 	access                                 scan.Access
 	def, typeOverride, check, zeroValue    string
@@ -670,7 +643,6 @@ func readFieldMeta(sf reflect.StructField) (fieldMeta, error) {
 	m := fieldMeta{access: scan.FieldAccess(sf)}
 	kind, opts := columnOptions(sf)
 	m.gormTag = kind == scan.TagGorm
-	m.omitZero = m.gormTag
 	for _, o := range opts {
 		switch o.Key {
 		case scan.OptNotNull:
@@ -679,8 +651,6 @@ func readFieldMeta(sf reflect.StructField) (fieldMeta, error) {
 			m.softDelete, m.softDeleteSet = kind.Flag(o), true
 		case scan.OptDefault:
 			m.hasDef, m.def = true, o.Value
-		case scan.OptOmitZero:
-			m.omitZero = kind.Flag(o)
 		case scan.OptType:
 			m.typeOverride = o.Value
 		case scan.OptSize:
@@ -694,10 +664,7 @@ func readFieldMeta(sf reflect.StructField) (fieldMeta, error) {
 			}
 			m.size = n
 		case scan.OptAutoCreateTime, scan.OptAutoUpdateTime:
-			on, unit, named, err := scan.ParseAutoTime(kind, o)
-			if err != nil {
-				return m, fmt.Errorf("field %s: %s: %w", sf.Name, o, err)
-			}
+			on, unit, named, _ := scan.ParseAutoTime(kind, o) // scan.TagErrorOf has the error
 			at := autoTime{on: on, set: true, unit: unit}
 			if on && named {
 				at.opt = o.String()

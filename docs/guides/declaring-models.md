@@ -101,7 +101,9 @@ A field can carry more than one of the `db`, `orm` and `gorm` tags. Its column n
 
 An option given twice in one tag takes its last value, in any of its spellings (`codec:` and `serializer:` are one option, as are `pk` and `primarykey`): `orm:"c,size:10,size:20"` is 20 characters, and `orm:"c,pk,pk:false"` is no key. The same holds in a `db` and a `gorm` tag; index declarations are the exception, since each `index` or `uniqueindex` entry declares an index of its own (the bare `unique` flag takes its last value like any other option).
 
-An option LiteORM doesn't know is an error naming the model, the field and the option, so `orm:"name,uniq"` fails schema resolution instead of being ignored. That holds for the `orm` tag of a column, an embed and a relation alike; a `gorm` tag stays lenient.
+An option LiteORM doesn't know is an error naming the model, the field and the option, so `orm:"name,uniq"` fails instead of being ignored, before anything is sent. That holds for the `orm` tag of a column, an embed and a relation alike; a `gorm` tag stays lenient.
+
+Both front-ends refuse a model for that, and for an `omitzero` [with nothing to store](#zero-values-and-defaults) or an `autocreatetime` or `autoupdatetime` with a value it doesn't have, with the same words after `orm:` or `liteorm:`. The `query` builder does so for reads and writes of the model, but leaves to `orm` what it has no use for: an index option, a `size:` that is no number, a `constraint:` on a column, and an unknown option of a field that a [relation option](#struct-fields-column-or-association) makes an association. A struct that only takes a result, as with `query.Raw` and `query.Into`, isn't checked.
 
 Because the first token is always the name, an option in that position is a mistake that would silently name the column after it, so resolving the model fails instead — in `AutoMigrate`, the `orm` repository and the `query` builder alike, before any SQL runs. A field `ID int64` tagged `orm:"pk,autoincrement"` gets:
 

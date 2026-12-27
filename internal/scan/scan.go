@@ -72,6 +72,9 @@ type plan struct {
 	fields []field
 	byDB   map[string]int // db column name -> index into fields
 	err    error          // the first misshaped column tag, reported by every read and write
+	// tagErr is the first error of the tags' options, without the prefix of a front-end (see
+	// TagErrorOf). It makes the type unusable as a model, but not as the shape of a result.
+	tagErr error
 	// unstorable are the fields whose type not every backend stores, in field
 	// order. One the backend doesn't store makes the type unusable as a model there,
 	// but not as the shape of a result, whose driver may scan the field itself.
@@ -87,6 +90,9 @@ type plan struct {
 func (p *plan) modelErr(d dialect.Dialect) error {
 	if p.err != nil {
 		return p.err
+	}
+	if p.tagErr != nil {
+		return fmt.Errorf("liteorm: %w", p.tagErr)
 	}
 	for _, ue := range p.unstorable {
 		if !ue.StoredOn(d) {
@@ -130,11 +136,18 @@ func buildPlan(t reflect.Type) *plan {
 			idx := append(slices.Clone(prefix), i)
 			// Flatten embedded structs (anonymous, or named+`embedded`) with prefix.
 			if ep, emb := EmbeddedInfo(sf); emb {
+				p.refuse(UnknownOption(sf, false))
 				walk(derefType(ft), idx, colPrefix+ep)
 				continue
 			}
 			// Association fields are not scalar columns; the orm handles them.
-			if IsRelationField(sf) || hidden.Has(idx) {
+			if hidden.Has(idx) {
+				continue
+			}
+			if IsRelationField(sf) {
+				if _, decided := RelationFromTags(sf.Tag); !decided {
+					p.refuse(UnknownOption(sf, false))
+				}
 				continue
 			}
 			ci, err := ResolveModelColumn(t, sf, colPrefix)
@@ -156,6 +169,7 @@ func buildPlan(t reflect.Type) *plan {
 			p.zoned = p.zoned || ci.Zone != nil
 			f := field{index: idx, typ: ft, db: name, pk: ci.PK, auto: ci.Auto, asked: ci.Asked, codec: codecFor(ci.Codec), sqlType: declaredType(sf), zone: ci.Zone, access: FieldAccess(sf), created: keepsCreateTime(sf)}
 			opts := schemaOptions(sf)
+			p.refuse(checkColumnTag(sf, ci, colPrefix, opts))
 			f.notNull = (ci.PK || opts.on(OptNotNull)) && !softDeletes(sf, name, hiddenSoft)
 			f.nullDefault = IsNullDefault(opts.value(OptDefault))
 			f.named = typeOption(sf) == "" && f.codec == nil && NamesColumnType(ft)
@@ -193,6 +207,7 @@ func (p *plan) resolveCounters() {
 	for i := range p.fields {
 		f := &p.fields[i]
 		if f.pk && keys > 1 && !f.asked {
+			p.refuse(p.checkPart(f))
 			f.auto, f.zero = false, zeroDefault{}
 		}
 		if f.auto && (!f.pk || keys > 1) {
@@ -269,9 +284,9 @@ func WithoutKeptCounters(d dialect.Dialect, rv reflect.Value, cols []string, nam
 }
 
 // ModelErrorOf returns the error that makes t unusable as a model on d — a
-// misshaped column tag, or a field with no codec whose type d doesn't store (see
-// UnstorableError) — or nil. Every encode of a t returns it, as does every scan
-// except for an unstorable field, which a result type may have. The query
+// misshaped column tag, a wrong option in one (see TagErrorOf), or a field with no codec
+// whose type d doesn't store (see UnstorableError) — or nil. Every encode of a t returns
+// it, and every scan only the first of them, since a result type may have the others. The query
 // front-end checks it before building SQL so nothing executes.
 func ModelErrorOf(t reflect.Type, d dialect.Dialect) error { return planForType(t).modelErr(d) }
 
