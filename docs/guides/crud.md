@@ -121,7 +121,7 @@ err := liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
 
 An insert writes the model's own row only. When a relation field holds values it would leave out (a non-empty has-many, has-one or many-to-many, or a belongs-to struct whose foreign key is zero), `Create`, `CreateIfAbsent`, `Upsert`, `CreateInBatches`, `UpsertInBatches`, and `Save` and `FirstOrCreate` when they insert, return an error that names the field, before any SQL. `CreateWithRelations` inserts a new row together with the rows in its has-many, has-one and many-to-many fields, in one transaction; see [creating a row with its related rows](associations.md#creating-a-row-with-its-related-rows). Or create the related rows yourself and pass the field to `Omit`.
 
-A field with a `default:` in a gorm tag, or with `default:` and `omitzero` in an `orm` tag, stores its default when an insert finds it zero, and holds the stored value afterwards; see [zero values and defaults](declaring-models.md#zero-values-and-defaults).
+A field with a `default:` in a gorm tag, or with `default:` and `omitzero` in an `orm` tag, stores its default when an insert finds it zero, and holds the stored value afterward; see [zero values and defaults](declaring-models.md#zero-values-and-defaults).
 
 ## Partial writes: Updates, Select, Omit
 

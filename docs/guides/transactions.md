@@ -8,9 +8,9 @@ For exhaustive API detail, see the reference at [pkg.go.dev/liteorm.org](https:/
 
 `db.Begin(ctx)` starts a transaction. Commit it with `.Commit(ctx)` to persist your work, or `.Rollback(ctx)` to discard it. A deferred rollback is the safe idiom — it's a no-op once you've committed.
 
-`Rollback` ends the transaction even when its context is already cancelled, so a deferred rollback is safe on a request whose deadline has passed, and its error can be ignored.
+`Rollback` ends the transaction even when its context is already canceled, so a deferred rollback is safe on a request whose deadline has passed, and its error can be ignored.
 
-**A transaction ends with the context it began with.** When the context given to `Begin` ends, LiteORM rolls the transaction back by itself and gives its connection back to the pool, whatever contexts the statements and the `Commit` have, and also when nobody calls `Rollback`. So don't begin with a context that has a deadline for the `BEGIN` alone and commit with another. A statement that runs at that moment with a context of its own is stopped on Postgres; on the other backends the rollback waits for it. Afterwards the rows of the transaction and its `Commit` return an error that matches the context's, `context.Canceled` or `context.DeadlineExceeded`, and nothing is stored. The other calls return that error or `sql.ErrTxDone`.
+**A transaction ends with the context it began with.** When the context given to `Begin` ends, LiteORM rolls the transaction back by itself and gives its connection back to the pool, whatever contexts the statements and the `Commit` have, and also when nobody calls `Rollback`. So don't begin with a context that has a deadline for the `BEGIN` alone and commit with another. A statement that runs at that moment with a context of its own is stopped on Postgres; on the other backends the rollback waits for it. Afterward the rows of the transaction and its `Commit` return an error that matches the context's, `context.Canceled` or `context.DeadlineExceeded`, and nothing is stored. The other calls return that error or `sql.ErrTxDone`.
 
 `Rollback` waits until the transaction has ended and may then return `sql.ErrTxDone`. Once it has returned, the connection is free for the next statement, also on a connection that `RunPinned` holds. The driver closes the connection when it has to stop a statement or leaves many rows unread, as with [the context of a single statement](#when-the-database-ends-the-transaction); what a `RunPinned` callback does after that fails. On SQLite, MySQL and SQL Server the context you pass to `Rollback` is not used. On Postgres the `ROLLBACK` runs on it: when it has ended, and the one of `Begin` hasn't, the connection is closed instead, which makes the server discard the transaction.
 
@@ -75,7 +75,7 @@ report, err := db.BeginTx(ctx, liteorm.TxOptions{
 
 Some errors end the whole transaction in the database, and not just the statement:
 
-- on SQLite, an `INSERT`, `UPDATE` or `DELETE` whose context is cancelled or passes its deadline while it runs, and a conflict in an `INSERT OR ROLLBACK`;
+- on SQLite, an `INSERT`, `UPDATE` or `DELETE` whose context is canceled or passes its deadline while it runs, and a conflict in an `INSERT OR ROLLBACK`;
 - on MySQL, a deadlock, and any statement that commits by itself, such as a `CREATE TABLE`;
 - on SQL Server, an error under `SET XACT_ABORT ON`, a deadlock, some conversion errors, and an upsert or an `InsertFrom` that would update the same row twice;
 - on every server, the end of the connection. On Postgres, MySQL and MariaDB the driver closes it when the context of a statement ends while the statement runs.
@@ -86,7 +86,7 @@ When the statement ran in a [nested transaction](#nested-transactions-are-savepo
 
 A remote [quicSQL](quicsql.md) session differs in both respects. A statement that got no answer, because its context ended while it ran or the connection failed, ends the transaction there also when it was a read, and nesting doesn't help. LiteORM notices without a nested transaction: at the next use of the transaction it asks the server whether it is still there, and that use, every later statement and `Commit` then fail with `liteorm.ErrTransactionLost`. Nothing of the transaction is stored.
 
-A change of the schema on MySQL and MariaDB is the case that comes without an error. `CREATE`, `ALTER` and `DROP` commit whatever the transaction did before them, and what follows is stored statement by statement, so an error returned from `liteorm.Transaction` afterwards undoes nothing. A transaction nested in it after that fails with `liteorm.ErrTransactionLost` (the server's error 1305, a savepoint that does not exist), although its own statements are stored. So change the schema, by hand or with `AutoMigrate`, before the transaction and not in it. SQLite, Postgres and SQL Server roll a change of the schema back with the rest.
+A change of the schema on MySQL and MariaDB is the case that comes without an error. `CREATE`, `ALTER` and `DROP` commit whatever the transaction did before them, and what follows is stored statement by statement, so an error returned from `liteorm.Transaction` afterward undoes nothing. A transaction nested in it after that fails with `liteorm.ErrTransactionLost` (the server's error 1305, a savepoint that does not exist), although its own statements are stored. So change the schema, by hand or with `AutoMigrate`, before the transaction and not in it. SQLite, Postgres and SQL Server roll a change of the schema back with the rest.
 
 ## The closure helper
 
@@ -159,7 +159,7 @@ Calling `.Begin(ctx)` on a transaction opens a nested transaction implemented as
 
 Savepoints form a stack, and strict nesting (begin, finish, begin the next) is the usual shape. If you hold two at once, opened from the same handle or one inside the other, ending the older one ends the newer one too, as SQL defines it: rolling back the older undoes the work of both, and committing it keeps the work of both. A savepoint handle that has ended, by its own `Commit` or `Rollback` or with an older one, returns an error matching `sql.ErrTxDone` from every method and sends nothing to the database, so a late statement never runs in the enclosing transaction by mistake, and `defer sp.Rollback(ctx)` is as harmless after a `Commit` as it is on a transaction.
 
-This lets you make part of a unit of work optional without abandoning the whole thing. On Postgres it is also the only way to go on after a failed statement, since any error aborts the enclosing transaction or savepoint until it is rolled back; see [after a failed statement](../reference/backends.md#transactions). A nested `Commit` or `Rollback` runs a statement on the context you pass, so with a cancelled context it fails and leaves the savepoint's work in the outer transaction; roll back the outer transaction in that case.
+This lets you make part of a unit of work optional without abandoning the whole thing. On Postgres it is also the only way to go on after a failed statement, since any error aborts the enclosing transaction or savepoint until it is rolled back; see [after a failed statement](../reference/backends.md#transactions). A nested `Commit` or `Rollback` runs a statement on the context you pass, so with a canceled context it fails and leaves the savepoint's work in the outer transaction; roll back the outer transaction in that case.
 
 ```go
 tx, err := db.Begin(ctx)

@@ -170,7 +170,7 @@ A difference that produces SQL text or a value, rather than a yes/no choice of s
 
 ## Notable quirks
 
-Some dialect differences leak into behaviour you should be aware of:
+Some dialect differences leak into behavior you should be aware of:
 
 - **SQL Server `OFFSET`/`FETCH` needs `ORDER BY`.** T-SQL's `OFFSET ... FETCH` pagination is only valid with an `ORDER BY`, so a limited or offset query with no `OrderBy` gets `ORDER BY (SELECT NULL)` added automatically, or `ORDER BY 1` (its first select column) for a `DISTINCT` or compound query, which may order only by its select list. That order is arbitrary: order the query yourself when the pages must be stable. `FETCH NEXT 0` is rejected, so `Limit(0)` skips past every row instead and returns none, as on the other backends.
 - **MySQL has no partial index.** A soft-delete model's unique index is a functional index on MySQL 8.0.13+ and a plain unique index over all rows on MariaDB and older MySQL, where a soft-deleted row's value can't be reused. One declared with `includedeleted` is a plain unique index everywhere; see [soft delete](../guides/soft-delete.md#unique-columns-are-freed-on-soft-delete).

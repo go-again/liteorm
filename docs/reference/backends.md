@@ -1,6 +1,6 @@
 # Backends
 
-LiteORM ships four backends. The query and orm front-ends are portable across all of them; what differs is how you open each one, its DSN shape, which optional SQL capabilities it advertises, and [a few behaviours](#differences-to-plan-for) that come from the server itself. Each backend lives in its own `liteorm.org/dialect/...` package and returns a `*liteorm.DB` carrying the matching dialect.
+LiteORM ships four backends. The query and orm front-ends are portable across all of them; what differs is how you open each one, its DSN shape, which optional SQL capabilities it advertises, and [a few behaviors](#differences-to-plan-for) that come from the server itself. Each backend lives in its own `liteorm.org/dialect/...` package and returns a `*liteorm.DB` carrying the matching dialect.
 
 ## Opening each backend
 
@@ -186,7 +186,7 @@ The front-ends hide most differences between the backends. The ones below remain
 
 ### Transactions
 
-- **After a failed statement.** On Postgres any error aborts the transaction: every later statement fails with SQLSTATE `25P02`, and `Commit` returns an error and rolls back. SQL Server does the same after some errors, such as text that doesn't convert to the column's type, and lets the transaction continue after a constraint violation. On SQLite and MySQL a constraint violation undoes only its own statement. Return the error from the transaction, or run a statement that may fail in a [savepoint](../guides/transactions.md#nested-transactions-are-savepoints), whose rollback leaves the transaction usable after a constraint violation on every backend. Some errors [end the whole transaction](../guides/transactions.md#when-the-database-ends-the-transaction), such as a cancelled write on SQLite and a deadlock on MySQL.
+- **After a failed statement.** On Postgres any error aborts the transaction: every later statement fails with SQLSTATE `25P02`, and `Commit` returns an error and rolls back. SQL Server does the same after some errors, such as text that doesn't convert to the column's type, and lets the transaction continue after a constraint violation. On SQLite and MySQL a constraint violation undoes only its own statement. Return the error from the transaction, or run a statement that may fail in a [savepoint](../guides/transactions.md#nested-transactions-are-savepoints), whose rollback leaves the transaction usable after a constraint violation on every backend. Some errors [end the whole transaction](../guides/transactions.md#when-the-database-ends-the-transaction), such as a canceled write on SQLite and a deadlock on MySQL.
 
 ### Writes and raw SQL
 

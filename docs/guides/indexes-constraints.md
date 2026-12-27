@@ -1,6 +1,6 @@
 # Indexes & constraints
 
-Indexes and constraints are declared on your model with struct tags, and [`AutoMigrate`](migrations.md) turns them into DDL when it creates the table. This guide covers the `unique`, `index`, `notnull`, `check`, and foreign-key tags, composite indexes, the partial unique index that keeps [soft delete](soft-delete.md) honest, how an existing database's indexes are recognised, and opt-in foreign-key enforcement.
+Indexes and constraints are declared on your model with struct tags, and [`AutoMigrate`](migrations.md) turns them into DDL when it creates the table. This guide covers the `unique`, `index`, `notnull`, `check`, and foreign-key tags, composite indexes, the partial unique index that keeps [soft delete](soft-delete.md) honest, how an existing database's indexes are recognized, and opt-in foreign-key enforcement.
 
 For exhaustive API detail, see the reference at [pkg.go.dev/liteorm.org/orm](https://pkg.go.dev/liteorm.org/orm).
 
@@ -121,11 +121,11 @@ type Snippet struct {
 // → CREATE INDEX "idx_prio" ON "snippet" ("p2", "p1")
 ```
 
-A gorm tag may list several index entries on one field (`gorm:"index:idx_a;index:idx_b"`), putting the field in each index. Besides `priority`, the gorm index sub-options `unique` (`index:,unique` is an unnamed unique index), `class:UNIQUE`, `sort:asc`, `sort:desc`, [`length:<n>`](#prefix-lengths) `where:<predicate>` (a partial index; MySQL accepts only one form, see below) and `composite:<name>` (fields that leave the index name empty and give the same `composite:` share one index, named after the table and `<name>`; it means nothing beside an index name) are honoured, and so is LiteORM's own [`includeDeleted`](#unique-columns-on-soft-delete-models), which gorm ignores.
+A gorm tag may list several index entries on one field (`gorm:"index:idx_a;index:idx_b"`), putting the field in each index. Besides `priority`, the gorm index sub-options `unique` (`index:,unique` is an unnamed unique index), `class:UNIQUE`, `sort:asc`, `sort:desc`, [`length:<n>`](#prefix-lengths) `where:<predicate>` (a partial index; MySQL accepts only one form, see below) and `composite:<name>` (fields that leave the index name empty and give the same `composite:` share one index, named after the table and `<name>`; it means nothing beside an index name) are honored, and so is LiteORM's own [`includeDeleted`](#unique-columns-on-soft-delete-models), which gorm ignores.
 
 In the native `orm` tag, an index sub-option given as its own comma-separated option (`index:idx,priority:2`, `index:idx,where:…`) is an error, since it can't say which index it belongs to: write the priority, the direction and the [prefix length](#prefix-lengths) as `index:<name>:<priority>:desc:length=<n>`, with [`:includedeleted`](#unique-columns-on-soft-delete-models) after them in a `uniqueindex`, and use the gorm tag for a `where:` predicate.
 
-Anything that can't be honoured is an error when the model's schema is resolved, before `AutoMigrate` runs any DDL — so a model never migrates halfway:
+Anything that can't be honored is an error when the model's schema is resolved, before `AutoMigrate` runs any DDL — so a model never migrates halfway:
 
 - one name used for a unique index on one field and a non-unique one on another;
 - two different `where:` predicates on one index name, or one field listed in an index twice with different priorities, directions or lengths (an identical repeat, such as gorm's `unique;uniqueIndex`, is the same index);
@@ -194,7 +194,7 @@ SQL Server doesn't accept a filtered index as the target of a foreign key, so ta
 
 ## NULLs in index order
 
-A typed order term sorts [NULL as the smallest value](query-reading.md#where-nulls-sort) on every backend. SQLite, MySQL and SQL Server keep NULLs that way in an index too; Postgres keeps them as the largest. So on Postgres `AutoMigrate` builds an index column that can hold a NULL as `NULLS FIRST`, and one index serves the column in both directions, `Asc` read forwards and `Desc` read backwards:
+A typed order term sorts [NULL as the smallest value](query-reading.md#where-nulls-sort) on every backend. SQLite, MySQL and SQL Server keep NULLs that way in an index too; Postgres keeps them as the largest. So on Postgres `AutoMigrate` builds an index column that can hold a NULL as `NULLS FIRST`, and one index serves the column in both directions, `Asc` read forward and `Desc` read backward:
 
 ```go
 type Task struct {

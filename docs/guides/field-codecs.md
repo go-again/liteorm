@@ -20,8 +20,8 @@ type Document struct {
 
 orm.AutoMigrate[Document](ctx, db)              // `meta` is provisioned as TEXT
 repo := orm.NewRepo[Document](db)
-repo.Create(ctx, &Document{Meta: map[string]any{"k": "v"}}) // marshalled on write
-got, _ := repo.Get(ctx, 1)                                  // unmarshalled on read
+repo.Create(ctx, &Document{Meta: map[string]any{"k": "v"}}) // marshaled on write
+got, _ := repo.Get(ctx, 1)                                  // unmarshaled on read
 ```
 
 The column type follows the codec's storage, not the Go field's type: `json` and `text` store **TEXT**, `gob` stores **BLOB**, `unixtime` stores **INTEGER**. `AutoMigrate` provisions the column accordingly, so you never hand-write the column type. An explicit `type:` override still wins if you give one.

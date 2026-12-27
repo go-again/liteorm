@@ -16,7 +16,7 @@ Postgres has `RETURNING`, so an insert reads its generated key back in the same 
 
 ## LISTEN / NOTIFY
 
-`postgres.Listen` subscribes to one or more channels on one connection of its own (LISTEN is connection-scoped, so it cannot ride the pool's round-robin). Pass the `*liteorm.DB` returned by `postgres.Open`; a transaction or a pinned handle is an error, and so is a PgBouncer that shares its connections, where it can be told ([behind a pooler](#behind-a-connection-pooler)). `Receive` blocks until a notification arrives or the context is cancelled.
+`postgres.Listen` subscribes to one or more channels on one connection of its own (LISTEN is connection-scoped, so it cannot ride the pool's round-robin). Pass the `*liteorm.DB` returned by `postgres.Open`; a transaction or a pinned handle is an error, and so is a PgBouncer that shares its connections, where it can be told ([behind a pooler](#behind-a-connection-pooler)). `Receive` blocks until a notification arrives or the context is canceled.
 
 ```go
 l, err := postgres.Listen(ctx, db, "jobs")
@@ -50,14 +50,14 @@ The channel name is passed as a bound parameter to `pg_notify`, so there is no i
 
 `db.Close()` waits until every connection taken from the pool has been given back, with no timeout: that is how pgxpool closes. New statements fail as soon as `Close` is called; what already has a connection must end first:
 
-- A statement that is still running. Cancelling its context stops it. A `CopyFrom` ends only when its rows do, so a source that blocks has to watch the context itself.
+- A statement that is still running. Canceling its context stops it. A `CopyFrom` ends only when its rows do, so a source that blocks has to watch the context itself.
 - An open transaction. It ends with the context it began with, unless that context can't end (`context.Background()`) or the transaction lent out its `*pgx.Conn`; then only `Commit` or `Rollback` ends it.
-- Rows outside a transaction, until they are read to the end or closed. Cancelling their context isn't enough: it stops the query, but the connection goes back with `Close`.
+- Rows outside a transaction, until they are read to the end or closed. Canceling their context isn't enough: it stops the query, but the connection goes back with `Close`.
 - A `RunPinned` callback, until it returns.
 - A connection you acquired from the pool of `postgres.Pool` yourself, until you release it.
 - A hook of the pool's configuration (`BeforeClose`, `AfterRelease`) that blocks.
 
-A listener isn't among them: it has [a connection of its own](#listen--notify). When the server doesn't answer any more, pgx gives up on each connection after a while, so `Close` can then take some seconds.
+A listener isn't among them: it has [a connection of its own](#listen--notify). When the server doesn't answer anymore, pgx gives up on each connection after a while, so `Close` can then take some seconds.
 
 ## Behind a connection pooler
 
