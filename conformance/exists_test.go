@@ -27,7 +27,7 @@ func TestExistsAllBackends(t *testing.T) {
 			execAll(t, b.db, "DROP TABLE IF EXISTS exists_items",
 				"CREATE TABLE exists_items (id INTEGER NOT NULL PRIMARY KEY, grp INTEGER NOT NULL, name VARCHAR(20) NOT NULL)",
 				"INSERT INTO exists_items (id, grp, name) VALUES (1, 1, 'a'), (2, 1, 'b'), (3, 2, 'c')")
-			t.Cleanup(func() { _, _ = b.db.ExecContext(ctx, "DROP TABLE IF EXISTS exists_items") })
+			t.Cleanup(func() { _, _ = b.db.Exec(ctx, "DROP TABLE IF EXISTS exists_items") })
 			sel := func(s liteorm.Session) builder { return query.Select[existsItem](s) }
 			d := b.db.Dialect()
 			quote := func(s string) string { return string(d.QuoteIdent(nil, s)) }

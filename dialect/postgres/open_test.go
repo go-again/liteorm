@@ -85,7 +85,7 @@ func TestOpenConfig_Live(t *testing.T) {
 	}
 	defer func() { _ = db.Close() }()
 	var name string
-	if err := db.QueryRowContext(t.Context(), "SHOW application_name").Scan(&name); err != nil || name != "open_config" {
+	if err := db.QueryRow(t.Context(), "SHOW application_name").Scan(&name); err != nil || name != "open_config" {
 		t.Errorf("application_name = %q, %v; want the one AfterConnect set", name, err)
 	}
 	pool, ok := postgres.Pool(db)

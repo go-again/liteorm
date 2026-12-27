@@ -29,8 +29,8 @@ func TestMSSQLReturningStorageTypes(t *testing.T) {
 		"CREATE TABLE ot_docs (id BIGINT IDENTITY(1,1) PRIMARY KEY, tags VARBINARY(MAX) NULL, ref UNIQUEIDENTIFIER NOT NULL, n BIGINT NOT NULL)",
 		"CREATE TRIGGER ot_docs_aud ON ot_docs AFTER UPDATE, DELETE AS BEGIN SET NOCOUNT ON; INSERT INTO ot_log (what) VALUES ('write'); END")
 	t.Cleanup(func() {
-		_, _ = db.ExecContext(ctx, "DROP TABLE IF EXISTS ot_docs")
-		_, _ = db.ExecContext(ctx, "DROP TABLE IF EXISTS ot_log")
+		_, _ = db.Exec(ctx, "DROP TABLE IF EXISTS ot_docs")
+		_, _ = db.Exec(ctx, "DROP TABLE IF EXISTS ot_log")
 	})
 	doc := &otDoc{Tags: []string{"a", "b"}, Ref: "6F9619FF-8B86-D011-B42D-00C04FD430C8"}
 	if err := query.NewRepo[otDoc](db).Insert(ctx, doc); err != nil {

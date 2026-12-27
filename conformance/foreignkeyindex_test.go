@@ -154,7 +154,7 @@ func TestReplaceReferencedPlainIndex(t *testing.T) {
 				dropTables(t, db, "fki_child", "fki_parent")
 				if err := db.RunPinned(ctx, func(p *liteorm.DB) error {
 					var name, value string
-					row := p.QueryRowContext(ctx, "SHOW VARIABLES LIKE 'restrict_fk_on_non_standard_key'")
+					row := p.QueryRow(ctx, "SHOW VARIABLES LIKE 'restrict_fk_on_non_standard_key'")
 					if row.Scan(&name, &value) == nil { // a server that has the setting refuses such a key by default
 						execAll(t, p, "SET SESSION restrict_fk_on_non_standard_key = OFF")
 						defer execAll(t, p, "SET SESSION restrict_fk_on_non_standard_key = "+value)

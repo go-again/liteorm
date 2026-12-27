@@ -171,7 +171,7 @@ func TestORMWritesMSSQL(t *testing.T) {
 func ormWriteScenarios(t *testing.T, db *liteorm.DB) {
 	ctx := context.Background()
 	for _, tbl := range ormWriteTables {
-		if _, err := db.ExecContext(ctx, "DROP TABLE IF EXISTS "+tbl); err != nil {
+		if _, err := db.Exec(ctx, "DROP TABLE IF EXISTS "+tbl); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -182,7 +182,7 @@ func ormWriteScenarios(t *testing.T, db *liteorm.DB) {
 		t.Fatal(err)
 	}
 	rel := ps.Relations["Labels"]
-	if _, err := db.ExecContext(ctx, fmt.Sprintf(
+	if _, err := db.Exec(ctx, fmt.Sprintf(
 		"CREATE TABLE wr_post_labels (%[1]s BIGINT NOT NULL, %[2]s BIGINT NOT NULL, PRIMARY KEY (%[1]s, %[2]s), CHECK (%[2]s < %[3]d))",
 		rel.OwnerFK, rel.TargetFK, wrLabelLimit)); err != nil {
 		t.Fatal(err)
@@ -505,7 +505,7 @@ func textProtocolManyToMany(t *testing.T, dsn string) {
 	db := openMySQLServer(t, withDSNOption(dsn, "interpolateParams=true"))
 	ctx := context.Background()
 	for _, tbl := range []string{"wr_post_tags", "wr_post_labels", "wr_posts", "wr_tags", "wr_labels"} {
-		if _, err := db.ExecContext(ctx, "DROP TABLE IF EXISTS "+tbl); err != nil {
+		if _, err := db.Exec(ctx, "DROP TABLE IF EXISTS "+tbl); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -546,7 +546,7 @@ func TestORMWritesPostgresUUIDKeys(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = db.Close() })
 	for _, tbl := range []string{"wr_region_sites", "wr_regions", "wr_sites"} {
-		if _, err := db.ExecContext(ctx, "DROP TABLE IF EXISTS "+tbl); err != nil {
+		if _, err := db.Exec(ctx, "DROP TABLE IF EXISTS "+tbl); err != nil {
 			t.Fatal(err)
 		}
 	}

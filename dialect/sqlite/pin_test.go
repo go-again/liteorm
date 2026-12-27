@@ -54,10 +54,10 @@ func TestPin_InheritsLogging(t *testing.T) {
 	}
 	defer release()
 
-	if _, err := bound.ExecContext(ctx, `CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT)`); err != nil {
+	if _, err := bound.Exec(ctx, `CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT)`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := bound.ExecContext(ctx, `INSERT INTO t (v) VALUES (?)`, "secret"); err != nil {
+	if _, err := bound.Exec(ctx, `INSERT INTO t (v) VALUES (?)`, "secret"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -115,10 +115,10 @@ func TestPin_InheritsLogArgValues(t *testing.T) {
 	}
 	defer release()
 
-	if _, err := bound.ExecContext(ctx, `CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT)`); err != nil {
+	if _, err := bound.Exec(ctx, `CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT)`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := bound.ExecContext(ctx, `INSERT INTO t (v) VALUES (?)`, "shown"); err != nil {
+	if _, err := bound.Exec(ctx, `INSERT INTO t (v) VALUES (?)`, "shown"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -201,7 +201,7 @@ func TestPin_InheritsObservers(t *testing.T) {
 		t.Fatal(err)
 	}
 	const viaPin = `CREATE TABLE via_pin (id INTEGER PRIMARY KEY)`
-	if _, err := bound.ExecContext(ctx, viaPin); err != nil {
+	if _, err := bound.Exec(ctx, viaPin); err != nil {
 		t.Fatal(err)
 	}
 	_ = release()
@@ -214,7 +214,7 @@ func TestPin_InheritsObservers(t *testing.T) {
 		t.Fatal(err)
 	}
 	const viaPinConn = `CREATE TABLE via_pinconn (id INTEGER PRIMARY KEY)`
-	if _, err := bound.ExecContext(ctx, viaPinConn); err != nil {
+	if _, err := bound.Exec(ctx, viaPinConn); err != nil {
 		t.Fatal(err)
 	}
 	_ = release()
@@ -241,7 +241,7 @@ var pinners = map[string]func(context.Context, liteorm.Session) (*liteorm.DB, fu
 // usable afterward.
 func TestPin_ReleaseEndsWhatIsOpen(t *testing.T) {
 	insert := func(ctx context.Context, s liteorm.Session) error {
-		_, err := s.ExecContext(ctx, "INSERT INTO t (v) VALUES ('left open')")
+		_, err := s.Exec(ctx, "INSERT INTO t (v) VALUES ('left open')")
 		return err
 	}
 	leave := map[string]struct {
@@ -251,7 +251,7 @@ func TestPin_ReleaseEndsWhatIsOpen(t *testing.T) {
 	}{
 		"nothing": {open: func(ctx context.Context, b *liteorm.DB) error { return insert(ctx, b) }, rows: 2},
 		"rows": {open: func(ctx context.Context, b *liteorm.DB) error {
-			rows, err := b.QueryContext(ctx, "SELECT v FROM t")
+			rows, err := b.Query(ctx, "SELECT v FROM t")
 			if err == nil && !rows.Next() {
 				err = errors.New("no row to hold open")
 			}
@@ -294,7 +294,7 @@ func TestPin_ReleaseEndsWhatIsOpen(t *testing.T) {
 					t.Fatal(err)
 				}
 				for _, q := range []string{"CREATE TABLE t (v TEXT)", "INSERT INTO t (v) VALUES ('seed')"} {
-					if _, err := db.ExecContext(ctx, q); err != nil {
+					if _, err := db.Exec(ctx, q); err != nil {
 						t.Fatal(err)
 					}
 				}
@@ -311,7 +311,7 @@ func TestPin_ReleaseEndsWhatIsOpen(t *testing.T) {
 				if n := scalarN(t, db, "SELECT count(*) FROM t"); n != tc.rows {
 					t.Errorf("%d rows after release, want %d", n, tc.rows)
 				}
-				if _, err := db.ExecContext(ctx, "INSERT INTO t (v) VALUES ('after')"); err != nil {
+				if _, err := db.Exec(ctx, "INSERT INTO t (v) VALUES ('after')"); err != nil {
 					t.Errorf("write on the pool after release: %v", err)
 				}
 				_ = db.Close()
@@ -378,10 +378,10 @@ func TestPin_UseAfterRelease(t *testing.T) {
 			if err := release(); err != nil {
 				t.Fatal(err)
 			}
-			_, queryErr := bound.QueryContext(ctx, "SELECT 1")
-			_, execErr := bound.ExecContext(ctx, "CREATE TABLE t (v TEXT)")
+			_, queryErr := bound.Query(ctx, "SELECT 1")
+			_, execErr := bound.Exec(ctx, "CREATE TABLE t (v TEXT)")
 			_, beginErr := bound.Begin(ctx)
-			for name, err := range map[string]error{"QueryContext": queryErr, "ExecContext": execErr, "Begin": beginErr, "release": release()} {
+			for name, err := range map[string]error{"Query": queryErr, "Exec": execErr, "Begin": beginErr, "release": release()} {
 				if !errors.Is(err, sql.ErrConnDone) {
 					t.Errorf("%s after release = %v, want sql.ErrConnDone", name, err)
 				}

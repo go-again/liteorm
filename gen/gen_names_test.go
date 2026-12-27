@@ -82,7 +82,7 @@ type fullCatalog struct {
 	meta map[string]map[string][2]int64 // table → column → (notnull, pk position)
 }
 
-func (s *fullCatalog) QueryContext(ctx context.Context, query string, args ...any) (liteorm.Rows, error) {
+func (s *fullCatalog) Query(ctx context.Context, query string, args ...any) (liteorm.Rows, error) {
 	ci := sqlgen.SQLite.(dialect.ColumnIntrospector)
 	for table, cols := range s.tables {
 		if query == ci.ColumnsFullQuery(table) {
@@ -94,7 +94,7 @@ func (s *fullCatalog) QueryContext(ctx context.Context, query string, args ...an
 			return rows, nil
 		}
 	}
-	return s.catalogSession.QueryContext(ctx, query, args...)
+	return s.catalogSession.Query(ctx, query, args...)
 }
 
 type fullRows struct {

@@ -14,13 +14,13 @@ import (
 func TestNormalizeError_DuplicateRowid(t *testing.T) {
 	ctx := context.Background()
 	db := openDB(t)
-	if _, err := db.ExecContext(ctx, `CREATE TABLE t (x)`); err != nil {
+	if _, err := db.Exec(ctx, `CREATE TABLE t (x)`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.ExecContext(ctx, `INSERT INTO t (rowid, x) VALUES (1, 'a')`); err != nil {
+	if _, err := db.Exec(ctx, `INSERT INTO t (rowid, x) VALUES (1, 'a')`); err != nil {
 		t.Fatal(err)
 	}
-	_, err := db.ExecContext(ctx, `INSERT INTO t (rowid, x) VALUES (1, 'b')`)
+	_, err := db.Exec(ctx, `INSERT INTO t (rowid, x) VALUES (1, 'b')`)
 	if !errors.Is(err, liteorm.ErrUnique) {
 		t.Fatalf("duplicate rowid: err = %v, want ErrUnique", err)
 	}
@@ -39,16 +39,16 @@ func TestNormalizeError_Restrict(t *testing.T) {
 		`INSERT INTO c VALUES (1)`,
 		`CREATE TRIGGER keep BEFORE DELETE ON p WHEN OLD.id = 2 BEGIN SELECT RAISE(ABORT, 'no FOREIGN KEY constraint failed'); END`,
 	} {
-		if _, err := db.ExecContext(ctx, stmt); err != nil {
+		if _, err := db.Exec(ctx, stmt); err != nil {
 			t.Fatal(err)
 		}
 	}
 	for _, stmt := range []string{`DELETE FROM p WHERE id = 1`, `UPDATE p SET id = 3 WHERE id = 1`} {
-		if _, err := db.ExecContext(ctx, stmt); !errors.Is(err, liteorm.ErrForeignKey) {
+		if _, err := db.Exec(ctx, stmt); !errors.Is(err, liteorm.ErrForeignKey) {
 			t.Errorf("%s: %v, want ErrForeignKey", stmt, err)
 		}
 	}
-	if _, err := db.ExecContext(ctx, `DELETE FROM p WHERE id = 2`); err == nil || errors.Is(err, liteorm.ErrForeignKey) {
+	if _, err := db.Exec(ctx, `DELETE FROM p WHERE id = 2`); err == nil || errors.Is(err, liteorm.ErrForeignKey) {
 		t.Errorf("another trigger: %v, want an error that is no ErrForeignKey", err)
 	}
 }

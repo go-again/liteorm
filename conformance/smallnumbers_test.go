@@ -87,7 +87,7 @@ func TestSmallNumbersAllBackends(t *testing.T) {
 	for _, b := range liveBackends(t) {
 		t.Run(string(b.id), func(t *testing.T) {
 			ctx := t.Context()
-			t.Cleanup(func() { _, _ = b.db.ExecContext(context.Background(), "DROP TABLE IF EXISTS small_numbers") })
+			t.Cleanup(func() { _, _ = b.db.Exec(context.Background(), "DROP TABLE IF EXISTS small_numbers") })
 			repo, plain := orm.NewRepo[smallNumber](b.db), query.NewRepo[smallNumber](b.db)
 			all := func() []smallNumber { return smallNumbers() }
 			pointers := func() []*smallNumber {
@@ -253,7 +253,7 @@ func TestSmallKeysAllBackends(t *testing.T) {
 			ctx := t.Context()
 			drop := func() {
 				for _, table := range []string{"small_key_tags", "small_children", "small_tags", "small_keys"} {
-					_, _ = b.db.ExecContext(context.Background(), "DROP TABLE IF EXISTS "+table)
+					_, _ = b.db.Exec(context.Background(), "DROP TABLE IF EXISTS "+table)
 				}
 			}
 			drop()
@@ -323,7 +323,7 @@ func TestInt8ParametersOnMSSQL(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = db.Close() })
 	execAll(t, db, "CREATE OR ALTER PROCEDURE small_out @in SMALLINT, @out SMALLINT OUTPUT AS SET @out = @out + @in")
-	t.Cleanup(func() { _, _ = db.ExecContext(context.Background(), "DROP PROCEDURE small_out") })
+	t.Cleanup(func() { _, _ = db.Exec(context.Background(), "DROP PROCEDURE small_out") })
 
 	for name, a := range map[string]any{"a value": int8(-5), "a pointer": new(int8(-5)), "a named type": level(-5), "a sql.Null": sql.Null[int8]{V: -5, Valid: true}} {
 		got, err := query.Raw[int8](ctx, db, "SELECT CAST(@p1 AS INT)", a)
@@ -336,7 +336,7 @@ func TestInt8ParametersOnMSSQL(t *testing.T) {
 		}
 	}
 	out := int8(-100)
-	if _, err := db.ExecContext(ctx, "EXEC small_out @in = @in, @out = @out OUTPUT", sql.Named("in", int8(-7)), sql.Named("out", sql.Out{Dest: &out})); err != nil || out != -107 {
+	if _, err := db.Exec(ctx, "EXEC small_out @in = @in, @out = @out OUTPUT", sql.Named("in", int8(-7)), sql.Named("out", sql.Out{Dest: &out})); err != nil || out != -107 {
 		t.Errorf("the output parameter is %d, %v; want -107", out, err)
 	}
 }

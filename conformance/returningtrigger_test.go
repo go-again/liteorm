@@ -64,8 +64,8 @@ func TestUpdateDeleteReturningWithTrigger(t *testing.T) {
 			execAll(t, b.db, "DROP TABLE IF EXISTS rt_items", "DROP TABLE IF EXISTS rt_log", "CREATE TABLE rt_log (what VARCHAR(10) NOT NULL)")
 			execAll(t, b.db, ddl[b.id]...)
 			t.Cleanup(func() {
-				_, _ = b.db.ExecContext(ctx, "DROP TABLE IF EXISTS rt_items")
-				_, _ = b.db.ExecContext(ctx, "DROP TABLE IF EXISTS rt_log")
+				_, _ = b.db.Exec(ctx, "DROP TABLE IF EXISTS rt_items")
+				_, _ = b.db.Exec(ctx, "DROP TABLE IF EXISTS rt_log")
 			})
 			note := "n"
 			repo := query.NewRepo[rtItem](b.db)
@@ -104,7 +104,7 @@ func TestUpdateDeleteReturningWithTrigger(t *testing.T) {
 			}
 
 			var logged []string
-			rows, err := b.db.QueryContext(ctx, "SELECT what FROM rt_log ORDER BY what")
+			rows, err := b.db.Query(ctx, "SELECT what FROM rt_log ORDER BY what")
 			if err != nil {
 				t.Fatal(err)
 			}

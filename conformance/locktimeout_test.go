@@ -35,24 +35,24 @@ func TestLockTimeoutAllBackends(t *testing.T) {
 	for _, b := range liveBackends(t) {
 		t.Run(string(b.id), func(t *testing.T) {
 			execAll(t, b.db, "DROP TABLE IF EXISTS lt_rows", "CREATE TABLE lt_rows (id INT PRIMARY KEY, n INT NOT NULL)", "INSERT INTO lt_rows (id, n) VALUES (1, 0)")
-			t.Cleanup(func() { _, _ = b.db.ExecContext(ctx, "DROP TABLE IF EXISTS lt_rows") })
+			t.Cleanup(func() { _, _ = b.db.Exec(ctx, "DROP TABLE IF EXISTS lt_rows") })
 
 			holder, err := b.db.Begin(ctx)
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer func() { _ = holder.Rollback(ctx) }()
-			if _, err := holder.ExecContext(ctx, "UPDATE lt_rows SET n = 1 WHERE id = 1"); err != nil {
+			if _, err := holder.Exec(ctx, "UPDATE lt_rows SET n = 1 WHERE id = 1"); err != nil {
 				t.Fatal(err)
 			}
 
 			stmts := timeouts[b.id]
 			err = b.db.RunPinned(ctx, func(p *liteorm.DB) error {
-				if _, err := p.ExecContext(ctx, stmts[0]); err != nil {
+				if _, err := p.Exec(ctx, stmts[0]); err != nil {
 					t.Fatal(err)
 				}
-				defer func() { _, _ = p.ExecContext(ctx, stmts[1]) }()
-				_, err := p.ExecContext(ctx, "UPDATE lt_rows SET n = 2 WHERE id = 1")
+				defer func() { _, _ = p.Exec(ctx, stmts[1]) }()
+				_, err := p.Exec(ctx, "UPDATE lt_rows SET n = 2 WHERE id = 1")
 				return err
 			})
 			checkLockTimeout(t, "blocked UPDATE", err)

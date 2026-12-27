@@ -66,7 +66,7 @@ func TestOneColumnDecodes(t *testing.T) {
 			}, 10); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := b.db.ExecContext(ctx, "UPDATE oc_rows SET row_limit = NULL WHERE price = 600"); err != nil {
+			if _, err := b.db.Exec(ctx, "UPDATE oc_rows SET row_limit = NULL WHERE price = 600"); err != nil {
 				t.Fatal(err)
 			}
 			rows := query.Select[ocRow](b.db).OrderBy(query.Asc(query.Col[int64]("id")))

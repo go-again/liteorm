@@ -148,7 +148,7 @@ type connInfo struct {
 	types *userTypes // the types registered with them, or nil
 }
 
-func (r runner) QueryContext(ctx context.Context, query string, args ...any) (liteorm.Rows, error) {
+func (r runner) Query(ctx context.Context, query string, args ...any) (liteorm.Rows, error) {
 	if err := r.open.Check(); err != nil {
 		return nil, err
 	}
@@ -163,7 +163,7 @@ func (r runner) QueryContext(ctx context.Context, query string, args ...any) (li
 	return &rowsAdapter{rows: rows, open: r.open.Add(r.owner, func() error { rows.Close(); return nil })}, nil
 }
 
-func (r runner) ExecContext(ctx context.Context, query string, args ...any) (liteorm.Result, error) {
+func (r runner) Exec(ctx context.Context, query string, args ...any) (liteorm.Result, error) {
 	if err := r.open.Check(); err != nil {
 		return nil, err
 	}
@@ -676,11 +676,11 @@ func (t *txAdapter) conn() *pgx.Conn {
 	return t.tx.Conn()
 }
 
-func (t *txAdapter) QueryContext(ctx context.Context, query string, args ...any) (liteorm.Rows, error) {
+func (t *txAdapter) Query(ctx context.Context, query string, args ...any) (liteorm.Rows, error) {
 	if err := t.check(); err != nil {
 		return nil, err
 	}
-	rows, err := t.runner.QueryContext(ctx, query, args...)
+	rows, err := t.runner.Query(ctx, query, args...)
 	t.saves.Failed(err)
 	if r, ok := rows.(*rowsAdapter); ok {
 		r.saves = t.saves
@@ -688,11 +688,11 @@ func (t *txAdapter) QueryContext(ctx context.Context, query string, args ...any)
 	return rows, err
 }
 
-func (t *txAdapter) ExecContext(ctx context.Context, query string, args ...any) (liteorm.Result, error) {
+func (t *txAdapter) Exec(ctx context.Context, query string, args ...any) (liteorm.Result, error) {
 	if err := t.check(); err != nil {
 		return nil, err
 	}
-	res, err := t.runner.ExecContext(ctx, query, args...)
+	res, err := t.runner.Exec(ctx, query, args...)
 	t.saves.Failed(err)
 	return res, err
 }

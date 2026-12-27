@@ -20,10 +20,10 @@ var db *liteorm.DB
 func ExampleTransaction() {
 	ctx := context.Background()
 	err := liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
-		if _, err := tx.ExecContext(ctx, "UPDATE accounts SET balance = balance - ? WHERE id = ?", 100, 1); err != nil {
+		if _, err := tx.Exec(ctx, "UPDATE accounts SET balance = balance - ? WHERE id = ?", 100, 1); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, "UPDATE accounts SET balance = balance + ? WHERE id = ?", 100, 2)
+		_, err := tx.Exec(ctx, "UPDATE accounts SET balance = balance + ? WHERE id = ?", 100, 2)
 		return err
 	})
 	if err != nil {
@@ -40,7 +40,7 @@ func ExampleTransactionRetry() {
 		Backoff: func(attempt int) time.Duration { return time.Duration(attempt) * 10 * time.Millisecond },
 	}
 	err := liteorm.TransactionRetry(ctx, db, policy, func(tx *liteorm.BoundTx) error {
-		_, err := tx.ExecContext(ctx, "UPDATE counters SET n = n + 1 WHERE name = ?", "visits")
+		_, err := tx.Exec(ctx, "UPDATE counters SET n = n + 1 WHERE name = ?", "visits")
 		return err
 	})
 	if err != nil {

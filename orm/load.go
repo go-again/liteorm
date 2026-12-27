@@ -342,7 +342,7 @@ func insertLinks(ctx context.Context, sess liteorm.Session, rel *Relation, owner
 	if err != nil {
 		return err
 	}
-	_, err = sess.ExecContext(ctx, q, args...)
+	_, err = sess.Exec(ctx, q, args...)
 	return err
 }
 
@@ -386,7 +386,7 @@ func detach(ctx context.Context, sess liteorm.Session, field string, ends linkEn
 			if err != nil {
 				return err
 			}
-			if _, err := sess.ExecContext(ctx, q, args...); err != nil {
+			if _, err := sess.Exec(ctx, q, args...); err != nil {
 				return err
 			}
 		}

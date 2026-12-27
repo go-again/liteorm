@@ -432,7 +432,7 @@ func (r *repoCore) restoreRow(ctx context.Context, s *Schema, rv reflect.Value, 
 	if err != nil {
 		return err
 	}
-	res, err := r.sess.ExecContext(ctx, q, args...)
+	res, err := r.sess.Exec(ctx, q, args...)
 	if err != nil {
 		return err
 	}

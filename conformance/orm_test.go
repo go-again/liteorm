@@ -147,15 +147,15 @@ type Profile struct {
 
 func (Profile) TableName() string { return "profiles" }
 
-// countingSession counts QueryContext calls to prove eager loading is N+1-safe.
+// countingSession counts Query calls to prove eager loading is N+1-safe.
 type countingSession struct {
 	liteorm.Session
 	queries int
 }
 
-func (c *countingSession) QueryContext(ctx context.Context, q string, args ...any) (liteorm.Rows, error) {
+func (c *countingSession) Query(ctx context.Context, q string, args ...any) (liteorm.Rows, error) {
 	c.queries++
-	return c.Session.QueryContext(ctx, q, args...)
+	return c.Session.Query(ctx, q, args...)
 }
 
 func TestORMSQLite(t *testing.T) {
@@ -224,7 +224,7 @@ func TestORMMSSQL(t *testing.T) {
 func dropORMTables(t *testing.T, db *liteorm.DB) {
 	t.Helper()
 	for _, tbl := range []string{"account_roles", "orders", "roles", "companies", "profiles", "widgets", "accounts"} {
-		if _, err := db.ExecContext(context.Background(), "DROP TABLE IF EXISTS "+tbl); err != nil {
+		if _, err := db.Exec(context.Background(), "DROP TABLE IF EXISTS "+tbl); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -775,7 +775,7 @@ func ormScenarios(t *testing.T, db *liteorm.DB) {
 	})
 
 	t.Run("IntrospectAlterAndMigration", func(t *testing.T) {
-		if _, err := db.ExecContext(ctx, "DROP TABLE IF EXISTS widgets"); err != nil {
+		if _, err := db.Exec(ctx, "DROP TABLE IF EXISTS widgets"); err != nil {
 			t.Fatal(err)
 		}
 		// ALTER-add sync: a partial table, then AutoMigrate the fuller model.
@@ -794,7 +794,7 @@ func ormScenarios(t *testing.T, db *liteorm.DB) {
 		}
 
 		// Destructive diff: an extra DB column the model lacks.
-		if _, err := db.ExecContext(ctx, "DROP TABLE IF EXISTS widgets"); err != nil {
+		if _, err := db.Exec(ctx, "DROP TABLE IF EXISTS widgets"); err != nil {
 			t.Fatal(err)
 		}
 		if err := orm.AutoMigrate[widgetExtra](ctx, db); err != nil { // id,name,color,legacy
@@ -822,7 +822,7 @@ func ormScenarios(t *testing.T, db *liteorm.DB) {
 	})
 
 	t.Run("IndexAddSync", func(t *testing.T) {
-		if _, err := db.ExecContext(ctx, "DROP TABLE IF EXISTS widgets"); err != nil {
+		if _, err := db.Exec(ctx, "DROP TABLE IF EXISTS widgets"); err != nil {
 			t.Fatal(err)
 		}
 		// Create the table without the index, then re-migrate the model that adds it.
@@ -853,10 +853,10 @@ func ormScenarios(t *testing.T, db *liteorm.DB) {
 	})
 
 	t.Run("TypeChangeIsReviewableOnly", func(t *testing.T) {
-		if _, err := db.ExecContext(ctx, "DROP TABLE IF EXISTS typed_widgets"); err != nil {
+		if _, err := db.Exec(ctx, "DROP TABLE IF EXISTS typed_widgets"); err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() { _, _ = db.ExecContext(ctx, "DROP TABLE IF EXISTS typed_widgets") })
+		t.Cleanup(func() { _, _ = db.Exec(ctx, "DROP TABLE IF EXISTS typed_widgets") })
 		if err := orm.AutoMigrate[typedV1](ctx, db); err != nil { // code is a string column
 			t.Fatal(err)
 		}
@@ -906,7 +906,7 @@ func ormScenarios(t *testing.T, db *liteorm.DB) {
 	t.Run("ForeignKeyConstraintOptIn", func(t *testing.T) {
 		dropFK := func() {
 			for _, tbl := range []string{"fk_children", "fk_parents"} {
-				_, _ = db.ExecContext(ctx, "DROP TABLE IF EXISTS "+tbl)
+				_, _ = db.Exec(ctx, "DROP TABLE IF EXISTS "+tbl)
 			}
 		}
 		dropFK()
@@ -997,7 +997,7 @@ func clean(t *testing.T, db *liteorm.DB) {
 	t.Helper()
 	ctx := context.Background()
 	for _, tbl := range []string{"account_roles", "orders", "roles", "companies", "profiles", "accounts"} {
-		if _, err := db.ExecContext(ctx, "DELETE FROM "+tbl); err != nil {
+		if _, err := db.Exec(ctx, "DELETE FROM "+tbl); err != nil {
 			t.Fatalf("clean %s: %v", tbl, err)
 		}
 	}

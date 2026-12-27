@@ -48,7 +48,7 @@ func run() error {
 		return err
 	}
 	defer db.Close()
-	if _, err := db.ExecContext(ctx, `CREATE TABLE users (
+	if _, err := db.Exec(ctx, `CREATE TABLE users (
 		id        INTEGER PRIMARY KEY AUTOINCREMENT,
 		name      TEXT NOT NULL,
 		email     TEXT NOT NULL,

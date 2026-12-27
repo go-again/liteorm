@@ -23,8 +23,8 @@ type recConn struct {
 	commitFailsFor int // the first N commits return ErrSerialization (for retry tests)
 }
 
-func (c *recConn) QueryContext(context.Context, string, ...any) (Rows, error) { return nil, c.err }
-func (c *recConn) ExecContext(context.Context, string, ...any) (Result, error) {
+func (c *recConn) Query(context.Context, string, ...any) (Rows, error) { return nil, c.err }
+func (c *recConn) Exec(context.Context, string, ...any) (Result, error) {
 	return fakeResult{n: c.rows}, c.err
 }
 func (c *recConn) Begin(ctx context.Context) (Tx, error) { return c.BeginTx(ctx, TxOptions{}) }
@@ -34,8 +34,8 @@ func (c *recConn) BeginTx(context.Context, TxOptions) (Tx, error) {
 
 type recTx struct{ c *recConn }
 
-func (t recTx) QueryContext(context.Context, string, ...any) (Rows, error) { return nil, t.c.err }
-func (t recTx) ExecContext(context.Context, string, ...any) (Result, error) {
+func (t recTx) Query(context.Context, string, ...any) (Rows, error) { return nil, t.c.err }
+func (t recTx) Exec(context.Context, string, ...any) (Result, error) {
 	return fakeResult{n: t.c.rows}, t.c.err
 }
 func (t recTx) Begin(context.Context) (Tx, error) { return t, nil }
@@ -78,7 +78,7 @@ func TestObserver_ExecCapturesEvent(t *testing.T) {
 	o := &recObserver{name: "o", seen: &seen}
 	db := New(&recConn{rows: 7}, sqlgen.SQLite, WithObserver(o))
 
-	res, err := db.ExecContext(context.Background(), "UPDATE t SET x=?", 1)
+	res, err := db.Exec(context.Background(), "UPDATE t SET x=?", 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,7 +100,7 @@ func TestObserver_SeesPlainArguments(t *testing.T) {
 	var seen []string
 	o := &recObserver{name: "o", seen: &seen}
 	db := New(&recConn{}, sqlgen.MSSQL, WithObserver(o))
-	if _, err := db.ExecContext(context.Background(), "x", typedarg.Arg{Kind: typedarg.VarChar, V: "a"}, 1); err != nil {
+	if _, err := db.Exec(context.Background(), "x", typedarg.Arg{Kind: typedarg.VarChar, V: "a"}, 1); err != nil {
 		t.Fatal(err)
 	}
 	if args := o.aftr[0].Args; len(args) != 2 || args[0] != "a" || args[1] != 1 {
@@ -112,7 +112,7 @@ func TestObserver_QueryEventRowsUnset(t *testing.T) {
 	var seen []string
 	o := &recObserver{name: "o", seen: &seen}
 	db := New(&recConn{}, sqlgen.SQLite, WithObserver(o))
-	if _, err := db.QueryContext(context.Background(), "SELECT 1"); err != nil {
+	if _, err := db.Query(context.Background(), "SELECT 1"); err != nil {
 		t.Fatal(err)
 	}
 	if o.aftr[0].Op != OpQuery || o.aftr[0].Rows != -1 {
@@ -126,7 +126,7 @@ func TestObserver_NestingLIFOAndCtx(t *testing.T) {
 	o2 := &recObserver{name: "o2", seen: &seen}
 	db := New(&recConn{rows: 1}, sqlgen.SQLite, WithObserver(o1), WithObserver(o2))
 
-	if _, err := db.ExecContext(context.Background(), "DELETE FROM t"); err != nil {
+	if _, err := db.Exec(context.Background(), "DELETE FROM t"); err != nil {
 		t.Fatal(err)
 	}
 	want := []string{"o1:before", "o2:before", "o2:after", "o1:after"}
@@ -148,7 +148,7 @@ func TestObserver_InsideTransaction(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := tx.ExecContext(context.Background(), "INSERT INTO t VALUES (1)"); err != nil {
+	if _, err := tx.Exec(context.Background(), "INSERT INTO t VALUES (1)"); err != nil {
 		t.Fatal(err)
 	}
 	if len(o.aftr) != 1 || o.aftr[0].Rows != 2 {
@@ -161,7 +161,7 @@ func TestObserver_ErrorPropagated(t *testing.T) {
 	o := &recObserver{name: "o", seen: &seen}
 	boom := errors.New("boom")
 	db := New(&recConn{err: boom}, sqlgen.SQLite, WithObserver(o))
-	if _, err := db.ExecContext(context.Background(), "BAD"); !errors.Is(err, boom) {
+	if _, err := db.Exec(context.Background(), "BAD"); !errors.Is(err, boom) {
 		t.Fatalf("err = %v, want boom", err)
 	}
 	if !errors.Is(o.aftr[0].Err, boom) {
@@ -173,7 +173,7 @@ func TestObserver_NoneIsFastPath(t *testing.T) {
 	// With no observer and logging off, statements still execute (the fast path
 	// must not drop the call).
 	db := New(&recConn{rows: 5}, sqlgen.SQLite)
-	res, err := db.ExecContext(context.Background(), "UPDATE t SET x=1")
+	res, err := db.Exec(context.Background(), "UPDATE t SET x=1")
 	if err != nil || res.RowsAffected() != 5 {
 		t.Fatalf("fast path broke exec: res=%v err=%v", res, err)
 	}

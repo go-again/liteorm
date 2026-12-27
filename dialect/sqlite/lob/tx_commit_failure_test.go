@@ -99,7 +99,7 @@ func TestInTx_CommitErrorBeforeItLanded(t *testing.T) {
 					return err
 				}
 				if selfRolledBack {
-					_, err := tx.Session().ExecContext(ctx, "ROLLBACK")
+					_, err := tx.Session().Exec(ctx, "ROLLBACK")
 					return err
 				}
 				return nil
@@ -148,7 +148,7 @@ func TestInTx_CommitErrorWithUnchangedField(t *testing.T) {
 						}
 					}
 					if !landed { // SQLite ended the transaction itself, so there is nothing to roll back
-						_, err := tx.Session().ExecContext(ctx, "ROLLBACK")
+						_, err := tx.Session().Exec(ctx, "ROLLBACK")
 						return err
 					}
 					return nil

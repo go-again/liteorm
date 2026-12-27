@@ -142,8 +142,8 @@ func TestNullIntoNamedBytesAllBackends(t *testing.T) {
 					t.Errorf("Pluck of NULL = %v, %v; want one nil", docs, err)
 				}
 				mac := net.HardwareAddr{9}
-				if err := db.QueryRowContext(ctx, "SELECT mac FROM byte_devices WHERE mac IS NULL").Scan(&mac); err != nil || mac != nil {
-					t.Errorf("QueryRowContext Scan of NULL = %v, %v; want nil", mac, err)
+				if err := db.QueryRow(ctx, "SELECT mac FROM byte_devices WHERE mac IS NULL").Scan(&mac); err != nil || mac != nil {
+					t.Errorf("QueryRow Scan of NULL = %v, %v; want nil", mac, err)
 				}
 			})
 		}

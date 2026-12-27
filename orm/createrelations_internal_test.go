@@ -69,8 +69,8 @@ type idSession struct {
 	next int64
 }
 
-func (s *idSession) ExecContext(ctx context.Context, q string, args ...any) (liteorm.Result, error) {
-	_, _ = s.recordSession.ExecContext(ctx, q, args...)
+func (s *idSession) Exec(ctx context.Context, q string, args ...any) (liteorm.Result, error) {
+	_, _ = s.recordSession.Exec(ctx, q, args...)
 	s.next++
 	return idResult(s.next), nil
 }

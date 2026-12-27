@@ -78,10 +78,10 @@ func run() error {
 		return err
 	}
 	defer db.Close()
-	if _, err := db.ExecContext(ctx, schema); err != nil {
+	if _, err := db.Exec(ctx, schema); err != nil {
 		return err
 	}
-	if _, err := db.ExecContext(ctx, reviewsSchema); err != nil {
+	if _, err := db.Exec(ctx, reviewsSchema); err != nil {
 		return err
 	}
 	repo := query.NewRepo[Product](db)

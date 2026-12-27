@@ -56,11 +56,11 @@ func TestRemote_CodesInTransaction(t *testing.T) {
 		"INSERT INTO raising VALUES (6)":               nil,
 		"INSERT INTO raising VALUES (7)":               nil,
 	} {
-		_, err := db.ExecContext(ctx, stmt)
+		_, err := db.Exec(ctx, stmt)
 		check("outside,", stmt, err, want)
 		outside, _ := liteorm.ViolationOf(err)
 		err = liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
-			_, err := tx.ExecContext(ctx, stmt)
+			_, err := tx.Exec(ctx, stmt)
 			return err
 		})
 		check("inside,", stmt, err, want)
@@ -73,10 +73,10 @@ func TestRemote_CodesInTransaction(t *testing.T) {
 		if n := countRows(t, ctx, tx, "ro"); n != 0 {
 			t.Errorf("%d rows", n)
 		}
-		if _, err := db.ExecContext(ctx, "INSERT INTO ro (n) VALUES (1)"); err != nil {
+		if _, err := db.Exec(ctx, "INSERT INTO ro (n) VALUES (1)"); err != nil {
 			t.Fatal(err)
 		}
-		_, err := tx.ExecContext(ctx, "INSERT INTO ro (n) VALUES (2)")
+		_, err := tx.Exec(ctx, "INSERT INTO ro (n) VALUES (2)")
 		return err
 	})
 	check("inside,", "a write after another client's", err, liteorm.ErrSerialization)

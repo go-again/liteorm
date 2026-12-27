@@ -39,14 +39,14 @@ func openSlots(t *testing.T, at time.Time) *liteorm.DB {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		_, _ = db.ExecContext(ctx, "DROP TABLE IF EXISTS local_slots")
+		_, _ = db.Exec(ctx, "DROP TABLE IF EXISTS local_slots")
 		_ = db.Close()
 	})
 	for _, stmt := range []string{
 		"DROP TABLE IF EXISTS local_slots",
 		"CREATE TABLE local_slots (id bigint NOT NULL, slot datetime2 PRIMARY KEY, day date NOT NULL, clock time NOT NULL, sent datetimeoffset NOT NULL)",
 	} {
-		if _, err := db.ExecContext(ctx, stmt); err != nil {
+		if _, err := db.Exec(ctx, stmt); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -183,11 +183,11 @@ func TestWithLocationSoftDelete_Live(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		_, _ = db.ExecContext(ctx, "DROP TABLE IF EXISTS local_visits")
+		_, _ = db.Exec(ctx, "DROP TABLE IF EXISTS local_visits")
 		_ = db.Close()
 	})
 	for _, stmt := range []string{"DROP TABLE IF EXISTS local_visits", "CREATE TABLE local_visits (id bigint PRIMARY KEY, at datetime2 NOT NULL, gone datetime2 NULL)"} {
-		if _, err := db.ExecContext(ctx, stmt); err != nil {
+		if _, err := db.Exec(ctx, stmt); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -10,14 +10,14 @@ import (
 
 func mustExec(t *testing.T, db *liteorm.DB, sql string) {
 	t.Helper()
-	if _, err := db.ExecContext(context.Background(), sql); err != nil {
+	if _, err := db.Exec(context.Background(), sql); err != nil {
 		t.Fatalf("exec %q: %v", sql, err)
 	}
 }
 
 func scalarInt(t *testing.T, db *liteorm.DB, sql string, args ...any) int64 {
 	t.Helper()
-	rows, err := db.QueryContext(context.Background(), sql, args...)
+	rows, err := db.Query(context.Background(), sql, args...)
 	if err != nil {
 		t.Fatalf("query %q: %v", sql, err)
 	}

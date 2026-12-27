@@ -39,7 +39,7 @@ func gormNamesAndCollision(t *testing.T, b Backend) {
 		t.Fatalf("open: %v", err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	if _, err := db.ExecContext(ctx, "DROP TABLE IF EXISTS cf_listeners"); err != nil {
+	if _, err := db.Exec(ctx, "DROP TABLE IF EXISTS cf_listeners"); err != nil {
 		t.Fatal(err)
 	}
 	if err := orm.AutoMigrate[cfListener](ctx, db); err != nil {

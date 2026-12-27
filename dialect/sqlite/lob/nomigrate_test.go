@@ -24,7 +24,7 @@ func (nmDoc) TableName() string { return "nm_docs" }
 func TestLOBNoMigrateColumn(t *testing.T) {
 	ctx := context.Background()
 	db := openDB(t)
-	if _, err := db.ExecContext(ctx, `CREATE TABLE nm_docs (id INTEGER PRIMARY KEY, name TEXT NOT NULL DEFAULT '', content INTEGER NOT NULL DEFAULT 0)`); err != nil {
+	if _, err := db.Exec(ctx, `CREATE TABLE nm_docs (id INTEGER PRIMARY KEY, name TEXT NOT NULL DEFAULT '', content INTEGER NOT NULL DEFAULT 0)`); err != nil {
 		t.Fatal(err)
 	}
 	if err := orm.AutoMigrate[nmDoc](ctx, db); err != nil {

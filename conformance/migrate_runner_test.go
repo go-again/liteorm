@@ -115,7 +115,7 @@ func openSQLite(t *testing.T) *liteorm.DB {
 func mustExec(t *testing.T, sess liteorm.Session, stmts ...string) {
 	t.Helper()
 	for _, s := range stmts {
-		if _, err := sess.ExecContext(context.Background(), s); err != nil {
+		if _, err := sess.Exec(context.Background(), s); err != nil {
 			t.Fatalf("%s: %v", s, err)
 		}
 	}
@@ -823,7 +823,7 @@ func TestMigrateNoTxStepRunsOnOneConnection(t *testing.T) {
 						return
 					default:
 					}
-					if rows, err := db.QueryContext(ctx, "SELECT 1"); err == nil {
+					if rows, err := db.Query(ctx, "SELECT 1"); err == nil {
 						for rows.Next() {
 						}
 						_ = rows.Close()

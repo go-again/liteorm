@@ -237,7 +237,7 @@ func TestColumnOfOldType(t *testing.T) {
 			}
 			dropTables(t, b.db, "vt_cents")
 			t.Cleanup(func() { dropTables(t, b.db, "vt_cents") })
-			if _, err := b.db.ExecContext(ctx, "CREATE TABLE vt_cents (id BIGINT PRIMARY KEY, v "+text+", p "+text+")"); err != nil {
+			if _, err := b.db.Exec(ctx, "CREATE TABLE vt_cents (id BIGINT PRIMARY KEY, v "+text+", p "+text+")"); err != nil {
 				t.Fatal(err)
 			}
 			if err := orm.AutoMigrate[vtRow[vtCents]](ctx, b.db); err != nil {

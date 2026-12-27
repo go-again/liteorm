@@ -197,7 +197,7 @@ func (r *runner) reset(ctx context.Context, fresh bool) error {
 		r.st.tables[s.table] = &table{s: s}
 		name := string(r.db.Dialect().QuoteIdent(nil, s.table))
 		if fresh {
-			if _, err := r.db.ExecContext(ctx, "DROP TABLE IF EXISTS "+name); err != nil {
+			if _, err := r.db.Exec(ctx, "DROP TABLE IF EXISTS "+name); err != nil {
 				return err
 			}
 			if err := m.migrate(ctx, r.db); err != nil {
@@ -205,7 +205,7 @@ func (r *runner) reset(ctx context.Context, fresh bool) error {
 			}
 			continue
 		}
-		if _, err := r.db.ExecContext(ctx, "DELETE FROM "+name); err != nil {
+		if _, err := r.db.Exec(ctx, "DELETE FROM "+name); err != nil {
 			return err
 		}
 	}
@@ -686,7 +686,7 @@ func targets(t *testing.T) []*target {
 			}
 			defer admin.Close()
 			for _, stmt := range []string{drop, create} {
-				if _, err := admin.ExecContext(ctx, strings.ReplaceAll(stmt, "{name}", name)); err != nil {
+				if _, err := admin.Exec(ctx, strings.ReplaceAll(stmt, "{name}", name)); err != nil {
 					return nil, err
 				}
 			}
@@ -695,7 +695,7 @@ func targets(t *testing.T) []*target {
 					admin, err := open(context.Background(), dsn)
 					if err == nil {
 						defer admin.Close()
-						_, err = admin.ExecContext(context.Background(), strings.ReplaceAll(drop, "{name}", name))
+						_, err = admin.Exec(context.Background(), strings.ReplaceAll(drop, "{name}", name))
 					}
 					if err != nil {
 						t.Errorf("dropping the database %s on %s: %v", name, tr.name, err)

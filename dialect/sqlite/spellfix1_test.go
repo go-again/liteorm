@@ -9,7 +9,7 @@ import (
 )
 
 // Verifies the documented "fuzzy correction with spellfix1" recipe end to end:
-// create + populate the vtab with ExecContext, then a typed query.Match query
+// create + populate the vtab with Exec, then a typed query.Match query
 // ordered by the edit distance spellfix1 computes.
 type spellVocab struct {
 	Word     string
@@ -21,11 +21,11 @@ func (spellVocab) TableName() string { return "vocab" }
 func TestSpellfix1_MatchRecipe(t *testing.T) {
 	ctx := context.Background()
 	db := openDB(t)
-	if _, err := db.ExecContext(ctx, "CREATE VIRTUAL TABLE vocab USING spellfix1"); err != nil {
+	if _, err := db.Exec(ctx, "CREATE VIRTUAL TABLE vocab USING spellfix1"); err != nil {
 		t.Fatal(err)
 	}
 	for _, w := range []string{"kennedy", "jefferson", "lincoln"} {
-		if _, err := db.ExecContext(ctx, "INSERT INTO vocab(word) VALUES (?)", w); err != nil {
+		if _, err := db.Exec(ctx, "INSERT INTO vocab(word) VALUES (?)", w); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -47,11 +47,11 @@ func TestSpellfix1_MatchRecipe(t *testing.T) {
 func TestSpellfix1_HiddenScopeColumn(t *testing.T) {
 	ctx := context.Background()
 	db := openDB(t)
-	if _, err := db.ExecContext(ctx, "CREATE VIRTUAL TABLE vocab USING spellfix1"); err != nil {
+	if _, err := db.Exec(ctx, "CREATE VIRTUAL TABLE vocab USING spellfix1"); err != nil {
 		t.Fatal(err)
 	}
 	for _, w := range []string{"kennedy", "jefferson", "lincoln"} {
-		if _, err := db.ExecContext(ctx, "INSERT INTO vocab(word) VALUES (?)", w); err != nil {
+		if _, err := db.Exec(ctx, "INSERT INTO vocab(word) VALUES (?)", w); err != nil {
 			t.Fatal(err)
 		}
 	}

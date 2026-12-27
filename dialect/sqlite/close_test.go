@@ -54,7 +54,7 @@ func TestClose_Concurrent(t *testing.T) {
 				if err := errors.Join(append(errs, db.Close())...); err != nil {
 					t.Fatalf("Close: %v", err)
 				}
-				if _, err := db.ExecContext(ctx, "SELECT 1"); err == nil {
+				if _, err := db.Exec(ctx, "SELECT 1"); err == nil {
 					t.Error("a closed handle ran a statement")
 				}
 			}
@@ -98,7 +98,7 @@ func TestClose_InUse(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := db.ExecContext(ctx, "CREATE TABLE t (x INTEGER)"); err != nil {
+			if _, err := db.Exec(ctx, "CREATE TABLE t (x INTEGER)"); err != nil {
 				t.Fatal(err)
 			}
 			tx, err := db.Begin(ctx)
@@ -114,7 +114,7 @@ func TestClose_InUse(t *testing.T) {
 					t.Fatalf("Close with a transaction open = %v, want %v", err, want)
 				}
 			}
-			if _, err := tx.ExecContext(ctx, "INSERT INTO t VALUES (1)"); err != nil {
+			if _, err := tx.Exec(ctx, "INSERT INTO t VALUES (1)"); err != nil {
 				t.Errorf("the open transaction after Close: %v", err)
 			}
 			if n := countRows(t, ctx, tx, "t"); n != 1 {

@@ -119,7 +119,7 @@ func TestCapture_RemoteEndsCaptureOrDiscardsConn(t *testing.T) {
 		sdb.SetMaxOpenConns(1)
 		db := sqlite.WrapDB(sdb)
 		t.Cleanup(func() { _ = db.Close() })
-		if _, err := db.ExecContext(ctx, `CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT)`); err != nil {
+		if _, err := db.Exec(ctx, `CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT)`); err != nil {
 			t.Fatal(err)
 		}
 		return db, srv
@@ -138,7 +138,7 @@ func TestCapture_RemoteEndsCaptureOrDiscardsConn(t *testing.T) {
 		if n := srv.Capturing(); n != 0 {
 			t.Fatalf("%d connection(s) left capturing", n)
 		}
-		if _, err := db.ExecContext(ctx, `INSERT INTO users (name) VALUES ('next')`); err != nil {
+		if _, err := db.Exec(ctx, `INSERT INTO users (name) VALUES ('next')`); err != nil {
 			t.Fatalf("next statement on the pool: %v", err)
 		}
 	})
@@ -147,7 +147,7 @@ func TestCapture_RemoteEndsCaptureOrDiscardsConn(t *testing.T) {
 		db, srv := open(t)
 		srv.FailEndCapture()
 		_, err := changeset.Capture(ctx, db, nil, func(ctx context.Context, s liteorm.Session) error {
-			_, err := s.ExecContext(ctx, `INSERT INTO users (name) VALUES ('a')`)
+			_, err := s.Exec(ctx, `INSERT INTO users (name) VALUES ('a')`)
 			return err
 		})
 		if err == nil {
@@ -156,7 +156,7 @@ func TestCapture_RemoteEndsCaptureOrDiscardsConn(t *testing.T) {
 		if n := srv.Capturing(); n != 0 {
 			t.Fatalf("%d pooled connection(s) still capturing", n)
 		}
-		if _, err := db.ExecContext(ctx, `INSERT INTO users (name) VALUES ('next')`); err != nil {
+		if _, err := db.Exec(ctx, `INSERT INTO users (name) VALUES ('next')`); err != nil {
 			t.Fatalf("next statement on the pool: %v", err)
 		}
 	})

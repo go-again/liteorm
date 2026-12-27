@@ -61,13 +61,13 @@ func floatForInteger(t *testing.T, db *liteorm.DB, mode string) {
 			t.Errorf("2 = ANY of 1 and 2 as %s is %v, %v, want true", typ, got, err)
 		}
 	}
-	if _, err := db.ExecContext(ctx, "DROP TABLE IF EXISTS pg_integer_rows"); err != nil {
+	if _, err := db.Exec(ctx, "DROP TABLE IF EXISTS pg_integer_rows"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.ExecContext(ctx, "CREATE TABLE pg_integer_rows (id bigint PRIMARY KEY, small smallint, usual integer, big bigint)"); err != nil {
+	if _, err := db.Exec(ctx, "CREATE TABLE pg_integer_rows (id bigint PRIMARY KEY, small smallint, usual integer, big bigint)"); err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _, _ = db.ExecContext(ctx, "DROP TABLE pg_integer_rows") }()
+	defer func() { _, _ = db.Exec(ctx, "DROP TABLE pg_integer_rows") }()
 	repo := query.NewRepo[integerRow](db)
 	for _, n := range []int{1, 1000} { // the second goes by COPY
 		rows := make([]integerRow, n)

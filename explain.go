@@ -67,7 +67,7 @@ func ExplainPlan(ctx context.Context, sess Session, query string, args ...any) (
 	if !ok {
 		return nil, unsupported.Mark(fmt.Errorf("liteorm: query plans are not supported by the %s dialect", sess.Dialect().Name()))
 	}
-	rows, err := sess.QueryContext(ctx, d.QueryPlanSQL(query), args...)
+	rows, err := sess.Query(ctx, d.QueryPlanSQL(query), args...)
 	if err != nil {
 		return nil, err
 	}

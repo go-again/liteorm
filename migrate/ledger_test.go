@@ -14,7 +14,7 @@ import (
 // the ledger table as present but empty.
 type recQuerier struct{ stmts []string }
 
-func (q *recQuerier) QueryContext(_ context.Context, query string, _ ...any) (liteorm.Rows, error) {
+func (q *recQuerier) Query(_ context.Context, query string, _ ...any) (liteorm.Rows, error) {
 	q.stmts = append(q.stmts, query)
 	if strings.Contains(query, "information_schema") || strings.Contains(query, "pg_") {
 		return &rowsOf{n: 1}, nil // the ledger table has columns
@@ -22,7 +22,7 @@ func (q *recQuerier) QueryContext(_ context.Context, query string, _ ...any) (li
 	return &rowsOf{}, nil // … but no row
 }
 
-func (q *recQuerier) ExecContext(_ context.Context, query string, _ ...any) (liteorm.Result, error) {
+func (q *recQuerier) Exec(_ context.Context, query string, _ ...any) (liteorm.Result, error) {
 	q.stmts = append(q.stmts, query)
 	return affected(1), nil
 }

@@ -19,11 +19,11 @@ import (
 func write(t *testing.T, db *liteorm.DB, body string, n int) {
 	t.Helper()
 	ctx := context.Background()
-	if _, err := db.ExecContext(ctx, `CREATE TABLE t (id INTEGER PRIMARY KEY, body TEXT)`); err != nil {
+	if _, err := db.Exec(ctx, `CREATE TABLE t (id INTEGER PRIMARY KEY, body TEXT)`); err != nil {
 		t.Fatal(err)
 	}
 	for range n {
-		if _, err := db.ExecContext(ctx, `INSERT INTO t (body) VALUES (?)`, body); err != nil {
+		if _, err := db.Exec(ctx, `INSERT INTO t (body) VALUES (?)`, body); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -31,7 +31,7 @@ func write(t *testing.T, db *liteorm.DB, body string, n int) {
 
 func count(t *testing.T, db *liteorm.DB) int {
 	t.Helper()
-	rows, err := db.QueryContext(context.Background(), `SELECT count(*) FROM t`)
+	rows, err := db.Query(context.Background(), `SELECT count(*) FROM t`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,7 +130,7 @@ func TestVault_Encrypted(t *testing.T) {
 		wrong[i] = 0xAA
 	}
 	if bad, err := vault.OpenConfig(t.Context(), gosqlite.Config{Path: path}, vault.Options{Key: wrong}); err == nil {
-		if _, err := bad.QueryContext(context.Background(), `SELECT count(*) FROM t`); err == nil {
+		if _, err := bad.Query(context.Background(), `SELECT count(*) FROM t`); err == nil {
 			t.Fatal("wrong key read the encrypted vault")
 		}
 		_ = bad.Close()
@@ -191,7 +191,7 @@ func TestVault_AuthenticateOnReopen(t *testing.T) {
 		if got := count(t, db); got != 30+i {
 			t.Errorf("reopen with Authenticate %v: %d rows, want %d", authenticate, got, 30+i)
 		}
-		if _, err := db.ExecContext(t.Context(), `INSERT INTO t (body) VALUES ('more')`); err != nil {
+		if _, err := db.Exec(t.Context(), `INSERT INTO t (body) VALUES ('more')`); err != nil {
 			t.Errorf("write after a reopen with Authenticate %v: %v", authenticate, err)
 		}
 		if err := db.Close(); err != nil {
@@ -216,7 +216,7 @@ func TestVault_AuthenticateOnReopen(t *testing.T) {
 			return err
 		}
 		defer func() { _ = db.Close() }()
-		rows, err := db.QueryContext(t.Context(), `SELECT body FROM t`)
+		rows, err := db.Query(t.Context(), `SELECT body FROM t`)
 		if err != nil {
 			return err
 		}
@@ -276,7 +276,7 @@ func TestVault_ReadWriteTransactionTakesWriteLock(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer func() { _ = w.Rollback(ctx) }()
-			if _, err := w.ExecContext(ctx, `INSERT INTO t (body) VALUES ('y')`); err != nil {
+			if _, err := w.Exec(ctx, `INSERT INTO t (body) VALUES ('y')`); err != nil {
 				t.Fatal(err)
 			}
 			begin := func(opts liteorm.TxOptions) bool {
@@ -326,7 +326,7 @@ func TestVault_RefusesItsOwnPragmasInExtra(t *testing.T) {
 	}
 	defer db.Close()
 	var ms int
-	if err := db.QueryRowContext(ctx, "PRAGMA busy_timeout").Scan(&ms); err != nil || ms != 10000 {
+	if err := db.QueryRow(ctx, "PRAGMA busy_timeout").Scan(&ms); err != nil || ms != 10000 {
 		t.Errorf("busy_timeout = %d, %v; want 10000 from the field", ms, err)
 	}
 }

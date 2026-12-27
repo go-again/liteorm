@@ -49,7 +49,7 @@ func (q sqlScorer) fullText(ctx context.Context, spec dialect.SearchSpec, query 
 // scanScored runs a (key, score) query through the session and collects ranked
 // results. keyIsInt selects the key scan type (int64 rowid vs a string PK).
 func scanScored(ctx context.Context, sess liteorm.Session, query string, keyIsInt bool, args ...any) ([]scoredKey, error) {
-	rows, err := sess.QueryContext(ctx, query, args...)
+	rows, err := sess.Query(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}

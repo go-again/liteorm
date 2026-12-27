@@ -46,7 +46,7 @@ func gmClean(t *testing.T, db *liteorm.DB) {
 func gmExec(stmts ...string) func(context.Context, liteorm.Transactor) error {
 	return func(ctx context.Context, db liteorm.Transactor) error {
 		for _, s := range stmts {
-			if _, err := db.ExecContext(ctx, s); err != nil {
+			if _, err := db.Exec(ctx, s); err != nil {
 				return err
 			}
 		}
@@ -97,7 +97,7 @@ func TestGoMigrations(t *testing.T) {
 					return err
 				}
 				var n int64
-				if err := db.QueryRowContext(ctx, "SELECT count(*) FROM gm_users").Scan(&n); err != nil || n != 0 {
+				if err := db.QueryRow(ctx, "SELECT count(*) FROM gm_users").Scan(&n); err != nil || n != 0 {
 					return fmt.Errorf("%d users, %w", n, err)
 				}
 				users := orm.NewRepo[gmUser](db)
@@ -352,7 +352,7 @@ func freshBackends(t *testing.T) []liveDB {
 			continue
 		}
 		var name string
-		if err := b.db.QueryRowContext(ctx, current).Scan(&name); err != nil {
+		if err := b.db.QueryRow(ctx, current).Scan(&name); err != nil {
 			t.Fatal(err)
 		}
 		dsn, fresh := os.Getenv(env), name+"_fresh"

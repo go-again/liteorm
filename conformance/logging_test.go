@@ -35,7 +35,7 @@ func TestStatementLogging(t *testing.T) {
 	}
 	defer db.Close()
 
-	if _, err := db.ExecContext(ctx, `CREATE TABLE logrows (id INTEGER PRIMARY KEY, name TEXT NOT NULL)`); err != nil {
+	if _, err := db.Exec(ctx, `CREATE TABLE logrows (id INTEGER PRIMARY KEY, name TEXT NOT NULL)`); err != nil {
 		t.Fatal(err)
 	}
 	if err := query.NewRepo[logRow](db).Insert(ctx, &logRow{Name: "ada"}); err != nil { // <- the issuing line
@@ -60,7 +60,7 @@ func TestStatementLogging(t *testing.T) {
 	silent, _ := sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "silent.db"),
 		liteorm.WithLogger(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelInfo}))))
 	defer silent.Close()
-	_, _ = silent.ExecContext(ctx, "SELECT 1")
+	_, _ = silent.Exec(ctx, "SELECT 1")
 	if buf.Len() != 0 {
 		t.Errorf("statements must not be logged above debug level, got:\n%s", buf.String())
 	}

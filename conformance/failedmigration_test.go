@@ -85,7 +85,7 @@ func TestFailedMigrationLeavesNoSetting(t *testing.T) {
 
 			changed := before
 			_, err = migrate.NewGoMigrator(b.db, migrate.WithHistoryTable("fm_history", "name")).Up(ctx, []migrate.GoMigration{{Name: "broken", NoTx: true, Up: func(ctx context.Context, db liteorm.Transactor) error {
-				if _, err := db.ExecContext(ctx, set); err != nil {
+				if _, err := db.Exec(ctx, set); err != nil {
 					return err
 				}
 				changed = read(db)
@@ -103,7 +103,7 @@ func TestFailedMigrationLeavesNoSetting(t *testing.T) {
 					if err != nil || len(got) != 1 || got[0] != 1 {
 						t.Errorf("the lock: %v, %v; want it free", got, err)
 					}
-					_, err = conn.ExecContext(ctx, l.UnlockMigrationsSQL())
+					_, err = conn.Exec(ctx, l.UnlockMigrationsSQL())
 					return err
 				}); err != nil {
 					t.Fatal(err)

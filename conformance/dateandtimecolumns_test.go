@@ -31,7 +31,7 @@ func TestMSSQLDateAndTimeColumns(t *testing.T) {
 	ctx := context.Background()
 	db := openMSSQL(t)
 	execAll(t, db, "DROP TABLE IF EXISTS opening_hours")
-	t.Cleanup(func() { _, _ = db.ExecContext(context.Background(), "DROP TABLE IF EXISTS opening_hours") })
+	t.Cleanup(func() { _, _ = db.Exec(context.Background(), "DROP TABLE IF EXISTS opening_hours") })
 	if err := orm.AutoMigrate[openingHour](ctx, db); err != nil {
 		t.Fatal(err)
 	}

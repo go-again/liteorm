@@ -33,10 +33,10 @@ func TestRemote_ConnStateRefused(t *testing.T) {
 			"PRAGMA foreign_keys=OFF", "pragma foreign_keys = 0;", " \n-- rebuild\nPRAGMA main.foreign_keys(false) ; -- off", "/* a */ PRAGMA \"foreign_keys\" = 'no'",
 			"BEGIN", "begin immediate transaction;", "/* own */ BEGIN EXCLUSIVE -- now", "SAVEPOINT sp", "BEGIN DEFERRED",
 		} {
-			if _, err := sess.ExecContext(ctx, q); !errors.Is(err, liteorm.ErrUnsupported) {
+			if _, err := sess.Exec(ctx, q); !errors.Is(err, liteorm.ErrUnsupported) {
 				t.Errorf("Exec %q: %v, want ErrUnsupported", q, err)
 			}
-			if rows, err := sess.QueryContext(ctx, q); !errors.Is(err, liteorm.ErrUnsupported) {
+			if rows, err := sess.Query(ctx, q); !errors.Is(err, liteorm.ErrUnsupported) {
 				t.Errorf("Query %q: %v, want ErrUnsupported", q, err)
 				if err == nil {
 					_ = rows.Close()
@@ -51,7 +51,7 @@ func TestRemote_ConnStateRefused(t *testing.T) {
 			"BEGIN; CREATE TABLE IF NOT EXISTS other (id INTEGER); COMMIT", "SELECT 'BEGIN'",
 			"SELECT 'PRAGMA foreign_keys=OFF'",
 		} {
-			if _, err := sess.ExecContext(ctx, q); err != nil {
+			if _, err := sess.Exec(ctx, q); err != nil {
 				t.Errorf("%q: %v", q, err)
 			}
 		}
@@ -64,7 +64,7 @@ func TestRemote_ConnStateRefused(t *testing.T) {
 	wrapped := sqlite.WrapDB(local)
 	defer func() { _ = wrapped.Close() }()
 	if err := wrapped.RunPinned(ctx, func(p *liteorm.DB) error {
-		_, err := p.ExecContext(ctx, "PRAGMA foreign_keys=OFF")
+		_, err := p.Exec(ctx, "PRAGMA foreign_keys=OFF")
 		return err
 	}); err != nil {
 		t.Errorf("on a local pool: %v", err)

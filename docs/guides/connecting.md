@@ -213,7 +213,7 @@ import mssqldriver "github.com/microsoft/go-mssqldb"
 sel.Where("sent_at >= ?", mssqldriver.DateTimeOffset(since))
 ```
 
-The builders know whether a value is stored or compared. A `ToExpr` argument counts as stored, so inside an expression that compares it (`CASE WHEN due_at < ? …`) pass `mssqldriver.DateTime1(t)`, which is always sent as a wall clock. In a statement you write whole (`query.Raw`, `ExecContext`), the clause a parameter stands in decides: the parameters of a condition or a select list are compared, those of a `VALUES` or a `SET` are stored.
+The builders know whether a value is stored or compared. A `ToExpr` argument counts as stored, so inside an expression that compares it (`CASE WHEN due_at < ? …`) pass `mssqldriver.DateTime1(t)`, which is always sent as a wall clock. In a statement you write whole (`query.Raw`, `Exec`), the clause a parameter stands in decides: the parameters of a condition or a select list are compared, those of a `VALUES` or a `SET` are stored.
 
 ## Passing options at open time
 

@@ -62,7 +62,7 @@ func TestPermissionErrorsAllServers(t *testing.T) {
 			}
 			// Users belong to the server, so the name carries the database's.
 			var user string
-			if err := admin.QueryRowContext(ctx, b.dbName).Scan(&user); err != nil {
+			if err := admin.QueryRow(ctx, b.dbName).Scan(&user); err != nil {
 				t.Fatal(err)
 			}
 			user += "_limited"
@@ -91,21 +91,21 @@ func TestPermissionErrorsAllServers(t *testing.T) {
 				"CREATE TABLE permission_rows_2 (id INT)",
 				"CREATE DATABASE permission_db",
 			} {
-				_, err := limited.ExecContext(ctx, stmt)
+				_, err := limited.Exec(ctx, stmt)
 				if !errors.Is(err, liteorm.ErrPermission) || errors.Is(err, liteorm.ErrAuth) || liteorm.IsRetryable(err) {
 					t.Errorf("%s = %v, want ErrPermission, not retryable", stmt, err)
 				}
 			}
 			if b.id == conformance.BackendMSSQL {
 				// A denied server view reports two errors, and the driver the last.
-				if err := limited.QueryRowContext(ctx, "SELECT COUNT(*) FROM sys.dm_os_wait_stats").Scan(new(int)); !errors.Is(err, liteorm.ErrPermission) {
+				if err := limited.QueryRow(ctx, "SELECT COUNT(*) FROM sys.dm_os_wait_stats").Scan(new(int)); !errors.Is(err, liteorm.ErrPermission) {
 					t.Errorf("a server view = %v, want ErrPermission", err)
 				}
 				other := user + "_other"
 				dropOther := "IF DB_ID('" + other + "') IS NOT NULL DROP DATABASE " + other
 				run(dropOther, "CREATE DATABASE "+other)
 				defer run(dropOther)
-				if _, err := limited.ExecContext(ctx, "SELECT * FROM "+other+".sys.tables"); !errors.Is(err, liteorm.ErrPermission) {
+				if _, err := limited.Exec(ctx, "SELECT * FROM "+other+".sys.tables"); !errors.Is(err, liteorm.ErrPermission) {
 					t.Errorf("a database without a user = %v, want ErrPermission", err)
 				}
 			}

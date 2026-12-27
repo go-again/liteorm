@@ -94,7 +94,7 @@ func TestNullAsZero(t *testing.T) {
 				"INSERT INTO nz_links (owner_id, row_id) VALUES (1, 1)",
 				"INSERT INTO nz_links (owner_id, row_id) VALUES (1, 2)",
 			} {
-				if _, err := db.ExecContext(ctx, q); err != nil {
+				if _, err := db.Exec(ctx, q); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -249,7 +249,7 @@ func TestNullAsZeroKey(t *testing.T) {
 					"ALTER TABLE nz_teams ALTER COLUMN id TYPE uuid USING id::uuid",
 					"ALTER TABLE nz_players ALTER COLUMN team_id TYPE uuid USING team_id::uuid",
 				} {
-					if _, err := db.ExecContext(ctx, q); err != nil {
+					if _, err := db.Exec(ctx, q); err != nil {
 						t.Fatal(err)
 					}
 				}
@@ -261,7 +261,7 @@ func TestNullAsZeroKey(t *testing.T) {
 				"INSERT INTO nz_players (team_id, desk_id) VALUES (NULL, NULL)",
 				"INSERT INTO nz_chairs (desk_id) VALUES (0)",
 			} {
-				if _, err := db.ExecContext(ctx, q); err != nil {
+				if _, err := db.Exec(ctx, q); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -354,7 +354,7 @@ func TestNullAsZeroScanner(t *testing.T) {
 			if err := orm.NewRepo[nzSelfRow](db).Create(ctx, &set); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := db.ExecContext(ctx, "INSERT INTO nz_self_rows (picky) VALUES (NULL)"); err != nil {
+			if _, err := db.Exec(ctx, "INSERT INTO nz_self_rows (picky) VALUES (NULL)"); err != nil {
 				t.Fatal(err)
 			}
 			got, err := query.Select[nzSelfRow](db).OrderBy(query.Asc(query.Col[int64]("id"))).All(ctx)

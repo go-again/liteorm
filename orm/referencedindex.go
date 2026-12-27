@@ -45,7 +45,7 @@ func readReferencedIndexes(ctx context.Context, sess liteorm.Session, table stri
 	if !ok {
 		return nil, nil
 	}
-	rows, err := sess.QueryContext(ctx, ri.ReferencedIndexesQuery(table))
+	rows, err := sess.Query(ctx, ri.ReferencedIndexesQuery(table))
 	if err != nil {
 		return nil, fmt.Errorf("orm: reading the foreign keys that need an index of %q: %w", table, err)
 	}

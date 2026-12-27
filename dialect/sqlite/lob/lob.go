@@ -264,7 +264,7 @@ func storedID(ctx context.Context, sess liteorm.Session, rv reflect.Value, b bin
 	d := sess.Dialect()
 	q := string(d.QuoteIdent(nil, b.lf.Column))
 	q = "SELECT " + q + " FROM " + string(d.QuoteIdent(nil, b.table)) + " WHERE " + string(d.QuoteIdent(nil, b.pkCol)) + " = ?"
-	rows, err := sess.QueryContext(ctx, q, rv.FieldByIndex(b.pkIndex).Interface())
+	rows, err := sess.Query(ctx, q, rv.FieldByIndex(b.pkIndex).Interface())
 	if err != nil {
 		return 0, err
 	}

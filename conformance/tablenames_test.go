@@ -25,7 +25,7 @@ func TestTableNamedLikeCatalogAllBackends(t *testing.T) {
 	for _, b := range liveBackends(t) {
 		t.Run(string(b.id), func(t *testing.T) {
 			execAll(t, b.db, "DROP TABLE IF EXISTS sqlitedata")
-			t.Cleanup(func() { _, _ = b.db.ExecContext(ctx, "DROP TABLE IF EXISTS sqlitedata") })
+			t.Cleanup(func() { _, _ = b.db.Exec(ctx, "DROP TABLE IF EXISTS sqlitedata") })
 			if err := orm.AutoMigrate[prefixedTable](ctx, b.db); err != nil {
 				t.Fatal(err)
 			}

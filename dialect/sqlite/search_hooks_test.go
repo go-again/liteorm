@@ -38,7 +38,7 @@ func TestSearchHooks_VectorSyncsThroughRepo(t *testing.T) {
 	repo := orm.NewRepo[hookDoc](db)
 
 	vecCount := func() int {
-		rows, err := db.QueryContext(ctx, `SELECT rowid FROM hook_docs_vec`)
+		rows, err := db.Query(ctx, `SELECT rowid FROM hook_docs_vec`)
 		if err != nil {
 			t.Fatalf("count: %v", err)
 		}
@@ -50,7 +50,7 @@ func TestSearchHooks_VectorSyncsThroughRepo(t *testing.T) {
 		return n
 	}
 	nearest := func(v ...float32) int64 {
-		rows, err := db.QueryContext(ctx,
+		rows, err := db.Query(ctx,
 			`SELECT rowid FROM hook_docs_vec WHERE embedding MATCH ? ORDER BY distance LIMIT 1`, vblob(v...))
 		if err != nil {
 			t.Fatalf("knn: %v", err)

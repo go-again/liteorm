@@ -72,7 +72,7 @@ func TestConcurrentAutoMigrate(t *testing.T) {
 			sessions := make([]*liteorm.DB, cmInstances)
 			for n := range handles {
 				sessions[n] = handles[n][i].db
-				if _, err := sessions[n].ExecContext(ctx, "SELECT 1"); err != nil { // connect before the race
+				if _, err := sessions[n].Exec(ctx, "SELECT 1"); err != nil { // connect before the race
 					t.Fatal(err)
 				}
 			}

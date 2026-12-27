@@ -41,7 +41,7 @@ func useDB(t *testing.T) {
 	ctx := context.Background()
 	if err := liteorm.Transaction(ctx, suiteDB, func(tx *liteorm.BoundTx) error {
 		for _, table := range suiteTables {
-			if _, err := tx.ExecContext(ctx, "DELETE FROM "+table); err != nil {
+			if _, err := tx.Exec(ctx, "DELETE FROM "+table); err != nil {
 				return err
 			}
 		}
@@ -109,7 +109,7 @@ func mustDSN(env string) string {
 // from a clean schema each run.
 func migrateAll(ctx context.Context, db *liteorm.DB) error {
 	for _, t := range suiteTables {
-		_, _ = db.ExecContext(ctx, "DROP TABLE IF EXISTS "+t)
+		_, _ = db.Exec(ctx, "DROP TABLE IF EXISTS "+t)
 	}
 	// One-liner migration of the whole model set, in dependency order (referenced
 	// tables first); User also creates the user_languages junction.

@@ -11,18 +11,18 @@ import (
 	"liteorm.org/dialect"
 )
 
-// fakeSession records every statement it is handed and answers QueryContext with
+// fakeSession records every statement it is handed and answers Query with
 // the rows produced by result (nil result: no rows).
 type fakeSession struct {
 	d       dialect.Dialect
 	queries []string
 	args    [][]any
 	result  func(q string, args []any) *fakeRows
-	// affected is the rows-affected count every ExecContext reports.
+	// affected is the rows-affected count every Exec reports.
 	affected int64
 }
 
-func (f *fakeSession) QueryContext(_ context.Context, q string, args ...any) (liteorm.Rows, error) {
+func (f *fakeSession) Query(_ context.Context, q string, args ...any) (liteorm.Rows, error) {
 	f.queries = append(f.queries, q)
 	f.args = append(f.args, args)
 	if f.result == nil {
@@ -31,7 +31,7 @@ func (f *fakeSession) QueryContext(_ context.Context, q string, args ...any) (li
 	return f.result(q, args), nil
 }
 
-func (f *fakeSession) ExecContext(_ context.Context, q string, args ...any) (liteorm.Result, error) {
+func (f *fakeSession) Exec(_ context.Context, q string, args ...any) (liteorm.Result, error) {
 	f.queries = append(f.queries, q)
 	f.args = append(f.args, args)
 	return fakeResult(f.affected), nil

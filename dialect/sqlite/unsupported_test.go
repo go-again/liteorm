@@ -14,11 +14,11 @@ import (
 // otherConn is a Querier for a session on another dialect; it is never reached.
 type otherConn struct{}
 
-func (otherConn) QueryContext(context.Context, string, ...any) (liteorm.Rows, error) {
+func (otherConn) Query(context.Context, string, ...any) (liteorm.Rows, error) {
 	return nil, errors.New("sqlite: unexpected query on another dialect")
 }
 
-func (otherConn) ExecContext(context.Context, string, ...any) (liteorm.Result, error) {
+func (otherConn) Exec(context.Context, string, ...any) (liteorm.Result, error) {
 	return nil, errors.New("sqlite: unexpected exec on another dialect")
 }
 

@@ -71,7 +71,7 @@ func TestOpenPlainPathWithParameters(t *testing.T) {
 					t.Errorf("%s = %s from the URI of the error, want %s", name, v, want)
 				}
 			}
-			if _, err := got.ExecContext(t.Context(), "CREATE TABLE t (n INTEGER)"); err != nil {
+			if _, err := got.Exec(t.Context(), "CREATE TABLE t (n INTEGER)"); err != nil {
 				t.Fatal(err)
 			}
 			if c.file != "" {
@@ -92,7 +92,7 @@ func TestOpenPlainPathWithQuestionMark(t *testing.T) {
 	}
 	for _, name := range []string{"what?.db", "a?b=c/w.db", "q?x.db", "?a=b"} {
 		db := openURI(t, name)
-		if _, err := db.ExecContext(t.Context(), "CREATE TABLE t (n INTEGER)"); err != nil {
+		if _, err := db.Exec(t.Context(), "CREATE TABLE t (n INTEGER)"); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := os.Stat(name); err != nil {
@@ -112,7 +112,7 @@ func TestOpenPlainPathWithQuestionMark(t *testing.T) {
 	if !strings.Contains(err.Error(), `whole name is "`+uri+`"`) {
 		t.Fatalf("%v, want the URI of the file that has this name", err)
 	}
-	if _, err := openURI(t, uri).ExecContext(t.Context(), "CREATE TABLE t (n INTEGER)"); err != nil {
+	if _, err := openURI(t, uri).Exec(t.Context(), "CREATE TABLE t (n INTEGER)"); err != nil {
 		t.Fatal(err)
 	}
 	if fi, err := os.Stat(name); err != nil || fi.Size() == 0 {

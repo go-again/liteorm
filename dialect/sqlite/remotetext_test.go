@@ -61,15 +61,15 @@ func TestRemote_InvalidTextRefused(t *testing.T) {
 			"string": invalid, "pointer": p, "pointer, twice": &p, "named type": named, "pointer to one": &named,
 			"NullString": sql.NullString{String: invalid, Valid: true}, "Null": sql.Null[string]{V: invalid, Valid: true}, "surrogate": "\xed\xa0\x80", "cut short": "\xe2\x82",
 		} {
-			_, err := sess.ExecContext(ctx, "INSERT INTO remote_text (name) VALUES (?)", a)
+			_, err := sess.Exec(ctx, "INSERT INTO remote_text (name) VALUES (?)", a)
 			refused(name, err)
-			rows, err := sess.QueryContext(ctx, "SELECT ?", a)
+			rows, err := sess.Query(ctx, "SELECT ?", a)
 			refused(name+", read", err)
 			if err == nil {
 				_ = rows.Close()
 			}
 		}
-		_, err := sess.ExecContext(ctx, "INSERT INTO remote_text (name) VALUES (:n)", sql.Named("n", invalid))
+		_, err := sess.Exec(ctx, "INSERT INTO remote_text (name) VALUES (:n)", sql.Named("n", invalid))
 		refused("sql.NamedArg", err)
 		refused("a model", orm.NewRepo[remoteText](sess).Create(ctx, &remoteText{Name: invalid}))
 		_, err = query.Select[remoteText](sess).Filter(query.Col[remoteName]("name").In("a", invalid)).All(ctx)

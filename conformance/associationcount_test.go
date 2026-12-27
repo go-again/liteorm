@@ -43,7 +43,7 @@ func TestAssociationCountAgreesWithLoad(t *testing.T) {
 			dropTables(t, b.db, tables...)
 			t.Cleanup(func() { dropTables(t, b.db, tables...) })
 			// A join table without a key, which admits a link twice.
-			if _, err := b.db.ExecContext(ctx, "CREATE TABLE asc_note_tags (asc_note_id BIGINT, asc_tag_id BIGINT)"); err != nil {
+			if _, err := b.db.Exec(ctx, "CREATE TABLE asc_note_tags (asc_note_id BIGINT, asc_tag_id BIGINT)"); err != nil {
 				t.Fatal(err)
 			}
 			if err := orm.AutoMigrateAll(ctx, b.db, []any{ascTag{}, ascMark{}, ascNote{}}); err != nil {
@@ -66,7 +66,7 @@ func TestAssociationCountAgreesWithLoad(t *testing.T) {
 					t.Fatal(err)
 				}
 				for _, n := range notes {
-					if _, err := b.db.ExecContext(ctx, fmt.Sprintf("INSERT INTO asc_note_tags VALUES (%d, %d)", n.ID, tags[i].ID)); err != nil {
+					if _, err := b.db.Exec(ctx, fmt.Sprintf("INSERT INTO asc_note_tags VALUES (%d, %d)", n.ID, tags[i].ID)); err != nil {
 						t.Fatal(err)
 					}
 				}
@@ -80,7 +80,7 @@ func TestAssociationCountAgreesWithLoad(t *testing.T) {
 				fmt.Sprintf("DELETE FROM asc_tags WHERE id = %d", tags[0].ID),
 				fmt.Sprintf("DELETE FROM asc_marks WHERE id = %d", marks[0].ID),
 			} {
-				if _, err := b.db.ExecContext(ctx, stmt); err != nil {
+				if _, err := b.db.Exec(ctx, stmt); err != nil {
 					t.Fatal(err)
 				}
 			}

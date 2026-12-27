@@ -15,7 +15,7 @@ import (
 // gen.go). It parses the sqlc annotation grammar — `-- name: Name :cmd` — so
 // existing sqlc query files parse unchanged, and emits typed Go functions over
 // liteorm's runtime: :one/:many become query.Raw-backed readers, the :exec*
-// family become ExecContext wrappers.
+// family become Exec wrappers.
 //
 // This mode does not parse SQL, so result and argument Go types are supplied by
 // lightweight companion directives:

@@ -13,7 +13,7 @@ import (
 // MySQL results carry a usable LastInsertIder; the Postgres backend implements BulkInserter
 // (native COPY) and adds LISTEN/NOTIFY; every bundled backend implements
 // StatsProvider, PoolSizer, Pinger and ConnPinner. RETURNING/OUTPUT is reached directly via
-// QueryContext, gated by the dialect's Feature bits, so it needs no interface.
+// Query, gated by the dialect's Feature bits, so it needs no interface.
 
 // LastInsertIder is the last-insert id of a write's Result. It is meaningful
 // only where the dialect advertises dialect.FeatLastInsertID (SQLite, MySQL);

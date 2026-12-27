@@ -216,7 +216,7 @@ func TestEventColumns_CreatePaths(t *testing.T) {
 		t.Fatalf("CreateInBatches ev.Columns = %v, want [name age]", colCreateCaptured)
 	}
 
-	if _, err := db.ExecContext(ctx, "CREATE UNIQUE INDEX ux_col_models_name ON col_models (name)"); err != nil {
+	if _, err := db.Exec(ctx, "CREATE UNIQUE INDEX ux_col_models_name ON col_models (name)"); err != nil {
 		t.Fatal(err)
 	}
 	colCreateCaptured = nil

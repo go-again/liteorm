@@ -31,11 +31,11 @@ func TestRegexp_WorksInQueryPredicate(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = db.Close() })
 
-	if _, err := db.ExecContext(ctx, `CREATE TABLE accounts (id INTEGER PRIMARY KEY, email TEXT)`); err != nil {
+	if _, err := db.Exec(ctx, `CREATE TABLE accounts (id INTEGER PRIMARY KEY, email TEXT)`); err != nil {
 		t.Fatal(err)
 	}
 	for _, e := range []string{"a@example.com", "b@example.org", "c@example.com"} {
-		if _, err := db.ExecContext(ctx, `INSERT INTO accounts(email) VALUES (?)`, e); err != nil {
+		if _, err := db.Exec(ctx, `INSERT INTO accounts(email) VALUES (?)`, e); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -67,11 +67,11 @@ func TestRegexp_Predicate(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	if _, err := db.ExecContext(ctx, `CREATE TABLE accounts (id INTEGER PRIMARY KEY, email TEXT)`); err != nil {
+	if _, err := db.Exec(ctx, `CREATE TABLE accounts (id INTEGER PRIMARY KEY, email TEXT)`); err != nil {
 		t.Fatal(err)
 	}
 	for _, e := range []string{"a@example.com", "ab@example.com", "b@example.com", "a@example.org"} {
-		if _, err := db.ExecContext(ctx, `INSERT INTO accounts(email) VALUES (?)`, e); err != nil {
+		if _, err := db.Exec(ctx, `INSERT INTO accounts(email) VALUES (?)`, e); err != nil {
 			t.Fatal(err)
 		}
 	}

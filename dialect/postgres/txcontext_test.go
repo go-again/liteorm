@@ -58,14 +58,14 @@ func txDB(t testing.TB, name string, conns int32) *liteorm.DB {
 
 func mustExec(t testing.TB, sess liteorm.Session, stmt string, args ...any) {
 	t.Helper()
-	if _, err := sess.ExecContext(context.Background(), stmt, args...); err != nil {
+	if _, err := sess.Exec(context.Background(), stmt, args...); err != nil {
 		t.Fatalf("%s: %v", stmt, err)
 	}
 }
 
 func queryInt(t testing.TB, sess liteorm.Session, stmt string, args ...any) (n int64) {
 	t.Helper()
-	rows, err := sess.QueryContext(context.Background(), stmt, args...)
+	rows, err := sess.Query(context.Background(), stmt, args...)
 	if err != nil {
 		t.Fatalf("%s: %v", stmt, err)
 	}
@@ -139,7 +139,7 @@ func TestTransactionEndsWithContext(t *testing.T) {
 	const name = "pgtx_ends"
 	db := txDB(t, name, 2)
 	sleep := func(sess liteorm.Session) error {
-		_, err := sess.ExecContext(bg, "SELECT pg_sleep(30)")
+		_, err := sess.Exec(bg, "SELECT pg_sleep(30)")
 		return err
 	}
 	states := map[string]func(tx *liteorm.BoundTx) error{
@@ -153,7 +153,7 @@ func TestTransactionEndsWithContext(t *testing.T) {
 			return sleep(sp)
 		},
 		"a read": func(tx *liteorm.BoundTx) error {
-			rows, err := tx.QueryContext(bg, "SELECT g, pg_sleep(0.05) FROM generate_series(1, 1000) g")
+			rows, err := tx.Query(bg, "SELECT g, pg_sleep(0.05) FROM generate_series(1, 1000) g")
 			if err != nil {
 				return err
 			}
@@ -162,7 +162,7 @@ func TestTransactionEndsWithContext(t *testing.T) {
 			return rows.Err()
 		},
 		"open rows": func(tx *liteorm.BoundTx) error {
-			rows, err := tx.QueryContext(bg, "SELECT g, repeat('x', 1000) FROM generate_series(1, 100000) g")
+			rows, err := tx.Query(bg, "SELECT g, repeat('x', 1000) FROM generate_series(1, 100000) g")
 			if err != nil || !rows.Next() {
 				return errors.Join(err, errors.New("no rows"))
 			}
@@ -219,9 +219,9 @@ func TestTransactionEndsWithContext(t *testing.T) {
 							t.Errorf("%s = %v, want %v and sql.ErrTxDone", what, err, want)
 						}
 					}
-					_, err = tx.ExecContext(bg, "INSERT INTO pgtx_rows VALUES (2, 'y')")
+					_, err = tx.Exec(bg, "INSERT INTO pgtx_rows VALUES (2, 'y')")
 					refused("a statement", err)
-					_, err = tx.QueryContext(bg, "SELECT 1")
+					_, err = tx.Query(bg, "SELECT 1")
 					refused("a query", err)
 					_, err = tx.Begin(bg)
 					refused("a savepoint", err)
@@ -261,11 +261,11 @@ func TestTransactionContextKeepsConnection(t *testing.T) {
 					mustExec(t, tx, "INSERT INTO pgtx_rows VALUES (1, 'x')")
 					switch among {
 					case "rows":
-						if rows, err := tx.QueryContext(bg, "SELECT 1 UNION SELECT 2"); err != nil || !rows.Next() {
+						if rows, err := tx.Query(bg, "SELECT 1 UNION SELECT 2"); err != nil || !rows.Next() {
 							t.Fatal(err)
 						}
 					case "rows of the handle":
-						if rows, err := handle.QueryContext(bg, "SELECT 1 UNION SELECT 2"); err != nil || !rows.Next() {
+						if rows, err := handle.Query(bg, "SELECT 1 UNION SELECT 2"); err != nil || !rows.Next() {
 							t.Fatal(err)
 						}
 					}
@@ -373,10 +373,10 @@ func TestTransactionSecondCall(t *testing.T) {
 		}
 		mustExec(t, tx, "INSERT INTO pgtx_rows VALUES (1, 'x')")
 		first := make(chan error, 1)
-		go func() { _, err := tx.ExecContext(bg, "SELECT pg_sleep(30)"); first <- err }()
+		go func() { _, err := tx.Exec(bg, "SELECT pg_sleep(30)"); first <- err }()
 		time.Sleep(100 * time.Millisecond)
 		within(t, end, 5*time.Second, func() {
-			if _, err := tx.ExecContext(bg, "SELECT 1"); err == nil {
+			if _, err := tx.Exec(bg, "SELECT 1"); err == nil {
 				t.Error("a second statement went through")
 			}
 			f := tx.Commit
@@ -408,7 +408,7 @@ func TestTransactionSecondCall(t *testing.T) {
 		var inner atomic.Int32
 		within(t, "the COPY", 5*time.Second, func() {
 			src := &slowSource{n: 3, each: func() {
-				if _, err := tx.ExecContext(bg, "SELECT 1"); err != nil {
+				if _, err := tx.Exec(bg, "SELECT 1"); err != nil {
 					inner.Add(1)
 				}
 			}}
@@ -503,10 +503,10 @@ func TestTransactionContextRace(t *testing.T) {
 				case 0:
 					time.Sleep(time.Duration(r.IntN(1500)) * time.Microsecond)
 				case 1:
-					_, err := tx.ExecContext(stmtCtx(), "SELECT pg_sleep(0.002)")
+					_, err := tx.Exec(stmtCtx(), "SELECT pg_sleep(0.002)")
 					check("a statement", err)
 				case 2, 3:
-					rows, err := tx.QueryContext(stmtCtx(), payloads)
+					rows, err := tx.Query(stmtCtx(), payloads)
 					check("a query", err)
 					if err != nil {
 						return
@@ -575,7 +575,7 @@ func TestTransactionContextRace(t *testing.T) {
 					if handle == nil {
 						continue
 					}
-					_, err := handle.ExecContext(stmtCtx(), "SELECT 1")
+					_, err := handle.Exec(stmtCtx(), "SELECT 1")
 					onHandle("the handle", err)
 				case 10:
 					if handle == nil {
@@ -603,7 +603,7 @@ func TestTransactionContextRace(t *testing.T) {
 			if err != nil {
 				return
 			}
-			_, err = tx.ExecContext(stmtCtx(), "INSERT INTO pgtx_rows VALUES ($1, 'x')", id)
+			_, err = tx.Exec(stmtCtx(), "INSERT INTO pgtx_rows VALUES ($1, 'x')", id)
 			check("the insert", err)
 			body(handle, tx, tx.Begin, 0)
 			switch {
@@ -651,7 +651,7 @@ func TestTransactionContextRace(t *testing.T) {
 		workers.Wait()
 	})
 	wantIdle(t, db, name)
-	rows, err := db.QueryContext(bg, "SELECT id FROM pgtx_rows WHERE name = 'x'")
+	rows, err := db.Query(bg, "SELECT id FROM pgtx_rows WHERE name = 'x'")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -709,7 +709,7 @@ func TestTransactionStopsByCancelRequest(t *testing.T) {
 			return err
 		}
 		start := time.Now()
-		if _, err := tx.ExecContext(bg, "SELECT pg_sleep(30)"); err == nil || time.Since(start) > 4*time.Second {
+		if _, err := tx.Exec(bg, "SELECT pg_sleep(30)"); err == nil || time.Since(start) > 4*time.Second {
 			t.Errorf("the statement: %v after %v", err, time.Since(start))
 		}
 		if err := tx.Commit(bg); !errors.Is(err, context.DeadlineExceeded) {
@@ -742,7 +742,7 @@ func BenchmarkTransaction(b *testing.B) {
 						b.Fatal(err)
 					}
 					for range stmts {
-						if _, err := tx.ExecContext(ctx, "SELECT 1"); err != nil {
+						if _, err := tx.Exec(ctx, "SELECT 1"); err != nil {
 							b.Fatal(err)
 						}
 					}
@@ -767,7 +767,7 @@ func BenchmarkTransactionRows(b *testing.B) {
 			defer tx.Rollback(ctx)
 			b.ReportAllocs()
 			for b.Loop() {
-				rows, err := tx.QueryContext(ctx, "SELECT g, 'text' FROM generate_series(1, 1000) g")
+				rows, err := tx.Query(ctx, "SELECT g, 'text' FROM generate_series(1, 1000) g")
 				if err != nil {
 					b.Fatal(err)
 				}

@@ -112,7 +112,7 @@ func TestTimestampLocation(t *testing.T) {
 				ctx := t.Context()
 				loc, wall := c.loc, c.wall
 				db := openWith(t, mode, append(c.opts, liteorm.WithClock(func() time.Time { return tokyo }))...)
-				drop := func() { _, _ = db.ExecContext(ctx, "DROP TABLE IF EXISTS pg_location_events") }
+				drop := func() { _, _ = db.Exec(ctx, "DROP TABLE IF EXISTS pg_location_events") }
 				drop()
 				defer drop()
 				if err := orm.AutoMigrate[locationEvent](ctx, db); err != nil {
@@ -143,7 +143,7 @@ func TestTimestampLocation(t *testing.T) {
 						if err := orm.NewRepo[locationEvent](tx).Create(ctx, &four); err != nil {
 							return err
 						}
-						_, err := tx.ExecContext(ctx, `UPDATE pg_location_events SET at = $1, ptr = $1, null_at = $2, native = $3, own = $4,
+						_, err := tx.Exec(ctx, `UPDATE pg_location_events SET at = $1, ptr = $1, null_at = $2, native = $3, own = $4,
 							slots = $5, sent = $6, chicago = chicago + interval '0' WHERE id = 4`,
 							tokyo, sql.NullTime{Time: tokyo, Valid: true}, pgtype.Timestamp{Time: tokyo, Valid: true}, ownStamp(tokyo), []time.Time{tokyo, tokyo}, tokyo)
 						return err
@@ -151,7 +151,7 @@ func TestTimestampLocation(t *testing.T) {
 				}); err != nil {
 					t.Fatal(err)
 				}
-				if _, err := db.ExecContext(ctx, "UPDATE pg_location_events SET chicago = (SELECT chicago FROM pg_location_events WHERE id = 1) WHERE id = 4"); err != nil {
+				if _, err := db.Exec(ctx, "UPDATE pg_location_events SET chicago = (SELECT chicago FROM pg_location_events WHERE id = 1) WHERE id = 4"); err != nil {
 					t.Fatal(err)
 				}
 				if err := db.RunPinned(ctx, func(p *liteorm.DB) error {
@@ -160,7 +160,7 @@ func TestTimestampLocation(t *testing.T) {
 					t.Fatal(err)
 				}
 
-				rows, err := db.QueryContext(ctx, eventText)
+				rows, err := db.Query(ctx, eventText)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -226,7 +226,7 @@ func TestTimestampLocation(t *testing.T) {
 				span := pgtype.Range[pgtype.Timestamp]{Lower: pgtype.Timestamp{Time: tokyo, Valid: true}, LowerType: pgtype.Inclusive, UpperType: pgtype.Unbounded, Valid: true}
 				var spanBack pgtype.Range[pgtype.Timestamp]
 				var spanText string
-				if err := db.QueryRowContext(ctx, "SELECT min(at), max(at), NULL::timestamp, $1::tsrange, $1::tsrange::text FROM pg_location_events", span).
+				if err := db.QueryRow(ctx, "SELECT min(at), max(at), NULL::timestamp, $1::tsrange, $1::tsrange::text FROM pg_location_events", span).
 					Scan(&first, &got, &ptr, &spanBack, &spanText); err != nil {
 					t.Fatal(err)
 				}
@@ -238,11 +238,11 @@ func TestTimestampLocation(t *testing.T) {
 				}
 
 				// The zero time and the infinities stay themselves.
-				if _, err := db.ExecContext(ctx, "UPDATE pg_location_events SET at = $1, native = $2, own = $1", time.Time{}, pgtype.Timestamp{InfinityModifier: pgtype.Infinity, Valid: true}); err != nil {
+				if _, err := db.Exec(ctx, "UPDATE pg_location_events SET at = $1, native = $2, own = $1", time.Time{}, pgtype.Timestamp{InfinityModifier: pgtype.Infinity, Valid: true}); err != nil {
 					t.Fatal(err)
 				}
 				var text string
-				if err := db.QueryRowContext(ctx, "SELECT concat_ws(' ', at, native) FROM pg_location_events WHERE id = 1").Scan(&text); err != nil || text != "0001-01-01 00:00:00 infinity" {
+				if err := db.QueryRow(ctx, "SELECT concat_ws(' ', at, native) FROM pg_location_events WHERE id = 1").Scan(&text); err != nil || text != "0001-01-01 00:00:00 infinity" {
 					t.Errorf("stored %q, %v", text, err)
 				}
 				zero, err := events.Get(ctx, 1)
@@ -264,13 +264,13 @@ func TestTimestampDefaultKeepsOtherTypes(t *testing.T) {
 			t.Run(mode+"/"+zone, func(t *testing.T) {
 				db := openWith(t, mode)
 				if err := db.RunPinned(t.Context(), func(p *liteorm.DB) error {
-					if _, err := p.ExecContext(t.Context(), "SET TimeZone = '"+zone+"'"); err != nil {
+					if _, err := p.Exec(t.Context(), "SET TimeZone = '"+zone+"'"); err != nil {
 						return err
 					}
 					var instant, inArray, inRange bool
 					var day, text string
 					var back time.Time
-					err := p.QueryRowContext(t.Context(), `SELECT $1::timestamptz = '2026-07-01 22:30:00+00', ($2::timestamptz[])[1] = '2026-07-01 22:30:00+00',
+					err := p.QueryRow(t.Context(), `SELECT $1::timestamptz = '2026-07-01 22:30:00+00', ($2::timestamptz[])[1] = '2026-07-01 22:30:00+00',
 						lower($3::tstzrange) = '2026-07-01 22:30:00+00', $1::timestamptz, $4::date::text, $5::text`,
 						tokyo, []time.Time{tokyo}, pgtype.Range[pgtype.Timestamptz]{Lower: pgtype.Timestamptz{Time: tokyo, Valid: true}, LowerType: pgtype.Inclusive, UpperType: pgtype.Unbounded, Valid: true},
 						tokyo, "2026-07-02 07:30:00").Scan(&instant, &inArray, &inRange, &back, &day, &text)
@@ -321,7 +321,7 @@ func TestTimestampOfCorrectingType(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			ctx, db := t.Context(), openWith(t, mode, postgres.WithTimestampLocation(berlin))
 			table := orm.NewRepo[stamped](db)
-			drop := func() { _, _ = db.ExecContext(ctx, "DROP TABLE IF EXISTS stamped") }
+			drop := func() { _, _ = db.Exec(ctx, "DROP TABLE IF EXISTS stamped") }
 			drop()
 			defer drop()
 			if err := orm.AutoMigrate[stamped](ctx, db); err != nil {
@@ -335,7 +335,7 @@ func TestTimestampOfCorrectingType(t *testing.T) {
 				t.Errorf("read %v, %v; want %v", time.Time(row.At), err, at)
 			}
 			var text string
-			if err := db.QueryRowContext(ctx, "SELECT at::text FROM stamped").Scan(&text); err != nil || text != "2026-07-02 00:30:00" {
+			if err := db.QueryRow(ctx, "SELECT at::text FROM stamped").Scan(&text); err != nil || text != "2026-07-02 00:30:00" {
 				t.Errorf("stored %s, %v", text, err)
 			}
 		})
@@ -371,7 +371,7 @@ func TestTimestampLocationAfterConnect(t *testing.T) {
 		t.Errorf("the configuration's hook saw %v", seen)
 	}
 	var back time.Time
-	if err := db.QueryRowContext(t.Context(), "SELECT '2026-07-02 07:30:00'::timestamp").Scan(&back); err != nil || !back.Equal(time.Date(2026, 7, 2, 5, 30, 0, 0, time.UTC)) {
+	if err := db.QueryRow(t.Context(), "SELECT '2026-07-02 07:30:00'::timestamp").Scan(&back); err != nil || !back.Equal(time.Date(2026, 7, 2, 5, 30, 0, 0, time.UTC)) {
 		t.Errorf("read %v, %v", back, err)
 	}
 }

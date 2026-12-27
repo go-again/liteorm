@@ -27,8 +27,8 @@ type markSession struct {
 	last   int64
 }
 
-func (s *markSession) ExecContext(ctx context.Context, q string, args ...any) (liteorm.Result, error) {
-	_, _ = s.fakeSession.ExecContext(ctx, q, args...)
+func (s *markSession) Exec(ctx context.Context, q string, args ...any) (liteorm.Result, error) {
+	_, _ = s.fakeSession.Exec(ctx, q, args...)
 	var reported int64
 	reported, s.last = s.answer(args[0].(int64), args[len(args)-1].(int64))
 	s.result = func(string, []any) *fakeRows { return keyRows("LAST_INSERT_ID()", s.last) }

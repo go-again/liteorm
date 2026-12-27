@@ -53,7 +53,7 @@ func openMSSQLScratch(t *testing.T, suffix, create, alter string, opts ...liteor
 		t.Fatal("LITEORM_MSSQL_DSN must be a sqlserver:// URL to open a second database with it")
 	}
 	var name string
-	if err := admin.QueryRowContext(t.Context(), "SELECT DB_NAME()").Scan(&name); err != nil {
+	if err := admin.QueryRow(t.Context(), "SELECT DB_NAME()").Scan(&name); err != nil {
 		t.Fatal(err)
 	}
 	name += "_" + suffix
@@ -63,7 +63,7 @@ func openMSSQLScratch(t *testing.T, suffix, create, alter string, opts ...liteor
 		execAll(t, admin, "ALTER DATABASE ["+name+"] "+alter)
 	}
 	t.Cleanup(func() {
-		if _, err := admin.ExecContext(context.Background(), drop); err != nil {
+		if _, err := admin.Exec(context.Background(), drop); err != nil {
 			t.Errorf("drop the scratch database: %v", err)
 		}
 	})
@@ -108,12 +108,12 @@ func TestMSSQLSnapshotUpdateConflict(t *testing.T) {
 		// A second snapshot transaction changes the row and commits while a's
 		// snapshot still sees the old version.
 		if err := snapshotTx(func(b *liteorm.BoundTx) error {
-			_, err := b.ExecContext(ctx, "UPDATE snap_rows SET n = 2 WHERE id = 1")
+			_, err := b.Exec(ctx, "UPDATE snap_rows SET n = 2 WHERE id = 1")
 			return err
 		}); err != nil {
 			t.Fatalf("concurrent update: %v", err)
 		}
-		_, err := a.ExecContext(ctx, "UPDATE snap_rows SET n = 1 WHERE id = 1")
+		_, err := a.Exec(ctx, "UPDATE snap_rows SET n = 1 WHERE id = 1")
 		return err
 	})
 	switch {
@@ -140,7 +140,7 @@ func TestMSSQLConcurrentUpsertOneKey(t *testing.T) {
 	ctx := context.Background()
 	db := openMSSQL(t)
 	execAll(t, db, "DROP TABLE IF EXISTS hl_rows", "CREATE TABLE hl_rows (k NVARCHAR(64) PRIMARY KEY, n BIGINT NOT NULL)")
-	t.Cleanup(func() { _, _ = db.ExecContext(ctx, "DROP TABLE IF EXISTS hl_rows") })
+	t.Cleanup(func() { _, _ = db.Exec(ctx, "DROP TABLE IF EXISTS hl_rows") })
 
 	const workers, iterations = 8, 50
 	repo := query.NewRepo[hlRow](db)
@@ -182,7 +182,7 @@ func TestMSSQLConcurrentUpsertOneKey(t *testing.T) {
 // queryInt runs q, which yields one integer, on sess.
 func queryInt(t *testing.T, sess liteorm.Session, q string) int {
 	t.Helper()
-	rows, err := sess.QueryContext(context.Background(), q)
+	rows, err := sess.Query(context.Background(), q)
 	if err != nil {
 		t.Fatalf("%s: %v", q, err)
 	}
@@ -205,7 +205,7 @@ func queryInt(t *testing.T, sess liteorm.Session, q string) int {
 func TestMSSQLReadOnlyDatabase(t *testing.T) {
 	ctx := context.Background()
 	db := openMSSQL(t)
-	rows, err := db.QueryContext(ctx, "SELECT DB_NAME() + '_ro'")
+	rows, err := db.Query(ctx, "SELECT DB_NAME() + '_ro'")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -218,9 +218,9 @@ func TestMSSQLReadOnlyDatabase(t *testing.T) {
 	q := "[" + name + "]"
 	drop := "IF DB_ID('" + name + "') IS NOT NULL DROP DATABASE " + q
 	execAll(t, db, drop, "CREATE DATABASE "+q, "CREATE TABLE "+q+".dbo.ro_rows (id INT PRIMARY KEY)", "ALTER DATABASE "+q+" SET READ_ONLY")
-	t.Cleanup(func() { _, _ = db.ExecContext(ctx, drop) })
+	t.Cleanup(func() { _, _ = db.Exec(ctx, drop) })
 
-	_, err = db.ExecContext(ctx, "INSERT INTO "+q+".dbo.ro_rows (id) VALUES (1)")
+	_, err = db.Exec(ctx, "INSERT INTO "+q+".dbo.ro_rows (id) VALUES (1)")
 	switch {
 	case err == nil:
 		t.Fatal("write to a read-only database succeeded, want ErrReadOnly")

@@ -74,7 +74,7 @@ func TestMSSQLAssociationKeysBindByDeclaredType(t *testing.T) {
 	sent := func(s string) string {
 		t.Helper()
 		var text string
-		err := db.QueryRowContext(ctx, "SELECT TOP (1) t.text FROM sys.dm_exec_query_stats s CROSS APPLY sys.dm_exec_sql_text(s.sql_handle) t WHERE t.text LIKE '(@p1%' AND CHARINDEX(@p1, t.text) > 0 AND t.text NOT LIKE '%dm_exec%' ORDER BY s.last_execution_time DESC", s).Scan(&text)
+		err := db.QueryRow(ctx, "SELECT TOP (1) t.text FROM sys.dm_exec_query_stats s CROSS APPLY sys.dm_exec_sql_text(s.sql_handle) t WHERE t.text LIKE '(@p1%' AND CHARINDEX(@p1, t.text) > 0 AND t.text NOT LIKE '%dm_exec%' ORDER BY s.last_execution_time DESC", s).Scan(&text)
 		if err != nil {
 			t.Fatalf("no statement with %s: %v", s, err)
 		}

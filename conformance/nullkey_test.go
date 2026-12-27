@@ -49,7 +49,7 @@ func TestNullKeyRefused(t *testing.T) {
 				t.Errorf("a key of two columns, one left out: %v, want ErrNotNull", err)
 			}
 			for _, stmt := range []string{"INSERT INTO nk_codes (name) VALUES ('second')", "INSERT INTO nk_codes (code, name) VALUES (NULL, 'third')", "UPDATE nk_codes SET code = NULL"} {
-				if _, err := b.db.ExecContext(ctx, stmt); !errors.Is(err, liteorm.ErrNotNull) {
+				if _, err := b.db.Exec(ctx, stmt); !errors.Is(err, liteorm.ErrNotNull) {
 					t.Errorf("%s: %v, want ErrNotNull", stmt, err)
 				}
 			}

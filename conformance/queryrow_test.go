@@ -17,10 +17,10 @@ func (o *countObserver) BeforeQuery(ctx context.Context, _ *liteorm.QueryEvent) 
 }
 func (o *countObserver) AfterQuery(context.Context, *liteorm.QueryEvent) { o.n++ }
 
-// TestQueryRowContextAllBackends: a one-row read scans its value, reports no row
+// TestQueryRowAllBackends: a one-row read scans its value, reports no row
 // and a failed query from Scan, runs one observed statement, and gives its
 // connection back each time (the pool has only one).
-func TestQueryRowContextAllBackends(t *testing.T) {
+func TestQueryRowAllBackends(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	o := &countObserver{}
@@ -45,16 +45,16 @@ func TestQueryRowContextAllBackends(t *testing.T) {
 					t.Errorf("%d statements observed, want 3", o.n-before)
 				}
 			}
-			check(t, b.db.QueryRowContext)
+			check(t, b.db.QueryRow)
 			err := liteorm.Transaction(ctx, b.db, func(tx *liteorm.BoundTx) error {
-				check(t, tx.QueryRowContext)
+				check(t, tx.QueryRow)
 				return nil
 			})
 			if err != nil {
 				t.Fatal(err)
 			}
 			var n int64
-			if err := b.db.QueryRowContext(ctx, "SELEC 1").Scan(&n); err == nil || errors.Is(err, liteorm.ErrNoRows) {
+			if err := b.db.QueryRow(ctx, "SELEC 1").Scan(&n); err == nil || errors.Is(err, liteorm.ErrNoRows) {
 				t.Errorf("syntax error: %v, want the database's error", err)
 			}
 		})

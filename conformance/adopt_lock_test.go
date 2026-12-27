@@ -117,7 +117,7 @@ func TestAdoptSQLiteLockTouchesNoTable(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			db, _ := openPair(t)
 			seedOldItems(t, db)
-			if _, err := db.ExecContext(ctx, c.ddl); err != nil {
+			if _, err := db.Exec(ctx, c.ddl); err != nil {
 				t.Fatal(err)
 			}
 			err := orm.AutoMigrate[adItem](ctx, db, orm.WithPreviousTableNames("ad_old_items"))
@@ -147,7 +147,7 @@ func TestSQLiteLockDatabaseSQLBlocksWriters(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := tx.ExecContext(ctx, db.Dialect().(dialect.DatabaseLocker).LockDatabaseSQL()); err != nil {
+	if _, err := tx.Exec(ctx, db.Dialect().(dialect.DatabaseLocker).LockDatabaseSQL()); err != nil {
 		t.Fatal(err)
 	}
 	wrote := make(chan error, 1)
@@ -283,7 +283,7 @@ func TestAdoptGivesUpWhenTablesKeepChanging(t *testing.T) {
 		if toggles%2 == 1 {
 			err = orm.AutoMigrate[adItem](ctx, other)
 		} else {
-			_, err = other.ExecContext(ctx, `DROP TABLE "ad_items"`)
+			_, err = other.Exec(ctx, `DROP TABLE "ad_items"`)
 		}
 		if err != nil {
 			t.Errorf("other process: %v", err)
@@ -322,7 +322,7 @@ func TestAdoptLockFailureLeadsTheError(t *testing.T) {
 		case 1: // the current table appears after the plan
 			err = orm.AutoMigrate[adItem](ctx, other)
 		case 2: // and vanishes again
-			_, err = other.ExecContext(ctx, `DROP TABLE "ad_items"`)
+			_, err = other.Exec(ctx, `DROP TABLE "ad_items"`)
 		case 3: // then the last attempt's lock on the previous table fails
 			failLock = true
 		}
@@ -396,7 +396,7 @@ func adoptReferencedCurrentScenario(t *testing.T, id conformance.BackendID, db *
 		t.Fatal(err)
 	}
 	q := db.Dialect().QuoteIdent
-	if _, err := db.ExecContext(ctx, "CREATE TABLE "+string(q(nil, "ad_notes"))+" (id INTEGER PRIMARY KEY, item_id BIGINT, FOREIGN KEY (item_id) REFERENCES "+string(q(nil, "ad_items"))+" (id))"); err != nil {
+	if _, err := db.Exec(ctx, "CREATE TABLE "+string(q(nil, "ad_notes"))+" (id INTEGER PRIMARY KEY, item_id BIGINT, FOREIGN KEY (item_id) REFERENCES "+string(q(nil, "ad_items"))+" (id))"); err != nil {
 		t.Fatal(err)
 	}
 	err := orm.AutoMigrate[adItem](ctx, db, orm.WithPreviousTableNames("ad_old_items"))
@@ -482,7 +482,7 @@ func TestAdoptDropErrorNamesReferencingTables(t *testing.T) {
 	if err := orm.AutoMigrate[adItem](ctx, db); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.ExecContext(ctx, `CREATE TABLE ad_notes (id INTEGER PRIMARY KEY, item_id INTEGER REFERENCES ad_items(id))`); err != nil {
+	if _, err := db.Exec(ctx, `CREATE TABLE ad_notes (id INTEGER PRIMARY KEY, item_id INTEGER REFERENCES ad_items(id))`); err != nil {
 		t.Fatal(err)
 	}
 	failDrop = true

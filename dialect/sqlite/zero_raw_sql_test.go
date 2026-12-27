@@ -207,11 +207,11 @@ func (ftsDoc) TableName() string { return "docs_fts" }
 func TestMatch_AgainstFTS5(t *testing.T) {
 	ctx := context.Background()
 	db := openDB(t)
-	if _, err := db.ExecContext(ctx, "CREATE VIRTUAL TABLE docs_fts USING fts5(body)"); err != nil {
+	if _, err := db.Exec(ctx, "CREATE VIRTUAL TABLE docs_fts USING fts5(body)"); err != nil {
 		t.Fatal(err)
 	}
 	for _, body := range []string{"the quick brown fox", "a lazy dog sleeps"} {
-		if _, err := db.ExecContext(ctx, "INSERT INTO docs_fts(body) VALUES (?)", body); err != nil {
+		if _, err := db.Exec(ctx, "INSERT INTO docs_fts(body) VALUES (?)", body); err != nil {
 			t.Fatal(err)
 		}
 	}

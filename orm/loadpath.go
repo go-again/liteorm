@@ -245,7 +245,7 @@ func readColumnsOf(t reflect.Type, table string) []sqlgen.Column {
 
 // fetchChildren runs q and scans its rows into a slice of target values.
 func fetchChildren(ctx context.Context, sess liteorm.Session, q string, args []any, target reflect.Type) (reflect.Value, error) {
-	rows, err := sess.QueryContext(ctx, q, args...)
+	rows, err := sess.Query(ctx, q, args...)
 	if err != nil {
 		return reflect.Value{}, err
 	}
@@ -508,7 +508,7 @@ func fetchRelatedM2M(ctx context.Context, sess liteorm.Session, parents []reflec
 		if err != nil {
 			return found, err
 		}
-		rows, err := sess.QueryContext(ctx, sqlStr, args...)
+		rows, err := sess.Query(ctx, sqlStr, args...)
 		if err != nil {
 			return found, err
 		}

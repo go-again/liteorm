@@ -13,7 +13,7 @@ import (
 const insertUserSQL = `INSERT INTO users (name, email, active, last_seen) VALUES (?, ?, ?, ?)`
 
 func InsertUser(ctx context.Context, sess liteorm.Session, name string, email string, active int, lastSeen string) (int64, error) {
-	res, err := sess.ExecContext(ctx, insertUserSQL, name, email, active, lastSeen)
+	res, err := sess.Exec(ctx, insertUserSQL, name, email, active, lastSeen)
 	if err != nil {
 		return 0, err
 	}
@@ -48,7 +48,7 @@ const countUsersSQL = `SELECT count(*) FROM users`
 
 func CountUsers(ctx context.Context, sess liteorm.Session) (int64, error) {
 	var zero int64
-	rows, err := sess.QueryContext(ctx, countUsersSQL)
+	rows, err := sess.Query(ctx, countUsersSQL)
 	if err != nil {
 		return zero, err
 	}
@@ -68,14 +68,14 @@ func CountUsers(ctx context.Context, sess liteorm.Session) (int64, error) {
 const deactivateSQL = `UPDATE users SET active = 0 WHERE id = ?`
 
 func Deactivate(ctx context.Context, sess liteorm.Session, id int64) error {
-	_, err := sess.ExecContext(ctx, deactivateSQL, id)
+	_, err := sess.Exec(ctx, deactivateSQL, id)
 	return err
 }
 
 const purgeStaleSQL = `DELETE FROM users WHERE last_seen < ?`
 
 func PurgeStale(ctx context.Context, sess liteorm.Session, before string) (int64, error) {
-	res, err := sess.ExecContext(ctx, purgeStaleSQL, before)
+	res, err := sess.Exec(ctx, purgeStaleSQL, before)
 	if err != nil {
 		return 0, err
 	}

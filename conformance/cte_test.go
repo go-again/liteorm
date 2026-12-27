@@ -32,7 +32,7 @@ func TestCTEAndSubqueryFromLive(t *testing.T) {
 		// tree: root(1) → a(2) → a1(4); root(1) → b(3)
 		`INSERT INTO cats (id,parent_id,name) VALUES (1,0,'root'),(2,1,'a'),(3,1,'b'),(4,2,'a1')`,
 	} {
-		if _, err := db.ExecContext(ctx, ddl); err != nil {
+		if _, err := db.Exec(ctx, ddl); err != nil {
 			t.Fatal(err)
 		}
 	}

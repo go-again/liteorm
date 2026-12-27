@@ -30,7 +30,7 @@ import (
 //	Where("sent_at >= ?", mssqldb.DateTimeOffset(t))
 //
 // The builders know which of the two each value is. In SQL that is run as written
-// (query.Raw, ExecContext, QueryContext) the clause a parameter is in tells, going
+// (query.Raw, Exec, Query) the clause a parameter is in tells, going
 // by its keywords. Where that can't tell, such as a comparison inside an
 // assignment, name the type: DateTimeOffset, or the driver's DateTime1, a datetime,
 // which is always sent as its wall clock in loc. A ToExpr that compares its argument

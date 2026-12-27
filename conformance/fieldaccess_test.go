@@ -103,7 +103,7 @@ func TestFieldAccessMSSQL(t *testing.T) {
 
 func fieldAccessScenarios(t *testing.T, db *liteorm.DB) {
 	ctx := context.Background()
-	if _, err := db.ExecContext(ctx, "DROP TABLE IF EXISTS fa_docs"); err != nil {
+	if _, err := db.Exec(ctx, "DROP TABLE IF EXISTS fa_docs"); err != nil {
 		t.Fatal(err)
 	}
 	if err := orm.AutoMigrate[FaDoc](ctx, db); err != nil {

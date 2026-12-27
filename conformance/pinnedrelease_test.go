@@ -37,7 +37,7 @@ func TestRunPinnedReturnsWithWorkLeftOpen(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			if _, err := tx.ExecContext(ctx, "INSERT INTO pinned_rows (id) VALUES (10)"); err != nil {
+			if _, err := tx.Exec(ctx, "INSERT INTO pinned_rows (id) VALUES (10)"); err != nil {
 				return err
 			}
 			return ret
@@ -48,7 +48,7 @@ func TestRunPinnedReturnsWithWorkLeftOpen(t *testing.T) {
 		t.Run(string(b.id), func(t *testing.T) {
 			execAll(t, b.db, "DROP TABLE IF EXISTS pinned_rows", "CREATE TABLE pinned_rows (id INT PRIMARY KEY)",
 				"INSERT INTO pinned_rows (id) VALUES (1), (2), (3)")
-			t.Cleanup(func() { _, _ = b.db.ExecContext(ctx, "DROP TABLE IF EXISTS pinned_rows") })
+			t.Cleanup(func() { _, _ = b.db.Exec(ctx, "DROP TABLE IF EXISTS pinned_rows") })
 			for _, tc := range []struct {
 				name string
 				fn   func(*liteorm.DB) error
@@ -58,7 +58,7 @@ func TestRunPinnedReturnsWithWorkLeftOpen(t *testing.T) {
 				{"open transaction at a level of its own", leaveTx(liteorm.TxOptions{IsoLevel: liteorm.IsoSerializable}, nil), reported},
 				{"open transaction and a failed callback", leaveTx(liteorm.TxOptions{}, errFn), errFn.Error()},
 				{"open rows", func(p *liteorm.DB) error {
-					rows, err := p.QueryContext(ctx, "SELECT id FROM pinned_rows")
+					rows, err := p.Query(ctx, "SELECT id FROM pinned_rows")
 					if err == nil && !rows.Next() {
 						return errors.New("no row")
 					}
@@ -69,7 +69,7 @@ func TestRunPinnedReturnsWithWorkLeftOpen(t *testing.T) {
 					if err != nil {
 						return err
 					}
-					_, err = tx.QueryContext(ctx, "SELECT id FROM pinned_rows")
+					_, err = tx.Query(ctx, "SELECT id FROM pinned_rows")
 					return err
 				}, reported},
 				{"finished transaction", func(p *liteorm.DB) error {
@@ -123,12 +123,12 @@ func TestPinnedHandleAfterRunPinned(t *testing.T) {
 			}); err == nil {
 				t.Error("RunPinned returned no error for an open transaction")
 			}
-			_, execErr := kept.ExecContext(ctx, "SELECT 1")
-			_, queryErr := kept.QueryContext(ctx, "SELECT 1")
+			_, execErr := kept.Exec(ctx, "SELECT 1")
+			_, queryErr := kept.Query(ctx, "SELECT 1")
 			_, beginErr := kept.Begin(ctx)
 			_, serializableErr := kept.BeginTx(ctx, liteorm.TxOptions{IsoLevel: liteorm.IsoSerializable})
 			errs := map[string]error{
-				"ExecContext": execErr, "QueryContext": queryErr, "Begin": beginErr, "BeginTx": serializableErr,
+				"Exec": execErr, "Query": queryErr, "Begin": beginErr, "BeginTx": serializableErr,
 			}
 			if bi, ok := kept.Querier().(liteorm.BulkInserter); ok {
 				_, errs["CopyFrom"] = bi.CopyFrom(ctx, "pinned_rows", []string{"id"}, nil)
@@ -138,7 +138,7 @@ func TestPinnedHandleAfterRunPinned(t *testing.T) {
 					t.Errorf("%s on the released handle = %v, want sql.ErrConnDone", op, err)
 				}
 			}
-			if _, err := tx.ExecContext(ctx, "SELECT 1"); !errors.Is(err, sql.ErrTxDone) {
+			if _, err := tx.Exec(ctx, "SELECT 1"); !errors.Is(err, sql.ErrTxDone) {
 				t.Errorf("a statement in the transaction RunPinned ended = %v, want sql.ErrTxDone", err)
 			}
 		})

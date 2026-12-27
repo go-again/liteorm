@@ -72,10 +72,10 @@ func TestAutoMigrateStringDefault(t *testing.T) {
 	}
 
 	// Insert relying on the column defaults, then read them back.
-	if _, err := db.ExecContext(ctx, "INSERT INTO swatches (id) VALUES (1)"); err != nil {
+	if _, err := db.Exec(ctx, "INSERT INTO swatches (id) VALUES (1)"); err != nil {
 		t.Fatalf("insert: %v", err)
 	}
-	rows, err := db.QueryContext(ctx, "SELECT role, color FROM swatches WHERE id = 1")
+	rows, err := db.Query(ctx, "SELECT role, color FROM swatches WHERE id = 1")
 	if err != nil {
 		t.Fatal(err)
 	}

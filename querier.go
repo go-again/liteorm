@@ -33,10 +33,10 @@ import (
 // Querier is the lean core every backend implements. No driver type appears in
 // the signature.
 type Querier interface {
-	// QueryContext runs a statement that returns rows.
-	QueryContext(ctx context.Context, query string, args ...any) (Rows, error)
-	// ExecContext runs a statement that returns no rows.
-	ExecContext(ctx context.Context, query string, args ...any) (Result, error)
+	// Query runs a statement that returns rows.
+	Query(ctx context.Context, query string, args ...any) (Rows, error)
+	// Exec runs a statement that returns no rows.
+	Exec(ctx context.Context, query string, args ...any) (Result, error)
 }
 
 // Rows is the driver-neutral row cursor. Scan is the primary, leak-free path;

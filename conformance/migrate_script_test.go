@@ -103,7 +103,7 @@ func TestMigrateBelowLedgerVersion(t *testing.T) {
 	if err != nil || !st[1].Applied {
 		t.Fatalf("Status = %+v, %v; want version 2 reported as reached by the ledger", st, err)
 	}
-	if _, err := db.ExecContext(ctx, "SELECT 1 FROM bl_late"); err == nil {
+	if _, err := db.Exec(ctx, "SELECT 1 FROM bl_late"); err == nil {
 		t.Fatal("bl_late exists; a migration below the ledger version must not run")
 	}
 }

@@ -90,12 +90,12 @@ func TestCivilNullTypesRoundTrip(t *testing.T) {
 	ctx := context.Background()
 	exec := func(q string) {
 		t.Helper()
-		if _, err := db.ExecContext(ctx, q); err != nil {
+		if _, err := db.Exec(ctx, q); err != nil {
 			t.Fatal(err)
 		}
 	}
 	exec("DROP TABLE IF EXISTS civil_shifts")
-	t.Cleanup(func() { _, _ = db.ExecContext(context.Background(), "DROP TABLE IF EXISTS civil_shifts") })
+	t.Cleanup(func() { _, _ = db.Exec(context.Background(), "DROP TABLE IF EXISTS civil_shifts") })
 	exec("CREATE TABLE civil_shifts (id bigint PRIMARY KEY, day date, start datetime2, clock time)")
 
 	set := shiftRow{ID: 1}

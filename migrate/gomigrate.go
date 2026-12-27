@@ -410,7 +410,7 @@ func (m *GoMigrator) add(ctx context.Context, sess liteorm.Session, names ...str
 		if err != nil {
 			return err
 		}
-		if _, err := sess.ExecContext(ctx, q, args...); err != nil {
+		if _, err := sess.Exec(ctx, q, args...); err != nil {
 			return fmt.Errorf("history table %q: %w", m.table, err)
 		}
 	}
@@ -427,7 +427,7 @@ func (m *GoMigrator) remove(ctx context.Context, sess liteorm.Session, names ...
 	if err != nil {
 		return err
 	}
-	if _, err := sess.ExecContext(ctx, q, args...); err != nil {
+	if _, err := sess.Exec(ctx, q, args...); err != nil {
 		return fmt.Errorf("history table %q: %w", m.table, err)
 	}
 	return nil
@@ -445,7 +445,7 @@ func (m *GoMigrator) create(ctx context.Context, sess liteorm.Session) error {
 		ddl += "IF NOT EXISTS "
 	}
 	typ := d.ColumnType(&dialect.Field{GoType: "string", Size: maxHistoryName, PrimaryKey: true})
-	_, err = sess.ExecContext(ctx, ddl+m.qi(m.table)+" ("+m.qi(m.column)+" "+typ+" NOT NULL PRIMARY KEY)")
+	_, err = sess.Exec(ctx, ddl+m.qi(m.table)+" ("+m.qi(m.column)+" "+typ+" NOT NULL PRIMARY KEY)")
 	return err
 }
 
@@ -590,7 +590,7 @@ func (m *GoMigrator) locked(ctx context.Context, fn func(db *liteorm.DB, held bo
 			defer func() {
 				uctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 				defer cancel()
-				_, _ = db.ExecContext(uctx, l.UnlockMigrationsSQL())
+				_, _ = db.Exec(uctx, l.UnlockMigrationsSQL())
 			}()
 		}
 		return fn(db, held)
@@ -624,7 +624,7 @@ func (m *GoMigrator) lockedBeside(ctx context.Context, fn func(db *liteorm.DB, h
 		}
 		err = m.tryLock(ctx, tx, true)
 		if err == nil {
-			_, err = tx.ExecContext(ctx, noTimeouts)
+			_, err = tx.Exec(ctx, noTimeouts)
 		}
 		if err == nil {
 			// The server keeps the snapshot of a query until the transaction runs something
@@ -654,7 +654,7 @@ var errLockHeld = errors.New("another runner holds the migration lock")
 func (m *GoMigrator) tryLock(ctx context.Context, sess liteorm.Session, inTx bool) error {
 	switch d := sess.Dialect().(type) {
 	case dialect.MigrationLocker:
-		rows, err := sess.QueryContext(ctx, d.TryLockMigrationsSQL(inTx))
+		rows, err := sess.Query(ctx, d.TryLockMigrationsSQL(inTx))
 		if err != nil {
 			return err
 		}
@@ -675,7 +675,7 @@ func (m *GoMigrator) tryLock(ctx context.Context, sess liteorm.Session, inTx boo
 		if !inTx {
 			return nil
 		}
-		_, err := sess.ExecContext(ctx, d.LockDatabaseSQL())
+		_, err := sess.Exec(ctx, d.LockDatabaseSQL())
 		if liteorm.IsRetryable(err) { // it has waited for as long as the database lets it
 			return errLockHeld
 		}
@@ -717,7 +717,7 @@ func tableExists(ctx context.Context, sess liteorm.Session, table string) (bool,
 	if !ok {
 		return false, nil
 	}
-	rows, err := sess.QueryContext(ctx, intro.ColumnsQuery(table))
+	rows, err := sess.Query(ctx, intro.ColumnsQuery(table))
 	if err != nil {
 		return false, err
 	}
@@ -727,7 +727,7 @@ func tableExists(ctx context.Context, sess liteorm.Session, table string) (bool,
 
 // queryNames runs a query of one column of text.
 func queryNames(ctx context.Context, sess liteorm.Session, query string) ([]string, error) {
-	rows, err := sess.QueryContext(ctx, query)
+	rows, err := sess.Query(ctx, query)
 	if err != nil {
 		return nil, err
 	}

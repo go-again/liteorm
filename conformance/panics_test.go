@@ -83,7 +83,7 @@ func usable(t *testing.T, db *liteorm.DB, table string) {
 		}
 		time.Sleep(time.Millisecond)
 	}
-	if _, err := db.ExecContext(ctx, "DELETE FROM "+table+" WHERE id = 0"); err != nil {
+	if _, err := db.Exec(ctx, "DELETE FROM "+table+" WHERE id = 0"); err != nil {
 		t.Fatalf("a write afterward: %v", err)
 	}
 }
@@ -100,7 +100,7 @@ func TestScanPanics(t *testing.T) {
 				t.Fatal(err)
 			}
 			for _, column := range []string{"plain", "ptr", "coded"} {
-				if _, err := b.db.ExecContext(ctx, "DELETE FROM pn_rows"); err != nil {
+				if _, err := b.db.Exec(ctx, "DELETE FROM pn_rows"); err != nil {
 					t.Fatal(err)
 				}
 				ok := pnText("ok")
@@ -112,7 +112,7 @@ func TestScanPanics(t *testing.T) {
 					len(got) != 2 || got[0].Plain != ok || got[0].Ptr == nil || *got[0].Ptr != ok || got[1].Ptr != nil || got[1].Coded.S != "ok" {
 					t.Fatalf("read %+v, %v", got, err)
 				}
-				if _, err := b.db.ExecContext(ctx, "UPDATE pn_rows SET "+column+" = 'boom'"); err != nil {
+				if _, err := b.db.Exec(ctx, "UPDATE pn_rows SET "+column+" = 'boom'"); err != nil {
 					t.Fatal(err)
 				}
 				want := "scan boom"
@@ -130,8 +130,8 @@ func TestScanPanics(t *testing.T) {
 					},
 				}
 				if column == "plain" {
-					reads["QueryRowContext"] = func(s liteorm.Transactor) error {
-						return s.QueryRowContext(ctx, "SELECT plain FROM pn_rows").Scan(new(pnText))
+					reads["QueryRow"] = func(s liteorm.Transactor) error {
+						return s.QueryRow(ctx, "SELECT plain FROM pn_rows").Scan(new(pnText))
 					}
 				}
 				for name, read := range reads {
@@ -185,7 +185,7 @@ func TestObserverPanics(t *testing.T) {
 			for name, run := range map[string]func() error{
 				"Create": func() error { return r.Create(ctx, &pnRow{Plain: "a", Coded: pnCoded{"a"}}) },
 				"Find":   func() error { _, err := r.Find(ctx); return err },
-				"Exec":   func() error { _, err := b.db.ExecContext(ctx, "DELETE FROM pn_rows"); return err },
+				"Exec":   func() error { _, err := b.db.Exec(ctx, "DELETE FROM pn_rows"); return err },
 			} {
 				var err error
 				obs.on = true
@@ -233,7 +233,7 @@ func TestValuerPanics(t *testing.T) {
 				"Create": func(s liteorm.Session) error { return orm.NewRepo[pnArgRow](s).Create(ctx, &pnArgRow{Arg: "boom"}) },
 				"Find":   func(s liteorm.Session) error { _, err := orm.NewRepo[pnArgRow](s).Filter(boom).Find(ctx); return err },
 				"raw": func(s liteorm.Session) error {
-					rows, err := s.QueryContext(ctx, raw, pnArg("boom"))
+					rows, err := s.Query(ctx, raw, pnArg("boom"))
 					if err == nil {
 						err = rows.Close()
 					}

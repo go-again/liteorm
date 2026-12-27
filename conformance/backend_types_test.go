@@ -70,7 +70,7 @@ func withDSNOption(dsn, option string) string {
 // mysqlColumnTypes returns column name → information_schema COLUMN_TYPE.
 func mysqlColumnTypes(t *testing.T, db *liteorm.DB, table string) map[string]string {
 	t.Helper()
-	rows, err := db.QueryContext(context.Background(), "SELECT column_name, column_type FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = ?", table)
+	rows, err := db.Query(context.Background(), "SELECT column_name, column_type FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = ?", table)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +110,7 @@ func openForcesParseTime(t *testing.T, dsn string) {
 	}
 	db := openMySQLServer(t, dsn)
 	execAll(t, db, "DROP TABLE IF EXISTS bt_events")
-	t.Cleanup(func() { _, _ = db.ExecContext(ctx, "DROP TABLE IF EXISTS bt_events") })
+	t.Cleanup(func() { _, _ = db.Exec(ctx, "DROP TABLE IF EXISTS bt_events") })
 	if err := orm.AutoMigrate[btEvent](ctx, db); err != nil {
 		t.Fatal(err)
 	}
@@ -148,7 +148,7 @@ func timeAndBytesColumnTypes(t *testing.T, dsn string) {
 	ctx := context.Background()
 	db := openMySQLServer(t, dsn)
 	execAll(t, db, "DROP TABLE IF EXISTS bt_blobs")
-	t.Cleanup(func() { _, _ = db.ExecContext(ctx, "DROP TABLE IF EXISTS bt_blobs") })
+	t.Cleanup(func() { _, _ = db.Exec(ctx, "DROP TABLE IF EXISTS bt_blobs") })
 
 	if err := orm.AutoMigrate[btBlob](ctx, db); err != nil {
 		t.Fatal(err)
@@ -214,7 +214,7 @@ func TestTimeKeepsInstantAllBackends(t *testing.T) {
 	for _, b := range liveBackends(t) {
 		t.Run(string(b.id), func(t *testing.T) {
 			execAll(t, b.db, "DROP TABLE IF EXISTS bt_stamps")
-			t.Cleanup(func() { _, _ = b.db.ExecContext(ctx, "DROP TABLE IF EXISTS bt_stamps") })
+			t.Cleanup(func() { _, _ = b.db.Exec(ctx, "DROP TABLE IF EXISTS bt_stamps") })
 			if err := orm.AutoMigrate[btStamp](ctx, b.db); err != nil {
 				t.Fatal(err)
 			}
@@ -253,8 +253,8 @@ func TestConstraintErrorsAllBackends(t *testing.T) {
 	for _, b := range liveBackends(t) {
 		t.Run(string(b.id), func(t *testing.T) {
 			drop := func() {
-				_, _ = b.db.ExecContext(ctx, "DROP TABLE IF EXISTS bt_child")
-				_, _ = b.db.ExecContext(ctx, "DROP TABLE IF EXISTS bt_parent")
+				_, _ = b.db.Exec(ctx, "DROP TABLE IF EXISTS bt_child")
+				_, _ = b.db.Exec(ctx, "DROP TABLE IF EXISTS bt_parent")
 			}
 			drop()
 			t.Cleanup(drop)
@@ -266,15 +266,15 @@ func TestConstraintErrorsAllBackends(t *testing.T) {
 				"INSERT INTO bt_parent (id) VALUES (1)",
 				"INSERT INTO bt_child (id, pid, n, req) VALUES (1, 1, 1, 1)",
 			)
-			_, err := b.db.ExecContext(ctx, "INSERT INTO bt_child (id, pid, n) VALUES (2, 1, 1)")
+			_, err := b.db.Exec(ctx, "INSERT INTO bt_child (id, pid, n) VALUES (2, 1, 1)")
 			if !liteorm.IsNotNullViolation(err) {
 				t.Errorf("omitted NOT NULL column: %v, want a not-null violation", err)
 			}
-			_, err = b.db.ExecContext(ctx, "INSERT INTO bt_child (id, pid, n, req) VALUES (3, 9, 1, 1)")
+			_, err = b.db.Exec(ctx, "INSERT INTO bt_child (id, pid, n, req) VALUES (3, 9, 1, 1)")
 			if !liteorm.IsForeignKeyViolation(err) || liteorm.IsCheckViolation(err) {
 				t.Errorf("missing parent: %v, want only a foreign-key violation", err)
 			}
-			_, err = b.db.ExecContext(ctx, "INSERT INTO bt_child (id, pid, n, req) VALUES (4, 1, -1, 1)")
+			_, err = b.db.Exec(ctx, "INSERT INTO bt_child (id, pid, n, req) VALUES (4, 1, -1, 1)")
 			if !liteorm.IsCheckViolation(err) || liteorm.IsForeignKeyViolation(err) {
 				t.Errorf("failed check: %v, want only a check violation", err)
 			}
@@ -329,7 +329,7 @@ func oddTableScenario[N interface{ name() string }](t *testing.T, db *liteorm.DB
 	table := btOdd[N]{}.TableName()
 	drop := "DROP TABLE IF EXISTS " + string(db.Dialect().QuoteIdent(nil, table))
 	execAll(t, db, drop)
-	t.Cleanup(func() { _, _ = db.ExecContext(ctx, drop) })
+	t.Cleanup(func() { _, _ = db.Exec(ctx, drop) })
 	for i := range 2 {
 		if err := orm.AutoMigrate[btOdd[N]](ctx, db); err != nil {
 			t.Fatalf("%q: AutoMigrate #%d: %v", table, i+1, err)

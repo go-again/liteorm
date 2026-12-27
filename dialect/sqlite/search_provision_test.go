@@ -47,7 +47,7 @@ func TestAutoMigrate_ProvisionsSearchSidecars(t *testing.T) {
 	t.Cleanup(func() { _ = db.Close() })
 
 	exists := func(name string) bool {
-		rows, err := db.QueryContext(ctx, `SELECT 1 FROM sqlite_master WHERE name = ?`, name)
+		rows, err := db.Query(ctx, `SELECT 1 FROM sqlite_master WHERE name = ?`, name)
 		if err != nil {
 			t.Fatalf("sqlite_master: %v", err)
 		}
@@ -81,19 +81,19 @@ func TestAutoMigrate_ProvisionsSearchSidecars(t *testing.T) {
 		{3, "a fox and a dog", vblob(0.7, 0.7, 0)},
 	}
 	for _, c := range corpus {
-		if _, err := db.ExecContext(ctx, `INSERT INTO prov_docs(id, title, body) VALUES (?, ?, '')`, c.id, c.title); err != nil {
+		if _, err := db.Exec(ctx, `INSERT INTO prov_docs(id, title, body) VALUES (?, ?, '')`, c.id, c.title); err != nil {
 			t.Fatalf("seed base row: %v", err)
 		}
 	}
 
 	// The vec0 sidecar is a usable vec0 table: insert embeddings, KNN-search them.
 	for _, c := range corpus {
-		if _, err := db.ExecContext(ctx, `INSERT INTO prov_docs_vec(rowid, embedding) VALUES (?, ?)`, c.id, c.emb); err != nil {
+		if _, err := db.Exec(ctx, `INSERT INTO prov_docs_vec(rowid, embedding) VALUES (?, ?)`, c.id, c.emb); err != nil {
 			t.Fatalf("insert into vec sidecar: %v", err)
 		}
 	}
 	var nearest int64
-	rows, err := db.QueryContext(ctx,
+	rows, err := db.Query(ctx,
 		`SELECT rowid FROM prov_docs_vec WHERE embedding MATCH ? ORDER BY distance LIMIT 1`, vblob(1, 0, 0))
 	if err != nil {
 		t.Fatalf("vec KNN: %v", err)
@@ -108,11 +108,11 @@ func TestAutoMigrate_ProvisionsSearchSidecars(t *testing.T) {
 
 	// The FTS5 sidecar is external-content (content='prov_docs'): backfill from the
 	// base table via 'rebuild', then MATCH resolves base rowids.
-	if _, err := db.ExecContext(ctx, `INSERT INTO prov_docs_fts(prov_docs_fts) VALUES('rebuild')`); err != nil {
+	if _, err := db.Exec(ctx, `INSERT INTO prov_docs_fts(prov_docs_fts) VALUES('rebuild')`); err != nil {
 		t.Fatalf("fts rebuild: %v", err)
 	}
 	var hit int64
-	frows, err := db.QueryContext(ctx, `SELECT rowid FROM prov_docs_fts WHERE prov_docs_fts MATCH ? LIMIT 1`, "quick")
+	frows, err := db.Query(ctx, `SELECT rowid FROM prov_docs_fts WHERE prov_docs_fts MATCH ? LIMIT 1`, "quick")
 	if err != nil {
 		t.Fatalf("fts MATCH: %v", err)
 	}

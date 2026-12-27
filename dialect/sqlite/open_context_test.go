@@ -119,7 +119,7 @@ func TestOpen_ContextBoundsFirstConnection(t *testing.T) {
 	}
 	defer func() { _ = db.Close() }()
 	cancel()
-	if _, err := db.ExecContext(t.Context(), "CREATE TABLE t (id INTEGER PRIMARY KEY)"); err != nil {
+	if _, err := db.Exec(t.Context(), "CREATE TABLE t (id INTEGER PRIMARY KEY)"); err != nil {
 		t.Fatalf("statement after the open's context ended: %v", err)
 	}
 }
@@ -211,7 +211,7 @@ func TestOpen_CallerVFSCloserClosed(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := db.ExecContext(ctx, "CREATE TABLE t (x)"); err != nil {
+			if _, err := db.Exec(ctx, "CREATE TABLE t (x)"); err != nil {
 				t.Fatal(err)
 			}
 			if got := cc.n.Load(); got != 0 {

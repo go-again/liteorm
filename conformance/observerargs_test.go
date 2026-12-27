@@ -71,7 +71,7 @@ func TestObserverRedactsArgs(t *testing.T) {
 			stmt := b.db.Dialect().AppendPlaceholder([]byte("UPDATE oa_users SET name = "), 1)
 			stmt = b.db.Dialect().AppendPlaceholder(append(stmt, " WHERE email = "...), 2)
 			args := []any{"bobby", "bob@x"}
-			_, err = b.db.ExecContext(ctx, string(stmt), args...)
+			_, err = b.db.Exec(ctx, string(stmt), args...)
 			check(err)
 			if want := []any{"bobby", "bob@x"}; !slices.Equal(args, want) {
 				t.Errorf("the caller's arguments are %v, want %v", args, want)

@@ -481,7 +481,7 @@ func returnsWrittenRows(d dialect.Dialect) bool {
 
 // execAffected runs a write statement and returns the rows affected.
 func execAffected(ctx context.Context, sess liteorm.Session, q string, args []any) (int64, error) {
-	res, err := sess.ExecContext(ctx, q, args...)
+	res, err := sess.Exec(ctx, q, args...)
 	if err != nil {
 		return 0, err
 	}

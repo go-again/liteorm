@@ -93,7 +93,7 @@ func sessionIsolation(t *testing.T, id conformance.BackendID, db *liteorm.DB) st
 }
 
 func scanOne(ctx context.Context, sess liteorm.Querier, query string, dest any) error {
-	rows, err := sess.QueryContext(ctx, query)
+	rows, err := sess.Query(ctx, query)
 	if err != nil {
 		return err
 	}
@@ -115,7 +115,7 @@ func TestIsolationLevelEndsWithTheTransaction(t *testing.T) {
 	for _, b := range singleConnBackends(t) {
 		t.Run(string(b.id), func(t *testing.T) {
 			execAll(t, b.db, "DROP TABLE IF EXISTS isolation_rows", "CREATE TABLE isolation_rows (id INT PRIMARY KEY)")
-			t.Cleanup(func() { _, _ = b.db.ExecContext(ctx, "DROP TABLE IF EXISTS isolation_rows") })
+			t.Cleanup(func() { _, _ = b.db.Exec(ctx, "DROP TABLE IF EXISTS isolation_rows") })
 			want := sessionIsolation(t, b.id, b.db)
 			if b.id == conformance.BackendMSSQL && want != "2" {
 				t.Fatalf("a new session's transaction_isolation_level = %s, want 2 (read committed)", want)
@@ -127,7 +127,7 @@ func TestIsolationLevelEndsWithTheTransaction(t *testing.T) {
 					if err != nil {
 						t.Fatalf("BeginTx(%q): %v", lvl, err)
 					}
-					if _, err := tx.ExecContext(ctx, "INSERT INTO isolation_rows (id) VALUES ("+string(rune('1'+i))+string(rune('0'+j))+")"); err != nil {
+					if _, err := tx.Exec(ctx, "INSERT INTO isolation_rows (id) VALUES ("+string(rune('1'+i))+string(rune('0'+j))+")"); err != nil {
 						t.Fatalf("%q: %v", lvl, err)
 					}
 					switch end {
@@ -166,7 +166,7 @@ func TestCommitAfterContextDone(t *testing.T) {
 		}
 		t.Run(string(b.id), func(t *testing.T) {
 			execAll(t, b.db, "DROP TABLE IF EXISTS isolation_rows", "CREATE TABLE isolation_rows (id INT PRIMARY KEY)")
-			t.Cleanup(func() { _, _ = b.db.ExecContext(ctx, "DROP TABLE IF EXISTS isolation_rows") })
+			t.Cleanup(func() { _, _ = b.db.Exec(ctx, "DROP TABLE IF EXISTS isolation_rows") })
 			want := sessionIsolation(t, b.id, b.db)
 			for range 20 {
 				txCtx, cancel := context.WithCancel(ctx)
@@ -175,7 +175,7 @@ func TestCommitAfterContextDone(t *testing.T) {
 					cancel()
 					t.Fatal(err)
 				}
-				if _, err := tx.ExecContext(ctx, "INSERT INTO isolation_rows (id) VALUES (1)"); err != nil {
+				if _, err := tx.Exec(ctx, "INSERT INTO isolation_rows (id) VALUES (1)"); err != nil {
 					t.Error(err)
 				}
 				cancel()
@@ -205,7 +205,7 @@ func TestRefusedSnapshotLeavesTheConnectionUsable(t *testing.T) {
 
 	tx, err := db.BeginTx(ctx, liteorm.TxOptions{IsoLevel: liteorm.IsoSnapshot})
 	if err == nil {
-		if _, err = tx.ExecContext(ctx, "INSERT INTO snapshot_rows (id) VALUES (0)"); err == nil {
+		if _, err = tx.Exec(ctx, "INSERT INTO snapshot_rows (id) VALUES (0)"); err == nil {
 			t.Error("a statement ran under a snapshot the database does not allow")
 		}
 		_ = tx.Rollback(ctx)
@@ -215,7 +215,7 @@ func TestRefusedSnapshotLeavesTheConnectionUsable(t *testing.T) {
 		"INSERT INTO snapshot_rows (id) VALUES (2)",
 		"INSERT INTO snapshot_rows (id) VALUES (3)",
 	} {
-		if _, err := db.ExecContext(ctx, stmt); err != nil {
+		if _, err := db.Exec(ctx, stmt); err != nil {
 			t.Errorf("after the refused snapshot: %s: %v", stmt, err)
 		}
 	}

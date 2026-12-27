@@ -93,14 +93,14 @@ func TestRemote_TimesAsLocal(t *testing.T) {
 		t.Helper()
 		for i, at := range remoteTimes {
 			for form, f := range forms {
-				if _, err := sess.ExecContext(ctx, insert, form, i, via, f(at)); err != nil {
+				if _, err := sess.Exec(ctx, insert, form, i, via, f(at)); err != nil {
 					t.Fatalf("%s, %s of %v: %v", via, form, at, err)
 				}
 			}
-			if _, err := sess.ExecContext(ctx, "INSERT INTO bound VALUES ('named', :n, :via, :at)", sql.Named("n", i), sql.Named("via", via), sql.Named("at", &at)); err != nil {
+			if _, err := sess.Exec(ctx, "INSERT INTO bound VALUES ('named', :n, :via, :at)", sql.Named("n", i), sql.Named("via", via), sql.Named("at", &at)); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := sess.ExecContext(ctx, "INSERT INTO moments VALUES (?, ?, ?)", i, via, at); err != nil {
+			if _, err := sess.Exec(ctx, "INSERT INTO moments VALUES (?, ?, ?)", i, via, at); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -161,8 +161,8 @@ func TestRemote_TimesAsLocal(t *testing.T) {
 	for _, year := range []int{-1, 10000} {
 		at := time.Date(year, 1, 1, 0, 0, 0, 0, time.UTC)
 		for _, a := range []any{at, &at, forms["pointer, twice"](at)} {
-			_, lerr := local.ExecContext(ctx, insert, "", 0, "", a)
-			_, rerr := remote.ExecContext(ctx, insert, "", 0, "", a)
+			_, lerr := local.Exec(ctx, insert, "", 0, "", a)
+			_, rerr := remote.Exec(ctx, insert, "", 0, "", a)
 			if lerr == nil || rerr == nil || lerr.Error() != rerr.Error() {
 				t.Errorf("a time in the year %d: %v locally, %v remotely", year, lerr, rerr)
 			}
@@ -221,7 +221,7 @@ func TestRemote_LocalPoolKeepsItsTimes(t *testing.T) {
 	defer func() { _ = db.Close() }()
 	execAllSQLite(t, db, "CREATE TABLE own (at)")
 	insert := func(s liteorm.Session) error {
-		_, err := s.ExecContext(ctx, "INSERT INTO own VALUES (?)", time.Unix(1700000000, 0))
+		_, err := s.Exec(ctx, "INSERT INTO own VALUES (?)", time.Unix(1700000000, 0))
 		return err
 	}
 	if err := insert(db); err != nil {

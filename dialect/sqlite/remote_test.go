@@ -27,7 +27,7 @@ func openRemoteFake(t *testing.T) *liteorm.DB {
 	}
 	db := sqlite.WrapDB(sdb)
 	t.Cleanup(func() { _ = db.Close() })
-	if _, err := db.ExecContext(context.Background(), "CREATE TABLE ro (id INTEGER PRIMARY KEY, n INTEGER NOT NULL)"); err != nil {
+	if _, err := db.Exec(context.Background(), "CREATE TABLE ro (id INTEGER PRIMARY KEY, n INTEGER NOT NULL)"); err != nil {
 		t.Fatal(err)
 	}
 	return db
@@ -45,7 +45,7 @@ func TestRemote_ReadOnlyTxRefused(t *testing.T) {
 		t.Helper()
 		tx, err := b.BeginTx(ctx, liteorm.TxOptions{ReadOnly: true})
 		if err == nil {
-			_, werr := tx.ExecContext(ctx, "INSERT INTO ro (n) VALUES (1)")
+			_, werr := tx.Exec(ctx, "INSERT INTO ro (n) VALUES (1)")
 			_ = tx.Rollback(ctx)
 			t.Fatalf("%s: a read-only transaction began on a remote session (write err = %v), want an error", where, werr)
 		}
@@ -72,7 +72,7 @@ func TestRemote_ReadOnlyTxRefused(t *testing.T) {
 	refused("WrapConn", sqlite.WrapConn(sc))
 
 	if err := liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
-		_, err := tx.ExecContext(ctx, "INSERT INTO ro (n) VALUES (1)")
+		_, err := tx.Exec(ctx, "INSERT INTO ro (n) VALUES (1)")
 		return err
 	}); err != nil {
 		t.Fatalf("read-write transaction: %v", err)
@@ -143,7 +143,7 @@ func TestOpen_RemoteConnects(t *testing.T) {
 	if _, ok := sqlite.Native(db); ok {
 		t.Error("a remote DSN opened a local session")
 	}
-	if _, err := db.ExecContext(context.Background(), "CREATE TABLE IF NOT EXISTS up (id INTEGER PRIMARY KEY)"); err != nil {
+	if _, err := db.Exec(context.Background(), "CREATE TABLE IF NOT EXISTS up (id INTEGER PRIMARY KEY)"); err != nil {
 		t.Errorf("query on the remote session: %v", err)
 	}
 }
@@ -173,7 +173,7 @@ func TestWrapConn_RunPinnedEndsWhatIsOpen(t *testing.T) {
 		wantErr bool
 	}{
 		"rows": {open: func(p *liteorm.DB) error {
-			rows, err := p.QueryContext(ctx, "SELECT 1")
+			rows, err := p.Query(ctx, "SELECT 1")
 			if err == nil && !rows.Next() {
 				err = errors.New("no row to hold open")
 			}
@@ -184,7 +184,7 @@ func TestWrapConn_RunPinnedEndsWhatIsOpen(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			_, err = tx.ExecContext(ctx, "INSERT INTO ro (n) VALUES (1)")
+			_, err = tx.Exec(ctx, "INSERT INTO ro (n) VALUES (1)")
 			return err
 		}, wantErr: true},
 		"transaction in a nested RunPinned": {open: func(p *liteorm.DB) error {
@@ -209,7 +209,7 @@ func TestWrapConn_RunPinnedEndsWhatIsOpen(t *testing.T) {
 			if (err != nil) != tc.wantErr {
 				t.Errorf("RunPinned = %v, want an error: %v", err, tc.wantErr)
 			}
-			if _, err := used.ExecContext(ctx, "SELECT 1"); !errors.Is(err, sql.ErrConnDone) {
+			if _, err := used.Exec(ctx, "SELECT 1"); !errors.Is(err, sql.ErrConnDone) {
 				t.Errorf("the callback's handle after RunPinned: %v, want sql.ErrConnDone", err)
 			}
 			if n := scalarN(t, bound, "SELECT count(*) FROM ro"); n != 0 {

@@ -164,7 +164,7 @@ func fePointers[T any](vs []T) []*T {
 // the columns server, sorted. model keeps the statement apart from those on a table of the
 // same name with other columns, which Postgres has a plan for.
 func feStored(ctx context.Context, sess liteorm.Session, model string, server []string) ([]map[string]any, error) {
-	rows, err := sess.QueryContext(ctx, "SELECT * FROM fe_rows /* "+model+" */")
+	rows, err := sess.Query(ctx, "SELECT * FROM fe_rows /* "+model+" */")
 	if err != nil {
 		return nil, err
 	}

@@ -55,7 +55,7 @@ func migrateFresh(t *testing.T, models ...any) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := DB.ExecContext(ctx, "DROP TABLE IF EXISTS "+s.Table); err != nil {
+		if _, err := DB.Exec(ctx, "DROP TABLE IF EXISTS "+s.Table); err != nil {
 			t.Fatal(err)
 		}
 	}

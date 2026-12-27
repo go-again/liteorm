@@ -91,10 +91,10 @@ func demo(ctx context.Context, db *liteorm.DB, m *migrate.Migrator, migs []migra
 	}
 
 	// The schema the migrations built is now usable.
-	if _, err := db.ExecContext(ctx, `INSERT INTO widgets (name, color) VALUES ('cog', 'red')`); err != nil {
+	if _, err := db.Exec(ctx, `INSERT INTO widgets (name, color) VALUES ('cog', 'red')`); err != nil {
 		return err
 	}
-	rows, err := db.QueryContext(ctx, `SELECT name, color FROM widgets`)
+	rows, err := db.Query(ctx, `SELECT name, color FROM widgets`)
 	if err != nil {
 		return err
 	}

@@ -71,7 +71,7 @@ func newFailPool(t *testing.T, s *failServer) *Pool {
 // TestRowsErrIsNormalized: an error that ends the rows is normalized as the
 // error of a statement is.
 func TestRowsErrIsNormalized(t *testing.T) {
-	rows, err := newFailPool(t, &failServer{}).QueryContext(t.Context(), "SELECT n")
+	rows, err := newFailPool(t, &failServer{}).Query(t.Context(), "SELECT n")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,7 +116,7 @@ func TestFailedSavepointStatements(t *testing.T) {
 		if err := end(ctx); !errors.Is(err, errMapped) {
 			t.Errorf("a refused %s (commit %v) = %v, want the normalized error", c.refuse, c.commit, err)
 		}
-		if _, err := sp.ExecContext(ctx, "INSERT"); err != nil {
+		if _, err := sp.Exec(ctx, "INSERT"); err != nil {
 			t.Errorf("a statement after a refused %s: %v, want the savepoint still open", c.refuse, err)
 		}
 		s.refuse = ""

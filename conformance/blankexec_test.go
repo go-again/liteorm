@@ -22,8 +22,8 @@ func TestExecWithoutStatement(t *testing.T) {
 			defer func() { _ = tx.Rollback(ctx) }()
 			for _, sql := range []string{"", ";", " \n", "-- a comment", "/* a */ ;"} {
 				for name, run := range map[string]func() (liteorm.Result, error){
-					"ExecContext":     func() (liteorm.Result, error) { return b.db.ExecContext(ctx, sql) },
-					"in a tx":         func() (liteorm.Result, error) { return tx.ExecContext(ctx, sql) },
+					"Exec":            func() (liteorm.Result, error) { return b.db.Exec(ctx, sql) },
+					"in a tx":         func() (liteorm.Result, error) { return tx.Exec(ctx, sql) },
 					"ExecWithMarkers": func() (liteorm.Result, error) { return query.ExecWithMarkers(ctx, b.db, sql) },
 				} {
 					res, err := run()

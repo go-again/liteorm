@@ -55,7 +55,7 @@ func TestOpen_LocalPathWithSchemeSeparator(t *testing.T) {
 		if _, ok := sqlite.Native(db); !ok {
 			t.Errorf("%s opened a remote session", c.dsn)
 		}
-		if _, err := db.ExecContext(ctx, "CREATE TABLE t (x INTEGER)"); err != nil {
+		if _, err := db.Exec(ctx, "CREATE TABLE t (x INTEGER)"); err != nil {
 			t.Errorf("%s: %v", c.dsn, err)
 		}
 		if err := db.Close(); err != nil {

@@ -30,11 +30,11 @@ func TestWithLocationDeclaredDatetime_Live(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		_, _ = db.ExecContext(ctx, "DROP TABLE IF EXISTS local_ticks")
+		_, _ = db.Exec(ctx, "DROP TABLE IF EXISTS local_ticks")
 		_ = db.Close()
 	})
 	for _, stmt := range []string{"DROP TABLE IF EXISTS local_ticks", "CREATE TABLE local_ticks (id bigint PRIMARY KEY, at datetime NOT NULL)"} {
-		if _, err := db.ExecContext(ctx, stmt); err != nil {
+		if _, err := db.Exec(ctx, stmt); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -43,7 +43,7 @@ func TestWithLocationDeclaredDatetime_Live(t *testing.T) {
 		t.Fatal(err)
 	}
 	var wall string
-	if err := db.QueryRowContext(ctx, "SELECT CONVERT(varchar(23), at, 126) FROM local_ticks").Scan(&wall); err != nil {
+	if err := db.QueryRow(ctx, "SELECT CONVERT(varchar(23), at, 126) FROM local_ticks").Scan(&wall); err != nil {
 		t.Fatal(err)
 	}
 	if wall != "2026-12-22T21:30:00.123" {

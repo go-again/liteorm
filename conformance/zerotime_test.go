@@ -48,7 +48,7 @@ func zeroTimeRoundTrip(t *testing.T, db *liteorm.DB) {
 	if err := orm.AutoMigrate[appointment](ctx, db); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _, _ = db.ExecContext(ctx, "DROP TABLE IF EXISTS zero_appointments") })
+	t.Cleanup(func() { _, _ = db.Exec(ctx, "DROP TABLE IF EXISTS zero_appointments") })
 	repo := orm.NewRepo[appointment](db)
 	zero := appointment{Maybe: sql.NullTime{Valid: true}, Ptr: new(time.Time)}
 	set := appointment{At: time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)}

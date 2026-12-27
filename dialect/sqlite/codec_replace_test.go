@@ -38,7 +38,7 @@ func TestCodecRegister_ReplacesUsedCodec(t *testing.T) {
 	ormRepo, queryRepo := orm.NewRepo[tagged](db), query.NewRepo[tagged](db)
 	stored := func(id int64) string {
 		t.Helper()
-		rows, err := db.QueryContext(ctx, "SELECT CAST(label AS TEXT) FROM tagged WHERE id = ?", id)
+		rows, err := db.Query(ctx, "SELECT CAST(label AS TEXT) FROM tagged WHERE id = ?", id)
 		if err != nil {
 			t.Fatal(err)
 		}

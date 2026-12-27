@@ -15,10 +15,10 @@ import (
 type QueryOp uint8
 
 const (
-	// OpQuery is a statement run through QueryContext: a SELECT, or a write
+	// OpQuery is a statement run through Query: a SELECT, or a write
 	// whose RETURNING / OUTPUT rows are read back.
 	OpQuery QueryOp = iota
-	// OpExec is a statement run through ExecContext: an INSERT, UPDATE, DELETE,
+	// OpExec is a statement run through Exec: an INSERT, UPDATE, DELETE,
 	// or DDL statement.
 	OpExec
 )

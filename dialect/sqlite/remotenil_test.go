@@ -39,7 +39,7 @@ func (remoteDoc) TableName() string { return "remote_docs" }
 // remoteDocTypes returns the storage class of every byte column, a line for each row.
 func remoteDocTypes(t *testing.T, sess liteorm.Session) []string {
 	t.Helper()
-	rows, err := sess.QueryContext(context.Background(), "SELECT typeof(plain)||' '||typeof(named)||' '||typeof(raw)||' '||typeof(val)||' '||typeof(ptr) FROM remote_docs ORDER BY id")
+	rows, err := sess.Query(context.Background(), "SELECT typeof(plain)||' '||typeof(named)||' '||typeof(raw)||' '||typeof(val)||' '||typeof(ptr) FROM remote_docs ORDER BY id")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +74,7 @@ func TestRemote_NilBytesAreNull(t *testing.T) {
 		return remoteDoc{Plain: []byte{}, Named: remoteBytes{}, Raw: json.RawMessage{}, Val: nilValuer{B: []byte{}}, Ptr: &[]byte{}}
 	}
 	insert := func(sess liteorm.Session, d remoteDoc) error {
-		_, err := sess.ExecContext(ctx, "INSERT INTO remote_docs (plain, named, raw, val, ptr) VALUES (?, ?, ?, ?, ?)", d.Plain, d.Named, d.Raw, d.Val, d.Ptr)
+		_, err := sess.Exec(ctx, "INSERT INTO remote_docs (plain, named, raw, val, ptr) VALUES (?, ?, ?, ?, ?)", d.Plain, d.Named, d.Raw, d.Val, d.Ptr)
 		return err
 	}
 	for _, c := range []struct {
@@ -109,7 +109,7 @@ func TestRemote_NilBytesAreNull(t *testing.T) {
 		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			if _, err := db.ExecContext(ctx, "DELETE FROM remote_docs"); err != nil {
+			if _, err := db.Exec(ctx, "DELETE FROM remote_docs"); err != nil {
 				t.Fatal(err)
 			}
 			for _, d := range []remoteDoc{zero, full()} {

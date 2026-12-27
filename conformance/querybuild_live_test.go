@@ -57,7 +57,7 @@ func liveBackends(t *testing.T) []liveDB {
 func execAll(t *testing.T, db *liteorm.DB, stmts ...string) {
 	t.Helper()
 	for _, s := range stmts {
-		if _, err := db.ExecContext(context.Background(), s); err != nil {
+		if _, err := db.Exec(context.Background(), s); err != nil {
 			t.Fatalf("%s: %v", s, err)
 		}
 	}
@@ -84,7 +84,7 @@ func TestRecursiveCTEAllBackends(t *testing.T) {
 				// root(1) → a(2) → a1(4); root(1) → b(3); other(5) is a separate root.
 				"INSERT INTO qc_cats (id, parent_id, name) VALUES (1, 0, 'root'), (2, 1, 'a'), (3, 1, 'b'), (4, 2, 'a1'), (5, 0, 'other')",
 			)
-			t.Cleanup(func() { _, _ = b.db.ExecContext(ctx, "DROP TABLE IF EXISTS qc_cats") })
+			t.Cleanup(func() { _, _ = b.db.Exec(ctx, "DROP TABLE IF EXISTS qc_cats") })
 
 			anchor := query.Select[qcCat](b.db).Filter(query.Col[int64]("id").Eq(1))
 			recur := query.Select[qcCat](b.db).Join("JOIN qc_tree ON qc_cats.parent_id = qc_tree.id")
@@ -146,8 +146,8 @@ func TestCaptureKeysWithTrigger(t *testing.T) {
 			execAll(t, b.db, "DROP TABLE IF EXISTS qc_items", "DROP TABLE IF EXISTS qc_log", "CREATE TABLE qc_log (name VARCHAR(50) NOT NULL)")
 			execAll(t, b.db, ddl[b.id]...)
 			t.Cleanup(func() {
-				_, _ = b.db.ExecContext(ctx, "DROP TABLE IF EXISTS qc_items")
-				_, _ = b.db.ExecContext(ctx, "DROP TABLE IF EXISTS qc_log")
+				_, _ = b.db.Exec(ctx, "DROP TABLE IF EXISTS qc_items")
+				_, _ = b.db.Exec(ctx, "DROP TABLE IF EXISTS qc_log")
 			})
 
 			one := &qcItem{Name: "solo"}
@@ -210,7 +210,7 @@ func TestJSONPathExtraction(t *testing.T) {
 				"CREATE TABLE qc_docs (id INTEGER NOT NULL PRIMARY KEY, data "+jsonType[b.id]+" NOT NULL)",
 				`INSERT INTO qc_docs (id, data) VALUES (1, '{"addr": {"city": "Paris"}, "k": "v1"}'), (2, '{"addr": {"city": "Oslo"}, "k": "v2"}'), (3, '{"addr": {"city": "Paris"}, "k": "v3"}')`,
 			)
-			t.Cleanup(func() { _, _ = b.db.ExecContext(ctx, "DROP TABLE IF EXISTS qc_docs") })
+			t.Cleanup(func() { _, _ = b.db.Exec(ctx, "DROP TABLE IF EXISTS qc_docs") })
 
 			ids := func(p query.Predicate) ([]int64, error) {
 				return query.Pluck(ctx, query.Select[qcDoc](b.db).Filter(p).OrderBy(query.Asc(query.Col[int64]("id"))), query.Col[int64]("id"))

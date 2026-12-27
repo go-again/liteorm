@@ -10,7 +10,7 @@ For exhaustive API detail, see the reference at [pkg.go.dev/liteorm.org](https:/
 
 ```go
 type Session interface {
-	Querier // QueryContext / ExecContext
+	Querier // Query / Exec
 	Dialect() dialect.Dialect
 	Logger() *slog.Logger
 }
@@ -67,7 +67,7 @@ func transfer(ctx context.Context, sess liteorm.Session, from, to *Account) erro
 
 Passing `db` runs each update on its own; passing a `*BoundTx` runs both in one transaction. The function body doesn't change.
 
-A function that must have its writes in one transaction whatever it is passed takes a `liteorm.Transactor` instead. That is a `Session` with `Begin`, `BeginTx` and [`QueryRowContext`](query-raw.md#one-row-by-hand-queryrowcontext), and both `*DB` and `*BoundTx` are one: the function runs statements on it directly and hands it to [`liteorm.Transaction`](transactions.md#a-transaction-inside-another), which begins a transaction on a `*DB` and a savepoint on a `*BoundTx`. See [transactions](transactions.md) for the transaction helpers, and [query or orm?](query-or-orm.md) for mixing both front-ends on one session.
+A function that must have its writes in one transaction whatever it is passed takes a `liteorm.Transactor` instead. That is a `Session` with `Begin`, `BeginTx` and [`QueryRow`](query-raw.md#one-row-by-hand-queryrow), and both `*DB` and `*BoundTx` are one: the function runs statements on it directly and hands it to [`liteorm.Transaction`](transactions.md#a-transaction-inside-another), which begins a transaction on a `*DB` and a savepoint on a `*BoundTx`. See [transactions](transactions.md) for the transaction helpers, and [query or orm?](query-or-orm.md) for mixing both front-ends on one session.
 
 ## Context goes to every call
 

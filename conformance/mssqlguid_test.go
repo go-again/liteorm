@@ -379,8 +379,8 @@ func TestMSSQLUniqueIdentifierNull(t *testing.T) {
 	if err := repo.Update(ctx, &r); err != nil {
 		t.Errorf("Update: %v", err)
 	}
-	if _, err := db.ExecContext(ctx, "UPDATE guid_nulls SET d = @p1, note = @p2 WHERE id = @p3", mssqldriver.NullUniqueIdentifier{}, "d", r.ID); err != nil {
-		t.Errorf("ExecContext: %v", err)
+	if _, err := db.Exec(ctx, "UPDATE guid_nulls SET d = @p1, note = @p2 WHERE id = @p3", mssqldriver.NullUniqueIdentifier{}, "d", r.ID); err != nil {
+		t.Errorf("Exec: %v", err)
 	}
 	got, err := repo.Get(ctx, r.ID)
 	if err != nil || got.D.Valid || got.PD != nil || got.PU != nil || got.N.Valid || got.PN != nil || got.S != nil || got.Note != "d" {

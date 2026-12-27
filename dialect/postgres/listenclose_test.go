@@ -38,7 +38,7 @@ func wantConnFree(t *testing.T, db *liteorm.DB) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if _, err := db.ExecContext(ctx, "SELECT 1"); err != nil {
+	if _, err := db.Exec(ctx, "SELECT 1"); err != nil {
 		t.Fatalf("the Listener holds the pool's connection: %v", err)
 	}
 }

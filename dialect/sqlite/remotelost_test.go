@@ -23,12 +23,12 @@ func TestRemote_TransactionLost(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			db := openRemoteFake(t)
 			err := liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
-				if _, err := tx.ExecContext(ctx, "INSERT INTO ro (n) VALUES (1)"); err != nil {
+				if _, err := tx.Exec(ctx, "INSERT INTO ro (n) VALUES (1)"); err != nil {
 					return err
 				}
 				short, cancel := context.WithTimeout(ctx, 30*time.Millisecond)
 				defer cancel()
-				if _, err := tx.ExecContext(short, stmt); !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, liteorm.ErrTransactionLost) {
+				if _, err := tx.Exec(short, stmt); !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, liteorm.ErrTransactionLost) {
 					t.Errorf("the statement cut short: %v, want its own error", err)
 				}
 				lost := func(what string, err error) {
@@ -37,9 +37,9 @@ func TestRemote_TransactionLost(t *testing.T) {
 						t.Errorf("%s: %v, want ErrTransactionLost and the error that led to it", what, err)
 					}
 				}
-				_, err := tx.ExecContext(ctx, "INSERT INTO ro (n) VALUES (2)")
+				_, err := tx.Exec(ctx, "INSERT INTO ro (n) VALUES (2)")
 				lost("a write", err)
-				_, err = tx.QueryContext(ctx, "SELECT n FROM ro")
+				_, err = tx.Query(ctx, "SELECT n FROM ro")
 				lost("a read", err)
 				_, err = tx.Begin(ctx)
 				lost("a nested transaction", err)
@@ -61,15 +61,15 @@ func TestRemote_TransactionGoesOn(t *testing.T) {
 	ctx := context.Background()
 	db := openRemoteFake(t)
 	if err := liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
-		if _, err := tx.ExecContext(ctx, "INSERT INTO ro (n) VALUES (NULL)"); !errors.Is(err, liteorm.ErrNotNull) {
+		if _, err := tx.Exec(ctx, "INSERT INTO ro (n) VALUES (NULL)"); !errors.Is(err, liteorm.ErrNotNull) {
 			t.Errorf("a NULL: %v, want ErrNotNull", err)
 		}
 		done, cancel := context.WithCancel(ctx)
 		cancel()
-		if _, err := tx.ExecContext(done, "INSERT INTO ro (n) VALUES (1)"); !errors.Is(err, context.Canceled) {
+		if _, err := tx.Exec(done, "INSERT INTO ro (n) VALUES (1)"); !errors.Is(err, context.Canceled) {
 			t.Errorf("a canceled context: %v", err)
 		}
-		_, err := tx.ExecContext(ctx, "INSERT INTO ro (n) VALUES (2)")
+		_, err := tx.Exec(ctx, "INSERT INTO ro (n) VALUES (2)")
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -84,14 +84,14 @@ func TestRemote_TransactionGoesOn(t *testing.T) {
 	if err := tx.Rollback(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := tx.ExecContext(ctx, "INSERT INTO ro (n) VALUES (3)"); errors.Is(err, liteorm.ErrTransactionLost) || err == nil {
+	if _, err := tx.Exec(ctx, "INSERT INTO ro (n) VALUES (3)"); errors.Is(err, liteorm.ErrTransactionLost) || err == nil {
 		t.Errorf("a statement on a finished transaction: %v", err)
 	}
 }
 
 func countRo(t *testing.T, db *liteorm.DB) (n int) {
 	t.Helper()
-	if err := db.QueryRowContext(context.Background(), "SELECT count(*) FROM ro").Scan(&n); err != nil {
+	if err := db.QueryRow(context.Background(), "SELECT count(*) FROM ro").Scan(&n); err != nil {
 		t.Fatal(err)
 	}
 	return n

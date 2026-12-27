@@ -33,7 +33,7 @@ func TestDerivedHandlesCarrySettings(t *testing.T) {
 	}
 	type session interface {
 		Session
-		ExecContext(context.Context, string, ...any) (Result, error)
+		Exec(context.Context, string, ...any) (Result, error)
 	}
 	run := func(name string, s session) {
 		t.Helper()
@@ -45,7 +45,7 @@ func TestDerivedHandlesCarrySettings(t *testing.T) {
 		if s.Logger() != log {
 			t.Errorf("%s: logger not carried", name)
 		}
-		if _, err := s.ExecContext(ctx, "UPDATE t SET a = ?", "secret-value"); err != nil {
+		if _, err := s.Exec(ctx, "UPDATE t SET a = ?", "secret-value"); err != nil {
 			t.Fatal(err)
 		}
 		if len(o.aftr) != before+1 {

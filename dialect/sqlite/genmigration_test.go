@@ -85,7 +85,7 @@ func TestGenerateMigrationHostileNames(t *testing.T) {
 		"CREATE INDEX ix_expr" + " ON hostile_items (lower(" + q(evil) + "))",
 		"CREATE INDEX ix_where ON hostile_items (y) WHERE " + q(evil) + " IS NOT NULL",
 	} {
-		if _, err := db.ExecContext(ctx, stmt); err != nil {
+		if _, err := db.Exec(ctx, stmt); err != nil {
 			t.Fatalf("%s: %v", stmt, err)
 		}
 	}
@@ -102,10 +102,10 @@ func TestGenerateMigrationHostileNames(t *testing.T) {
 				t.Errorf("%s has a line outside a comment: %q", name, line)
 			}
 		}
-		if _, err := db.ExecContext(ctx, script); err != nil {
+		if _, err := db.Exec(ctx, script); err != nil {
 			t.Errorf("run %s: %v", name, err)
 		}
-		if _, err := db.ExecContext(ctx, "SELECT id FROM victims"); err != nil {
+		if _, err := db.Exec(ctx, "SELECT id FROM victims"); err != nil {
 			t.Fatalf("after %s: %v", name, err)
 		}
 	}

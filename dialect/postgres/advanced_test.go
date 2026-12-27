@@ -66,10 +66,10 @@ func TestJSONBAndArrayOperatorsLive(t *testing.T) {
 	ctx := context.Background()
 	db := openPG(t)
 
-	if _, err := db.ExecContext(ctx, `DROP TABLE IF EXISTS pgdocs`); err != nil {
+	if _, err := db.Exec(ctx, `DROP TABLE IF EXISTS pgdocs`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.ExecContext(ctx, `CREATE TABLE pgdocs (
+	if _, err := db.Exec(ctx, `CREATE TABLE pgdocs (
 		id   BIGINT PRIMARY KEY,
 		data JSONB NOT NULL,
 		tags TEXT[] NOT NULL
@@ -86,7 +86,7 @@ func TestJSONBAndArrayOperatorsLive(t *testing.T) {
 		{3, `{"city":"Paris","active":false}`, []string{"go", "web"}},
 	}
 	for _, r := range rows {
-		if _, err := db.ExecContext(ctx, `INSERT INTO pgdocs (id, data, tags) VALUES ($1, $2, $3)`, r.id, r.data, r.tags); err != nil {
+		if _, err := db.Exec(ctx, `INSERT INTO pgdocs (id, data, tags) VALUES ($1, $2, $3)`, r.id, r.data, r.tags); err != nil {
 			t.Fatal(err)
 		}
 	}

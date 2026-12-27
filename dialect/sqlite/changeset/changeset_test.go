@@ -29,7 +29,7 @@ func openUsers(t *testing.T) *liteorm.DB {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
-	if _, err := db.ExecContext(context.Background(), `CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT NOT NULL)`); err != nil {
+	if _, err := db.Exec(context.Background(), `CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT NOT NULL)`); err != nil {
 		t.Fatal(err)
 	}
 	return db
@@ -101,7 +101,7 @@ func TestApplyConflict(t *testing.T) {
 	dst := openUsers(t)
 
 	// Destination already holds id=1.
-	if _, err := dst.ExecContext(ctx, `INSERT INTO users (id, name) VALUES (1, 'zoe')`); err != nil {
+	if _, err := dst.Exec(ctx, `INSERT INTO users (id, name) VALUES (1, 'zoe')`); err != nil {
 		t.Fatal(err)
 	}
 	// Source records an insert of id=1 'alice' (first row → rowid 1).
@@ -172,7 +172,7 @@ func TestCapture_EndsWhatIsLeftOpen(t *testing.T) {
 	ctx := context.Background()
 	errOwn := errors.New("the function's own error")
 	insert := func(ctx context.Context, s liteorm.Session) error {
-		_, err := s.ExecContext(ctx, "INSERT INTO t (v) VALUES ('captured')")
+		_, err := s.Exec(ctx, "INSERT INTO t (v) VALUES ('captured')")
 		return err
 	}
 	begin := func(ctx context.Context, s liteorm.Session) error {
@@ -209,7 +209,7 @@ func TestCapture_EndsWhatIsLeftOpen(t *testing.T) {
 			if err := insert(ctx, s); err != nil {
 				return err
 			}
-			rows, err := s.QueryContext(ctx, "SELECT v FROM t")
+			rows, err := s.Query(ctx, "SELECT v FROM t")
 			if err == nil && !rows.Next() {
 				err = errors.New("no row to hold open")
 			}
@@ -224,7 +224,7 @@ func TestCapture_EndsWhatIsLeftOpen(t *testing.T) {
 			t.Run(kind+"/"+name, func(t *testing.T) {
 				db, srv := open(t)
 				for _, q := range []string{"CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT)", "INSERT INTO t (v) VALUES ('seed')"} {
-					if _, err := db.ExecContext(ctx, q); err != nil {
+					if _, err := db.Exec(ctx, q); err != nil {
 						t.Fatal(err)
 					}
 				}
@@ -249,13 +249,13 @@ func TestCapture_EndsWhatIsLeftOpen(t *testing.T) {
 				case <-time.After(3 * time.Second):
 					t.Fatal("Capture did not return")
 				}
-				if _, err := used.ExecContext(ctx, "DELETE FROM t"); !errors.Is(err, sql.ErrConnDone) {
+				if _, err := used.Exec(ctx, "DELETE FROM t"); !errors.Is(err, sql.ErrConnDone) {
 					t.Errorf("the session after Capture: %v, want sql.ErrConnDone", err)
 				}
 				if srv != nil && srv.Capturing() != 0 {
 					t.Errorf("%d connections left capturing", srv.Capturing())
 				}
-				if _, err := db.ExecContext(ctx, "UPDATE t SET v = v"); err != nil {
+				if _, err := db.Exec(ctx, "UPDATE t SET v = v"); err != nil {
 					t.Errorf("write on the pool after Capture: %v", err)
 				}
 				if n := countRows(t, db); n != tc.rows {

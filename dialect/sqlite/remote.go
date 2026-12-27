@@ -152,8 +152,8 @@ func lostCode(ext int, msg string) int {
 
 // Errors of remoteSession.refuse.
 var (
-	errRemoteForeignKeys = unsupported.Mark(errors.New("sqlite: PRAGMA foreign_keys can't be turned off on a remote session: outside a transaction the server runs each statement on any of its connections, so the setting would miss the statements after it and stay for other clients; send it, the statements that need it and PRAGMA foreign_keys=ON as the text of one ExecContext, or as one block of a migration file"))
-	errRemoteBegin       = unsupported.Mark(errors.New("sqlite: BEGIN and SAVEPOINT can't be sent as statements of their own on a remote session: outside a transaction the server runs each statement on any of its connections, so the transaction would stay open there and take in what other clients write; use Begin or liteorm.Transaction, or send the whole transaction as the text of one ExecContext"))
+	errRemoteForeignKeys = unsupported.Mark(errors.New("sqlite: PRAGMA foreign_keys can't be turned off on a remote session: outside a transaction the server runs each statement on any of its connections, so the setting would miss the statements after it and stay for other clients; send it, the statements that need it and PRAGMA foreign_keys=ON as the text of one Exec, or as one block of a migration file"))
+	errRemoteBegin       = unsupported.Mark(errors.New("sqlite: BEGIN and SAVEPOINT can't be sent as statements of their own on a remote session: outside a transaction the server runs each statement on any of its connections, so the transaction would stay open there and take in what other clients write; use Begin or liteorm.Transaction, or send the whole transaction as the text of one Exec"))
 )
 
 // Texts that are one statement, with blanks, comments and semicolons around it.

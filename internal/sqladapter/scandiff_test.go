@@ -141,7 +141,7 @@ func TestScanAgreesWithDatabaseSQL(t *testing.T) {
 			s.rows = append(s.rows, row)
 		}
 		db := sql.OpenDB(s)
-		ours, err := NewPool(db, Config{Dialect: sqlgen.SQLite}).QueryContext(t.Context(), "SELECT")
+		ours, err := NewPool(db, Config{Dialect: sqlgen.SQLite}).Query(t.Context(), "SELECT")
 		if err != nil {
 			t.Fatal(err)
 		}

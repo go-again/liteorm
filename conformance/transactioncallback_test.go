@@ -18,7 +18,7 @@ func TestTransactionCallbackCannotEndIt(t *testing.T) {
 		t.Run(string(b.id), func(t *testing.T) {
 			setupQPItems(t, b)
 			insert := func(s liteorm.Session, id int64) error {
-				_, err := s.ExecContext(ctx, fmt.Sprintf("INSERT INTO qp_items (id, name, grp) VALUES (%d, 'n', 9)", id))
+				_, err := s.Exec(ctx, fmt.Sprintf("INSERT INTO qp_items (id, name, grp) VALUES (%d, 'n', 9)", id))
 				return err
 			}
 			for name, end := range map[string]func(tx *liteorm.BoundTx) error{
@@ -67,11 +67,11 @@ func TestTransactionValueAllBackends(t *testing.T) {
 			failed := errors.New("failed")
 			insert := func(id int, end error) func(tx *liteorm.BoundTx) (int, error) {
 				return func(tx *liteorm.BoundTx) (int, error) {
-					if _, err := tx.ExecContext(ctx, fmt.Sprintf("INSERT INTO qp_items (id, name, grp) VALUES (%d, 'n', 9)", id)); err != nil {
+					if _, err := tx.Exec(ctx, fmt.Sprintf("INSERT INTO qp_items (id, name, grp) VALUES (%d, 'n', 9)", id)); err != nil {
 						return 0, err
 					}
 					var n int
-					err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM qp_items").Scan(&n)
+					err := tx.QueryRow(ctx, "SELECT COUNT(*) FROM qp_items").Scan(&n)
 					return n, errors.Join(err, end)
 				}
 			}

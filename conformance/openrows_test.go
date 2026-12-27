@@ -109,7 +109,7 @@ func TestNestedRollbackWithOpenRows(t *testing.T) {
 				if err := orm.NewRepo[orRow](tx).Updates(ctx, &orRow{ID: 1, Note: note}); err != nil {
 					return nil, err
 				}
-				rows, err := tx.QueryContext(ctx, "SELECT id, note FROM or_row")
+				rows, err := tx.Query(ctx, "SELECT id, note FROM or_row")
 				if err == nil && !rows.Next() {
 					err = errors.New("no row")
 				}
@@ -161,7 +161,7 @@ func TestNestedRollbackWithOpenRows(t *testing.T) {
 						if err = orm.NewRepo[orRow](tx).Updates(ctx, &orRow{ID: 1, Note: "cancel"}); err != nil {
 							return err
 						}
-						if rows, err = tx.QueryContext(nested, "SELECT id, note FROM or_row"); err != nil {
+						if rows, err = tx.Query(nested, "SELECT id, note FROM or_row"); err != nil {
 							return err
 						}
 						rows.Next()

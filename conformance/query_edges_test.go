@@ -34,8 +34,8 @@ func setupQPItems(t *testing.T, b liveDB) {
 		"INSERT INTO qp_tags (id, item_id, name) VALUES (1, 1, 'x'), (2, 1, 'y'), (3, 2, 'x')",
 	)
 	t.Cleanup(func() {
-		_, _ = b.db.ExecContext(context.Background(), "DROP TABLE IF EXISTS qp_tags")
-		_, _ = b.db.ExecContext(context.Background(), "DROP TABLE IF EXISTS qp_items")
+		_, _ = b.db.Exec(context.Background(), "DROP TABLE IF EXISTS qp_tags")
+		_, _ = b.db.Exec(context.Background(), "DROP TABLE IF EXISTS qp_items")
 	})
 }
 
@@ -304,7 +304,7 @@ func TestUpsertKeepsKeyAllBackends(t *testing.T) {
 	for _, b := range liveBackends(t) {
 		t.Run(string(b.id), func(t *testing.T) {
 			dropTables(t, b.db, "qp_accts")
-			t.Cleanup(func() { _, _ = b.db.ExecContext(ctx, "DROP TABLE IF EXISTS qp_accts") })
+			t.Cleanup(func() { _, _ = b.db.Exec(ctx, "DROP TABLE IF EXISTS qp_accts") })
 			if err := orm.AutoMigrate[qpAcct](ctx, b.db); err != nil {
 				t.Fatal(err)
 			}
@@ -390,7 +390,7 @@ func TestUpsertSoftDeleteUniqueAllBackends(t *testing.T) {
 	for _, b := range liveBackends(t) {
 		t.Run(string(b.id), func(t *testing.T) {
 			dropTables(t, b.db, "qp_members")
-			t.Cleanup(func() { _, _ = b.db.ExecContext(ctx, "DROP TABLE IF EXISTS qp_members") })
+			t.Cleanup(func() { _, _ = b.db.Exec(ctx, "DROP TABLE IF EXISTS qp_members") })
 			if err := orm.AutoMigrate[qpMember](ctx, b.db); err != nil {
 				t.Fatal(err)
 			}
@@ -447,7 +447,7 @@ func TestInsertManyAtomicAllBackends(t *testing.T) {
 	for _, b := range liveBackends(t) {
 		t.Run(string(b.id), func(t *testing.T) {
 			execAll(t, b.db, "DROP TABLE IF EXISTS qp_bulk", "CREATE TABLE qp_bulk (id INTEGER NOT NULL PRIMARY KEY, name VARCHAR(20) NOT NULL)")
-			t.Cleanup(func() { _, _ = b.db.ExecContext(ctx, "DROP TABLE IF EXISTS qp_bulk") })
+			t.Cleanup(func() { _, _ = b.db.Exec(ctx, "DROP TABLE IF EXISTS qp_bulk") })
 			vs := make([]qpBulk, 1200)
 			for i := range vs {
 				vs[i] = qpBulk{ID: int64(i + 1), Name: "n"}

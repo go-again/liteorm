@@ -57,7 +57,7 @@ func IntrospectTables(ctx context.Context, sess liteorm.Session) ([]string, erro
 	if !ok {
 		return nil, unsupported.Mark(fmt.Errorf("orm: dialect %q does not support table listing", sess.Dialect().Name()))
 	}
-	rows, err := sess.QueryContext(ctx, tl.TablesQuery())
+	rows, err := sess.Query(ctx, tl.TablesQuery())
 	if err != nil {
 		return nil, err
 	}
@@ -94,7 +94,7 @@ func IntrospectColumnsFull(ctx context.Context, sess liteorm.Session, table stri
 	if !ok {
 		return IntrospectColumns(ctx, sess, table)
 	}
-	rows, err := sess.QueryContext(ctx, ci.ColumnsFullQuery(table))
+	rows, err := sess.Query(ctx, ci.ColumnsFullQuery(table))
 	if err != nil {
 		return nil, err
 	}
@@ -138,7 +138,7 @@ func IntrospectAllColumnsFull(ctx context.Context, sess liteorm.Session) (map[st
 	if !ok {
 		return nil, false, nil
 	}
-	rows, err := sess.QueryContext(ctx, ai.AllColumnsFullQuery())
+	rows, err := sess.Query(ctx, ai.AllColumnsFullQuery())
 	if err != nil {
 		return nil, false, err
 	}
@@ -197,7 +197,7 @@ func readLossyDefaults(ctx context.Context, sess liteorm.Session, table string, 
 	if len(names) == 0 {
 		return nil
 	}
-	rows, err := sess.QueryContext(ctx, r.ColumnDefaultsQuery(table, names))
+	rows, err := sess.Query(ctx, r.ColumnDefaultsQuery(table, names))
 	if err != nil {
 		return fmt.Errorf("orm: reading the defaults of %s: %w", table, err)
 	}
@@ -233,7 +233,7 @@ func IntrospectForeignKeys(ctx context.Context, sess liteorm.Session) (map[strin
 	if !ok {
 		return map[string][]ForeignKey{}, nil
 	}
-	rows, err := sess.QueryContext(ctx, fi.ForeignKeysQuery())
+	rows, err := sess.Query(ctx, fi.ForeignKeysQuery())
 	if err != nil {
 		return nil, err
 	}
@@ -267,7 +267,7 @@ func IntrospectColumns(ctx context.Context, sess liteorm.Session, table string) 
 	if !ok {
 		return nil, unsupported.Mark(fmt.Errorf("orm: dialect %q does not support introspection", sess.Dialect().Name()))
 	}
-	rows, err := sess.QueryContext(ctx, intro.ColumnsQuery(table))
+	rows, err := sess.Query(ctx, intro.ColumnsQuery(table))
 	if err != nil {
 		return nil, err
 	}
@@ -291,7 +291,7 @@ func introspectIndexNames(ctx context.Context, sess liteorm.Session, table strin
 	if !ok {
 		return nil, unsupported.Mark(fmt.Errorf("orm: dialect %q does not support index introspection", sess.Dialect().Name()))
 	}
-	rows, err := sess.QueryContext(ctx, intro.IndexesQuery(table))
+	rows, err := sess.Query(ctx, intro.IndexesQuery(table))
 	if err != nil {
 		return nil, err
 	}
@@ -364,7 +364,7 @@ func IntrospectIndexes(ctx context.Context, sess liteorm.Session, table string) 
 		}
 		return out, nil
 	}
-	rows, err := sess.QueryContext(ctx, intro.IndexDefinitionsQuery(table))
+	rows, err := sess.Query(ctx, intro.IndexDefinitionsQuery(table))
 	if err != nil {
 		return nil, err
 	}
@@ -937,7 +937,7 @@ func retypeColumnSQL(ctx context.Context, sess liteorm.Session, table string, cc
 
 // readTextRow returns the first row of query, each value as text; nil when there is none.
 func readTextRow(ctx context.Context, sess liteorm.Session, query string) ([]sql.NullString, error) {
-	rows, err := sess.QueryContext(ctx, query)
+	rows, err := sess.Query(ctx, query)
 	if err != nil {
 		return nil, err
 	}

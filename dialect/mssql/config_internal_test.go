@@ -123,7 +123,7 @@ func TestOpenConfig_Live(t *testing.T) {
 	drop := "IF SUSER_ID('" + login + "') IS NOT NULL DROP LOGIN " + login
 	password := "Aa1" + oddPassword
 	for _, stmt := range []string{drop, "CREATE LOGIN " + login + " WITH PASSWORD = N'" + strings.ReplaceAll(password, "'", "''") + "'"} {
-		if _, err := admin.ExecContext(ctx, stmt); err != nil {
+		if _, err := admin.Exec(ctx, stmt); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -138,16 +138,16 @@ func TestOpenConfig_Live(t *testing.T) {
 		t.Fatalf("login with the password %s: %v", url.QueryEscape(password), err)
 	}
 	var user, app string
-	if err := db.QueryRowContext(ctx, "SELECT SUSER_SNAME(), APP_NAME()").Scan(&user, &app); err != nil || user != login || app != cfg.AppName {
+	if err := db.QueryRow(ctx, "SELECT SUSER_SNAME(), APP_NAME()").Scan(&user, &app); err != nil || user != login || app != cfg.AppName {
 		t.Errorf("logged in as %q from %q, %v", user, app, err)
 	}
 	const id = "b0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11"
 	var text string
-	if err := db.QueryRowContext(ctx, "SELECT CAST('"+id+"' AS UNIQUEIDENTIFIER)").Scan(&text); err != nil || text != id {
+	if err := db.QueryRow(ctx, "SELECT CAST('"+id+"' AS UNIQUEIDENTIFIER)").Scan(&text); err != nil || text != id {
 		t.Errorf("an id read as a string = %q, %v; want %s", text, err, id)
 	}
 	_ = db.Close()
-	if _, err := admin.ExecContext(ctx, drop); err != nil {
+	if _, err := admin.Exec(ctx, drop); err != nil {
 		t.Errorf("drop the login: %v", err)
 	}
 }

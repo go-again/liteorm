@@ -135,7 +135,7 @@ func (a *associationCore) unlink(ctx context.Context, rows linkRows, where ...sq
 	if err != nil {
 		return 0, err
 	}
-	res, err := a.sess.ExecContext(ctx, q, args...)
+	res, err := a.sess.Exec(ctx, q, args...)
 	if err != nil {
 		return 0, err
 	}
@@ -246,7 +246,7 @@ func (a *associationCore) eachLocked(ctx context.Context, sel sqlgen.Select, fn 
 	if err != nil {
 		return err
 	}
-	rows, err := a.sess.QueryContext(ctx, q, args...)
+	rows, err := a.sess.Query(ctx, q, args...)
 	if err != nil {
 		return err
 	}

@@ -26,7 +26,7 @@ func TestTypedClausesLive(t *testing.T) {
 		`INSERT INTO people (id,name,age) VALUES (1,'Ada',12),(2,'Bo',40),(3,'Cy',70),(4,'Di',55)`,
 		`INSERT INTO orders (id,person_id,total) VALUES (1,2,150),(2,2,40),(3,4,300)`,
 	} {
-		if _, err := db.ExecContext(ctx, ddl); err != nil {
+		if _, err := db.Exec(ctx, ddl); err != nil {
 			t.Fatal(err)
 		}
 	}

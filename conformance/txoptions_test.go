@@ -29,7 +29,7 @@ func TestTxOptionsAllBackends(t *testing.T) {
 						t.Errorf("BeginTx(%q): transaction_isolation = %q", lvl, got)
 					}
 				}
-				if _, err := tx.ExecContext(ctx, "SELECT 1"); err != nil {
+				if _, err := tx.Exec(ctx, "SELECT 1"); err != nil {
 					t.Errorf("BeginTx(%q): %v", lvl, err)
 				}
 				if err := tx.Commit(ctx); err != nil {
@@ -95,7 +95,7 @@ func TestTxOptionsAllBackends(t *testing.T) {
 // showSetting reads a Postgres run-time setting inside tx.
 func showSetting(t *testing.T, tx *liteorm.BoundTx, name string) string {
 	t.Helper()
-	rows, err := tx.QueryContext(context.Background(), "SHOW "+name)
+	rows, err := tx.Query(context.Background(), "SHOW "+name)
 	if err != nil {
 		t.Fatal(err)
 	}

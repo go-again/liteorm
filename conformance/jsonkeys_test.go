@@ -38,7 +38,7 @@ func TestJSONKeysAreLiteral(t *testing.T) {
 					(1, '{"$.a.b": "v", "a.b": "v", "\"q\"": "v", "[0]": "v", "c:\\d": "v", "é": "v", "": "v", "0": "v", "in": {"$.x": "v"}}'),
 					(2, '{"a": {"b": "v"}, "q": "v", "in": {"x": "v"}, "x": "v"}'),
 					(3, '["v"]')`)
-			t.Cleanup(func() { _, _ = b.db.ExecContext(ctx, "DROP TABLE IF EXISTS keyed_docs") })
+			t.Cleanup(func() { _, _ = b.db.Exec(ctx, "DROP TABLE IF EXISTS keyed_docs") })
 			id, data := query.Col[int64]("id"), query.JSON("data")
 			for name, c := range map[string]struct {
 				path query.JSONPath

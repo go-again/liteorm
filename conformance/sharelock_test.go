@@ -32,7 +32,7 @@ func TestShareLockAllBackends(t *testing.T) {
 			execAll(t, b.db, "DROP TABLE IF EXISTS share_rows",
 				"CREATE TABLE share_rows (id INTEGER NOT NULL PRIMARY KEY, n INTEGER NOT NULL)",
 				"INSERT INTO share_rows (id, n) VALUES (1, 1), (2, 2), (3, 3)")
-			t.Cleanup(func() { _, _ = b.db.ExecContext(ctx, "DROP TABLE IF EXISTS share_rows") })
+			t.Cleanup(func() { _, _ = b.db.Exec(ctx, "DROP TABLE IF EXISTS share_rows") })
 			if feats.Has(dialect.FeatRowLockHint) {
 				sharedLocksGrantUpdateLocks(t, b.db)
 				return
@@ -128,7 +128,7 @@ func sharedLocksGrantUpdateLocks(t *testing.T, db *liteorm.DB) {
 				_ = tx.Rollback(ctx)
 				tx = begin()
 				execTx(t, tx, "SET LOCK_TIMEOUT 200")
-				_, err := tx.ExecContext(ctx, "UPDATE share_rows SET n = n + 1 WHERE id = "+strconv.FormatInt(n, 10))
+				_, err := tx.Exec(ctx, "UPDATE share_rows SET n = n + 1 WHERE id = "+strconv.FormatInt(n, 10))
 				execTx(t, tx, "SET LOCK_TIMEOUT -1")
 				_ = tx.Rollback(ctx)
 				if errors.Is(err, liteorm.ErrLockTimeout) != locked || err != nil && !locked {
@@ -148,7 +148,7 @@ func sharedLocksGrantUpdateLocks(t *testing.T, db *liteorm.DB) {
 
 func execTx(t *testing.T, tx *liteorm.BoundTx, stmt string) {
 	t.Helper()
-	if _, err := tx.ExecContext(context.Background(), stmt); err != nil {
+	if _, err := tx.Exec(context.Background(), stmt); err != nil {
 		t.Fatalf("%s: %v", stmt, err)
 	}
 }
@@ -167,7 +167,7 @@ func TestRetryAfterConcurrentUpdate(t *testing.T) {
 			execAll(t, b.db, "DROP TABLE IF EXISTS share_rows",
 				"CREATE TABLE share_rows (id INTEGER NOT NULL PRIMARY KEY, n INTEGER NOT NULL)",
 				"INSERT INTO share_rows (id, n) VALUES (1, 0)")
-			t.Cleanup(func() { _, _ = b.db.ExecContext(ctx, "DROP TABLE IF EXISTS share_rows") })
+			t.Cleanup(func() { _, _ = b.db.Exec(ctx, "DROP TABLE IF EXISTS share_rows") })
 			const increment = "UPDATE share_rows SET n = n + 1 WHERE id = 1"
 			attempts := 0
 			err := liteorm.TransactionRetry(ctx, b.db, liteorm.RetryPolicy{Max: 3}, func(tx *liteorm.BoundTx) error {
@@ -176,11 +176,11 @@ func TestRetryAfterConcurrentUpdate(t *testing.T) {
 					return err
 				}
 				if attempts == 1 {
-					if _, err := b.db.ExecContext(ctx, increment); err != nil {
+					if _, err := b.db.Exec(ctx, increment); err != nil {
 						return err
 					}
 				}
-				_, err := tx.ExecContext(ctx, increment)
+				_, err := tx.Exec(ctx, increment)
 				return err
 			})
 			if err != nil {

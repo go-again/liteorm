@@ -26,7 +26,7 @@ func TestRawWithMarkers(t *testing.T) {
 		t.Run(string(b.id), func(t *testing.T) {
 			execAll(t, b.db, "DROP TABLE IF EXISTS marked_notes",
 				"CREATE TABLE marked_notes (id INTEGER NOT NULL PRIMARY KEY, note VARCHAR(40) NOT NULL)")
-			t.Cleanup(func() { _, _ = b.db.ExecContext(ctx, "DROP TABLE IF EXISTS marked_notes") })
+			t.Cleanup(func() { _, _ = b.db.Exec(ctx, "DROP TABLE IF EXISTS marked_notes") })
 
 			res, err := query.ExecWithMarkers(ctx, b.db, "INSERT INTO marked_notes (id, note) VALUES (?, 'why?'), (?, ?) /* rows? */", 1, 2, "it's ?")
 			if err != nil || res.RowsAffected() != 2 {

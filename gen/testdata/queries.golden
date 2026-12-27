@@ -35,7 +35,7 @@ const countUsersSQL = `SELECT count(*) FROM users`
 
 func CountUsers(ctx context.Context, sess liteorm.Session) (int64, error) {
 	var zero int64
-	rows, err := sess.QueryContext(ctx, countUsersSQL)
+	rows, err := sess.Query(ctx, countUsersSQL)
 	if err != nil {
 		return zero, err
 	}
@@ -55,7 +55,7 @@ func CountUsers(ctx context.Context, sess liteorm.Session) (int64, error) {
 const namesSQL = `SELECT name FROM users WHERE a = ? AND b = ?`
 
 func Names(ctx context.Context, sess liteorm.Session, arg1 any, arg2 any) ([]string, error) {
-	rows, err := sess.QueryContext(ctx, namesSQL, arg1, arg2)
+	rows, err := sess.Query(ctx, namesSQL, arg1, arg2)
 	if err != nil {
 		return nil, err
 	}
@@ -74,14 +74,14 @@ func Names(ctx context.Context, sess liteorm.Session, arg1 any, arg2 any) ([]str
 const touchSQL = "UPDATE `users` SET n = n + 1"
 
 func Touch(ctx context.Context, sess liteorm.Session) error {
-	_, err := sess.ExecContext(ctx, touchSQL)
+	_, err := sess.Exec(ctx, touchSQL)
 	return err
 }
 
 const purgeSQL = `DELETE FROM users WHERE gone = ?`
 
 func Purge(ctx context.Context, sess liteorm.Session, arg1 any) (int64, error) {
-	res, err := sess.ExecContext(ctx, purgeSQL, arg1)
+	res, err := sess.Exec(ctx, purgeSQL, arg1)
 	if err != nil {
 		return 0, err
 	}
@@ -91,13 +91,13 @@ func Purge(ctx context.Context, sess liteorm.Session, arg1 any) (int64, error) {
 const runSQL = `DELETE FROM users`
 
 func Run(ctx context.Context, sess liteorm.Session) (liteorm.Result, error) {
-	return sess.ExecContext(ctx, runSQL)
+	return sess.Exec(ctx, runSQL)
 }
 
 const insertSQL = `INSERT INTO users (type, res) VALUES (?, ?)`
 
 func Insert(ctx context.Context, sess liteorm.Session, type_ string, res2 string) (int64, error) {
-	res, err := sess.ExecContext(ctx, insertSQL, type_, res2)
+	res, err := sess.Exec(ctx, insertSQL, type_, res2)
 	if err != nil {
 		return 0, err
 	}

@@ -134,10 +134,10 @@ func TestCommitAfterCanceledStatement(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
 			defer cancel()
 			err := liteorm.Transaction(ctx, b.db, func(tx *liteorm.BoundTx) error {
-				if _, err := tx.ExecContext(ctx, stmt); !errors.Is(err, context.DeadlineExceeded) {
+				if _, err := tx.Exec(ctx, stmt); !errors.Is(err, context.DeadlineExceeded) {
 					t.Errorf("the statement: %v", err)
 				}
-				if _, err := tx.ExecContext(ctx, "SELECT 1"); !errors.Is(err, context.DeadlineExceeded) {
+				if _, err := tx.Exec(ctx, "SELECT 1"); !errors.Is(err, context.DeadlineExceeded) {
 					t.Errorf("the next statement: %v", err)
 				}
 				if _, err := orm.NewRepo[lateCommit](tx).Count(ctx); !errors.Is(err, context.DeadlineExceeded) {

@@ -141,7 +141,7 @@ func TestGormTagsMSSQL(t *testing.T) {
 func gormTagScenarios(t *testing.T, db *liteorm.DB) {
 	ctx := context.Background()
 	for _, tbl := range gormTagTables {
-		if _, err := db.ExecContext(ctx, "DROP TABLE IF EXISTS "+tbl); err != nil {
+		if _, err := db.Exec(ctx, "DROP TABLE IF EXISTS "+tbl); err != nil {
 			t.Fatal(err)
 		}
 	}

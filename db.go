@@ -44,11 +44,11 @@ type handle struct {
 // row, since some drivers report a failed statement only there.
 func (h *handle) query(ctx context.Context, q Querier, query string, args []any) (Rows, error) {
 	if !h.active(ctx) {
-		return q.QueryContext(ctx, query, args...)
+		return q.Query(ctx, query, args...)
 	}
 	obsCtx, ev := h.begin(ctx, OpQuery, query, args)
 	stmtCtx, release := statementContext(ctx, obsCtx)
-	rows, err := q.QueryContext(stmtCtx, query, args...)
+	rows, err := q.Query(stmtCtx, query, args...)
 	failure := err
 	if err == nil && rows != nil {
 		rows = startRows(rows)
@@ -71,10 +71,10 @@ func (h *handle) query(ctx context.Context, q Querier, query string, args []any)
 // with the rows it affected, when the logger is debug-enabled.
 func (h *handle) exec(ctx context.Context, q Querier, query string, args []any) (Result, error) {
 	if !h.active(ctx) {
-		return q.ExecContext(ctx, query, args...)
+		return q.Exec(ctx, query, args...)
 	}
 	ctx, ev := h.begin(ctx, OpExec, query, args)
-	res, err := q.ExecContext(ctx, query, args...)
+	res, err := q.Exec(ctx, query, args...)
 	rows := int64(-1)
 	if res != nil {
 		rows = res.RowsAffected()
@@ -182,16 +182,16 @@ func (db *DB) Observers() []Observer { return slices.Clone(db.observers) }
 // Querier exposes the underlying backend Querier (for capability type-asserts).
 func (db *DB) Querier() Querier { return db.q }
 
-// QueryContext runs a query, invoking any registered observers around it and
+// Query runs a query, invoking any registered observers around it and
 // logging it (with timing + source location) when the logger is debug-enabled.
-func (db *DB) QueryContext(ctx context.Context, query string, args ...any) (Rows, error) {
+func (db *DB) Query(ctx context.Context, query string, args ...any) (Rows, error) {
 	return db.query(ctx, db.q, query, args)
 }
 
-// ExecContext runs a statement, invoking any registered observers around it and
+// Exec runs a statement, invoking any registered observers around it and
 // logging it (with timing, rows affected, and source location) when the logger
 // is debug-enabled.
-func (db *DB) ExecContext(ctx context.Context, query string, args ...any) (Result, error) {
+func (db *DB) Exec(ctx context.Context, query string, args ...any) (Result, error) {
 	return db.exec(ctx, db.q, query, args)
 }
 
@@ -272,15 +272,15 @@ func (t *BoundTx) Logger() *slog.Logger { return t.log }
 // started from.
 func (t *BoundTx) LogArgs() bool { return t.logArgs }
 
-// QueryContext runs a query inside the transaction, under the same observers and
+// Query runs a query inside the transaction, under the same observers and
 // logging as the DB it was started from.
-func (t *BoundTx) QueryContext(ctx context.Context, query string, args ...any) (Rows, error) {
+func (t *BoundTx) Query(ctx context.Context, query string, args ...any) (Rows, error) {
 	return t.query(ctx, t.tx, query, args)
 }
 
-// ExecContext runs a statement inside the transaction, under the same observers
+// Exec runs a statement inside the transaction, under the same observers
 // and logging as the DB it was started from.
-func (t *BoundTx) ExecContext(ctx context.Context, query string, args ...any) (Result, error) {
+func (t *BoundTx) Exec(ctx context.Context, query string, args ...any) (Result, error) {
 	return t.exec(ctx, t.tx, query, args)
 }
 

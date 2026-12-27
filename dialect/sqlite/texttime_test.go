@@ -137,7 +137,7 @@ func TestTextTime_ContextEnds(t *testing.T) {
 	defer db.Close()
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	rows, err := db.QueryContext(ctx, "SELECT 1, COALESCE('2024-01-02 03:04:05', NULL)")
+	rows, err := db.Query(ctx, "SELECT 1, COALESCE('2024-01-02 03:04:05', NULL)")
 	if err != nil {
 		t.Fatal(err)
 	}

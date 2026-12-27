@@ -35,7 +35,7 @@ func TestEmitMigrationRoundTrip(t *testing.T) {
 	defer db.Close()
 
 	// The live table is missing Gadget.Price.
-	if _, err := db.ExecContext(ctx, `CREATE TABLE gadgets (id INTEGER PRIMARY KEY, name TEXT NOT NULL)`); err != nil {
+	if _, err := db.Exec(ctx, `CREATE TABLE gadgets (id INTEGER PRIMARY KEY, name TEXT NOT NULL)`); err != nil {
 		t.Fatal(err)
 	}
 

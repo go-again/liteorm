@@ -174,7 +174,7 @@ func openGormFixture(t *testing.T) *liteorm.DB {
 	}
 	t.Cleanup(func() { _ = db.Close() })
 	for _, stmt := range gormFixtureDDL {
-		if _, err := db.ExecContext(context.Background(), stmt); err != nil {
+		if _, err := db.Exec(context.Background(), stmt); err != nil {
 			t.Fatalf("%s: %v", stmt, err)
 		}
 	}
@@ -184,7 +184,7 @@ func openGormFixture(t *testing.T) *liteorm.DB {
 // sqliteObjects returns every schema object's type, name, table and SQL.
 func sqliteObjects(t *testing.T, db *liteorm.DB) []string {
 	t.Helper()
-	rows, err := db.QueryContext(context.Background(), "SELECT type, name, tbl_name, COALESCE(sql, '') FROM sqlite_master ORDER BY name")
+	rows, err := db.Query(context.Background(), "SELECT type, name, tbl_name, COALESCE(sql, '') FROM sqlite_master ORDER BY name")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -362,7 +362,7 @@ func TestGormFixtureAdoptedUnderNewName(t *testing.T) {
 	migrateTwiceUnchanged(t, db, gfRenamedSnippet{})
 	requireEmptyDiff[gfRenamedSnippet](t, db)
 
-	rows, err := db.QueryContext(ctx, `SELECT "table" FROM pragma_foreign_key_list('ha_proxy_http_s_rules')`)
+	rows, err := db.Query(ctx, `SELECT "table" FROM pragma_foreign_key_list('ha_proxy_http_s_rules')`)
 	if err != nil {
 		t.Fatal(err)
 	}

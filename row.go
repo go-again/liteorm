@@ -6,7 +6,7 @@ import (
 	"errors"
 )
 
-// Row is the result of QueryRowContext: at most one row, with every error (the
+// Row is the result of QueryRow: at most one row, with every error (the
 // query's own included) deferred to Scan. Call Scan once: until then the row
 // holds its connection.
 type Row struct {
@@ -52,18 +52,18 @@ func (r *Row) Scan(dest ...any) error {
 // the same error.
 func (r *Row) Err() error { return r.err }
 
-// QueryRowContext runs a query that returns at most one row, under the same
-// observers and logging as QueryContext. It never returns nil: an error is
+// QueryRow runs a query that returns at most one row, under the same
+// observers and logging as Query. It never returns nil: an error is
 // deferred until Row.Scan, which returns ErrNoRows when there is no row.
 //
 //	var n int64
-//	err := db.QueryRowContext(ctx, "SELECT count(*) FROM users").Scan(&n)
-func (db *DB) QueryRowContext(ctx context.Context, query string, args ...any) *Row {
+//	err := db.QueryRow(ctx, "SELECT count(*) FROM users").Scan(&n)
+func (db *DB) QueryRow(ctx context.Context, query string, args ...any) *Row {
 	return newRow(db.query(ctx, db.q, query, args))
 }
 
-// QueryRowContext runs a query that returns at most one row inside the
-// transaction (see DB.QueryRowContext).
-func (t *BoundTx) QueryRowContext(ctx context.Context, query string, args ...any) *Row {
+// QueryRow runs a query that returns at most one row inside the
+// transaction (see DB.QueryRow).
+func (t *BoundTx) QueryRow(ctx context.Context, query string, args ...any) *Row {
 	return newRow(t.query(ctx, t.tx, query, args))
 }

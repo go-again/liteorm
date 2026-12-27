@@ -27,7 +27,7 @@ func TestIntrospectTablesAndColumnsFull(t *testing.T) {
 	if err := orm.AutoMigrate[isWidget](ctx, db); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.ExecContext(ctx, "CREATE TABLE plain (a INTEGER, b TEXT)"); err != nil {
+	if _, err := db.Exec(ctx, "CREATE TABLE plain (a INTEGER, b TEXT)"); err != nil {
 		t.Fatal(err)
 	}
 

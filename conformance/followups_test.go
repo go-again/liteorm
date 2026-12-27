@@ -41,8 +41,8 @@ func TestRepoCompositeKeyWritesAllBackends(t *testing.T) {
 		t.Run(string(b.id), func(t *testing.T) {
 			execAll(t, b.db, "DROP TABLE IF EXISTS ck_rows", "DROP TABLE IF EXISTS ck_ident", ddl[b.id])
 			t.Cleanup(func() {
-				_, _ = b.db.ExecContext(ctx, "DROP TABLE IF EXISTS ck_rows")
-				_, _ = b.db.ExecContext(ctx, "DROP TABLE IF EXISTS ck_ident")
+				_, _ = b.db.Exec(ctx, "DROP TABLE IF EXISTS ck_rows")
+				_, _ = b.db.Exec(ctx, "DROP TABLE IF EXISTS ck_ident")
 			})
 			repo := query.NewRepo[ckRow](b.db)
 			if err := repo.Insert(ctx, &ckRow{ID: 7, Code: "a", Name: "first"}); err != nil {
@@ -96,7 +96,7 @@ func TestKeyOnlyModelInsertAllBackends(t *testing.T) {
 	for _, b := range liveBackends(t) {
 		t.Run(string(b.id), func(t *testing.T) {
 			execAll(t, b.db, "DROP TABLE IF EXISTS ko_rows")
-			t.Cleanup(func() { _, _ = b.db.ExecContext(ctx, "DROP TABLE IF EXISTS ko_rows") })
+			t.Cleanup(func() { _, _ = b.db.Exec(ctx, "DROP TABLE IF EXISTS ko_rows") })
 			if err := orm.AutoMigrate[koRow](ctx, b.db); err != nil {
 				t.Fatal(err)
 			}
@@ -146,7 +146,7 @@ func TestLongTextSizesAllBackends(t *testing.T) {
 	for _, b := range liveBackends(t) {
 		t.Run(string(b.id), func(t *testing.T) {
 			execAll(t, b.db, "DROP TABLE IF EXISTS long_text_rows")
-			t.Cleanup(func() { _, _ = b.db.ExecContext(ctx, "DROP TABLE IF EXISTS long_text_rows") })
+			t.Cleanup(func() { _, _ = b.db.Exec(ctx, "DROP TABLE IF EXISTS long_text_rows") })
 			if err := orm.AutoMigrate[longTextRow](ctx, b.db); err != nil {
 				t.Fatalf("AutoMigrate: %v", err)
 			}
@@ -188,7 +188,7 @@ func TestIDBesideGormPrimaryKeyAllBackends(t *testing.T) {
 	for _, b := range liveBackends(t) {
 		t.Run(string(b.id), func(t *testing.T) {
 			execAll(t, b.db, "DROP TABLE IF EXISTS gk_items")
-			t.Cleanup(func() { _, _ = b.db.ExecContext(ctx, "DROP TABLE IF EXISTS gk_items") })
+			t.Cleanup(func() { _, _ = b.db.Exec(ctx, "DROP TABLE IF EXISTS gk_items") })
 			if err := orm.AutoMigrate[gkItem](ctx, b.db); err != nil {
 				t.Fatal(err)
 			}

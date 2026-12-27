@@ -354,7 +354,7 @@ func computedColumns(ctx context.Context, sess liteorm.Session, table string) (m
 	if !ok {
 		return nil, nil
 	}
-	rows, err := sess.QueryContext(ctx, d.ComputedColumnsQuery(table))
+	rows, err := sess.Query(ctx, d.ComputedColumnsQuery(table))
 	if err != nil {
 		return nil, err
 	}

@@ -125,7 +125,7 @@ type refusing struct {
 	sql string
 }
 
-func (r *refusing) QueryContext(_ context.Context, sql string, _ ...any) (liteorm.Rows, error) {
+func (r *refusing) Query(_ context.Context, sql string, _ ...any) (liteorm.Rows, error) {
 	r.sql = sql
 	return nil, errors.New("refused")
 }

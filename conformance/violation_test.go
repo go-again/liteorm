@@ -43,7 +43,7 @@ func vioTables(t *testing.T, db *liteorm.DB, deferrable string) {
 		"INSERT INTO vio_owners (id, a, b) VALUES (1, 1, 2)",
 		"INSERT INTO vio_items (id, owner_id, name, n) VALUES (1, 1, 'n', 1)",
 	} {
-		if _, err := db.ExecContext(t.Context(), stmt); err != nil {
+		if _, err := db.Exec(t.Context(), stmt); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -102,7 +102,7 @@ func TestViolationOf(t *testing.T) {
 			conformance.BackendMSSQL:    {Table: "vio_items", Columns: []string{"n"}},
 		}},
 		{"no value", func(ctx context.Context, sess liteorm.Session) error {
-			_, err := sess.ExecContext(ctx, "INSERT INTO vio_items (id, owner_id, name) VALUES (4, 1, 'o')")
+			_, err := sess.Exec(ctx, "INSERT INTO vio_items (id, owner_id, name) VALUES (4, 1, 'o')")
 			return err
 		}, liteorm.ErrNotNull, map[conformance.BackendID]names{
 			conformance.BackendSQLite:   {Table: "vio_items", Columns: []string{"n"}},
@@ -179,7 +179,7 @@ func TestViolationOfRestrict(t *testing.T) {
 				want.Columns = []string{"owner_id"}
 			}
 			for _, stmt := range []string{"DELETE FROM vio_owners WHERE id = 1", "UPDATE vio_owners SET id = 2 WHERE id = 1"} {
-				_, err := b.db.ExecContext(t.Context(), stmt)
+				_, err := b.db.Exec(t.Context(), stmt)
 				if got, ok := liteorm.ViolationOf(err); !ok || !errors.Is(err, liteorm.ErrForeignKey) || !reflect.DeepEqual(got, want) {
 					t.Errorf("%s: %+v, %v; want %+v (%v)", stmt, got, ok, want, err)
 				}
@@ -223,7 +223,7 @@ func TestViolationOfOddNames(t *testing.T) {
 			dropTables(t, b.db, q(table))
 			t.Cleanup(func() { dropTables(t, b.db, q(table)) })
 			exec := func(stmt string) error {
-				_, err := b.db.ExecContext(t.Context(), stmt)
+				_, err := b.db.Exec(t.Context(), stmt)
 				return err
 			}
 			for _, stmt := range []string{
@@ -279,11 +279,11 @@ func TestExclusionViolation(t *testing.T) {
 		}
 		dropTables(t, b.db, "vio_bookings")
 		t.Cleanup(func() { dropTables(t, b.db, "vio_bookings") })
-		if _, err := b.db.ExecContext(t.Context(), "CREATE TABLE vio_bookings (id INT PRIMARY KEY, during INT4RANGE, CONSTRAINT vio_free EXCLUDE USING gist (during WITH &&))"); err != nil {
+		if _, err := b.db.Exec(t.Context(), "CREATE TABLE vio_bookings (id INT PRIMARY KEY, during INT4RANGE, CONSTRAINT vio_free EXCLUDE USING gist (during WITH &&))"); err != nil {
 			t.Fatal(err)
 		}
 		book := func(id, from, to int64) error {
-			_, err := b.db.ExecContext(t.Context(), "INSERT INTO vio_bookings VALUES ($1, int4range($2, $3))", id, from, to)
+			_, err := b.db.Exec(t.Context(), "INSERT INTO vio_bookings VALUES ($1, int4range($2, $3))", id, from, to)
 			return err
 		}
 		if err := errors.Join(book(1, 1, 5), book(2, 5, 9)); err != nil {
@@ -306,21 +306,21 @@ func TestViolationOfAddedConstraint(t *testing.T) {
 		}
 		t.Run(string(b.id), func(t *testing.T) {
 			vioTables(t, b.db, "")
-			if _, err := b.db.ExecContext(t.Context(), "INSERT INTO vio_owners (id, a, b) VALUES (2, 1, 3)"); err != nil {
+			if _, err := b.db.Exec(t.Context(), "INSERT INTO vio_owners (id, a, b) VALUES (2, 1, 3)"); err != nil {
 				t.Fatal(err)
 			}
 			want := liteorm.Violation{Table: "vio_owners", Constraint: "vio_a"}
 			if b.id == conformance.BackendMariaDB {
 				want.Table = ""
 			}
-			_, err := b.db.ExecContext(t.Context(), "ALTER TABLE vio_owners ADD CONSTRAINT vio_a UNIQUE (a)")
+			_, err := b.db.Exec(t.Context(), "ALTER TABLE vio_owners ADD CONSTRAINT vio_a UNIQUE (a)")
 			if got, ok := liteorm.ViolationOf(err); !ok || !errors.Is(err, liteorm.ErrUnique) || !reflect.DeepEqual(got, want) {
 				t.Errorf("%+v, %v; want %+v (%v)", got, ok, want, err)
 			}
 			if b.id != conformance.BackendMSSQL {
 				return
 			}
-			_, err = b.db.ExecContext(t.Context(), "ALTER TABLE vio_owners ADD CONSTRAINT vio_text FOREIGN KEY (a) REFERENCES vio_items (name)")
+			_, err = b.db.Exec(t.Context(), "ALTER TABLE vio_owners ADD CONSTRAINT vio_text FOREIGN KEY (a) REFERENCES vio_items (name)")
 			if _, ok := liteorm.ViolationOf(err); ok || err == nil {
 				t.Errorf("a constraint refused for its types: %v", err)
 			}

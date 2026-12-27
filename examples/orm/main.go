@@ -341,7 +341,7 @@ func run() error {
 
 	// ---- Two-track migration: a reviewable diff for a destructive change ----
 	section("GenerateMigration (destructive change → reviewable SQL, not executed)")
-	_, _ = db.ExecContext(ctx, `ALTER TABLE posts ADD COLUMN legacy_flag TEXT`) // a column the model lacks
+	_, _ = db.Exec(ctx, `ALTER TABLE posts ADD COLUMN legacy_flag TEXT`) // a column the model lacks
 	up, _, _ := orm.GenerateMigration[Post](ctx, db)
 	for line := range strings.SplitSeq(up, "\n") {
 		fmt.Printf("  %s\n", line)

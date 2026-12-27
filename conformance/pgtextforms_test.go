@@ -44,7 +44,7 @@ func TestPostgresTextFormColumns(t *testing.T) {
 	execAll(t, db, "DROP TABLE IF EXISTS pg_bookings",
 		`CREATE TABLE pg_bookings (id BIGINT PRIMARY KEY, tags TEXT[] NOT NULL, sizes INT[], seats INT4RANGE NOT NULL,
 			length INTERVAL, host INET NOT NULL, net CIDR)`)
-	t.Cleanup(func() { _, _ = db.ExecContext(ctx, "DROP TABLE IF EXISTS pg_bookings") })
+	t.Cleanup(func() { _, _ = db.Exec(ctx, "DROP TABLE IF EXISTS pg_bookings") })
 
 	models, err := gen.FromDB(ctx, db, "pg_bookings")
 	if err != nil {
@@ -94,7 +94,7 @@ func TestPostgresTextFormColumns(t *testing.T) {
 		t.Error(err)
 	}
 	var tags, length string
-	if err := db.QueryRowContext(ctx, "UPDATE pg_bookings SET tags = $1 WHERE id = 1 RETURNING tags, length", "{z}").Scan(&tags, &length); err != nil || tags != "{z}" || length != "1 day 02:00:00" {
+	if err := db.QueryRow(ctx, "UPDATE pg_bookings SET tags = $1 WHERE id = 1 RETURNING tags, length", "{z}").Scan(&tags, &length); err != nil || tags != "{z}" || length != "1 day 02:00:00" {
 		t.Errorf("QueryRow of a RETURNING = %q, %q, %v", tags, length, err)
 	}
 
@@ -105,7 +105,7 @@ func TestPostgresTextFormColumns(t *testing.T) {
 		host    netip.Addr
 		network netip.Prefix
 	)
-	if err := db.QueryRowContext(ctx, "SELECT tags, sizes, length - INTERVAL '1 day', host, net FROM pg_bookings WHERE id = 3").Scan(&tagList, &sizes, &lasts, &host, &network); err != nil {
+	if err := db.QueryRow(ctx, "SELECT tags, sizes, length - INTERVAL '1 day', host, net FROM pg_bookings WHERE id = 3").Scan(&tagList, &sizes, &lasts, &host, &network); err != nil {
 		t.Fatalf("typed destinations: %v", err)
 	}
 	if !slices.Equal(tagList, []string{"a", "b c"}) || !slices.Equal(sizes, []int64{1, 2}) || lasts != 2*time.Hour || host.String() != "10.0.0.1" || network.String() != "10.0.0.0/8" {
@@ -137,7 +137,7 @@ func TestPostgresTextFormOtherTypes(t *testing.T) {
 	db := backends[i].db
 	execAll(t, db, "DROP TABLE IF EXISTS pg_shapes",
 		`CREATE TABLE pg_shapes (id BIGINT PRIMARY KEY, spot POINT NOT NULL, area BOX, ring CIRCLE, flags VARBIT NOT NULL, words TSVECTOR)`)
-	t.Cleanup(func() { _, _ = db.ExecContext(ctx, "DROP TABLE IF EXISTS pg_shapes") })
+	t.Cleanup(func() { _, _ = db.Exec(ctx, "DROP TABLE IF EXISTS pg_shapes") })
 
 	models, err := gen.FromDB(ctx, db, "pg_shapes")
 	if err != nil {

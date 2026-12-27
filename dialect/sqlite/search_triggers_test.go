@@ -40,12 +40,12 @@ func TestSearchTriggers_AutoSyncOnRawWrites(t *testing.T) {
 	}
 
 	exec := func(q string, args ...any) {
-		if _, err := db.ExecContext(ctx, q, args...); err != nil {
+		if _, err := db.Exec(ctx, q, args...); err != nil {
 			t.Fatalf("exec %q: %v", q, err)
 		}
 	}
 	scalarIDs := func(q string, args ...any) []int64 {
-		rows, err := db.QueryContext(ctx, q, args...)
+		rows, err := db.Query(ctx, q, args...)
 		if err != nil {
 			t.Fatalf("query %q: %v", q, err)
 		}

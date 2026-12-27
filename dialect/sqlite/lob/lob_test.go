@@ -35,7 +35,7 @@ func openDB(t *testing.T) *liteorm.DB {
 
 func scalarInt(t *testing.T, db *liteorm.DB, q string) int64 {
 	t.Helper()
-	rows, err := db.QueryContext(context.Background(), q)
+	rows, err := db.Query(context.Background(), q)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -236,7 +236,7 @@ func insertChunks(ctx context.Context, sess liteorm.Session, ins sqlgen.Insert, 
 		if err != nil {
 			return err
 		}
-		if _, err := sess.ExecContext(ctx, q, args...); err != nil {
+		if _, err := sess.Exec(ctx, q, args...); err != nil {
 			return err
 		}
 	}

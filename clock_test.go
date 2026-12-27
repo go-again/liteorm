@@ -52,7 +52,7 @@ func TestClockIsNotForTiming(t *testing.T) {
 	var start time.Time
 	db := New(&recConn{}, sqlgen.SQLite, WithClock(func() time.Time { return time.Time{} }),
 		WithObserver(startObserver{&start}))
-	if _, err := db.ExecContext(context.Background(), "x"); err != nil {
+	if _, err := db.Exec(context.Background(), "x"); err != nil {
 		t.Fatal(err)
 	}
 	if time.Since(start).Abs() > time.Minute {

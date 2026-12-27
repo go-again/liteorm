@@ -42,7 +42,7 @@ func setup(t *testing.T) (context.Context, *liteorm.DB, *search.Vector, *search.
 	}
 	t.Cleanup(func() { db.Close() })
 
-	if _, err := db.ExecContext(ctx, `CREATE TABLE docs (id INTEGER PRIMARY KEY, title TEXT NOT NULL)`); err != nil {
+	if _, err := db.Exec(ctx, `CREATE TABLE docs (id INTEGER PRIMARY KEY, title TEXT NOT NULL)`); err != nil {
 		t.Fatal(err)
 	}
 	vidx, err := search.NewVector(ctx, db, "doc_vecs", 3, search.Cosine)
@@ -54,7 +54,7 @@ func setup(t *testing.T) (context.Context, *liteorm.DB, *search.Vector, *search.
 		t.Fatal(err)
 	}
 	for _, d := range corpus {
-		if _, err := db.ExecContext(ctx, `INSERT INTO docs (id, title) VALUES (?, ?)`, d.id, d.title); err != nil {
+		if _, err := db.Exec(ctx, `INSERT INTO docs (id, title) VALUES (?, ?)`, d.id, d.title); err != nil {
 			t.Fatal(err)
 		}
 		if err := vidx.Add(ctx, d.id, d.emb); err != nil {

@@ -33,7 +33,7 @@ func TestFullTextNoMigrateColumn(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	if _, err := db.ExecContext(ctx, `CREATE TABLE nm_notes (id INTEGER PRIMARY KEY, title TEXT NOT NULL DEFAULT '', body TEXT NOT NULL DEFAULT '')`); err != nil {
+	if _, err := db.Exec(ctx, `CREATE TABLE nm_notes (id INTEGER PRIMARY KEY, title TEXT NOT NULL DEFAULT '', body TEXT NOT NULL DEFAULT '')`); err != nil {
 		t.Fatal(err)
 	}
 	if err := orm.AutoMigrate[nmNote](ctx, db); err != nil {

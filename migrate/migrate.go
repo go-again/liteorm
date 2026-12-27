@@ -309,7 +309,7 @@ func (m *Migrator) Version(ctx context.Context) (uint64, bool, error) {
 // readLedger reads the ledger row through sess, with the dirty flag as the
 // driver returned it (see toBool). found is false when the table holds no row.
 func (m *Migrator) readLedger(ctx context.Context, sess liteorm.Session) (version uint64, dirty any, found bool, err error) {
-	rows, err := sess.QueryContext(ctx, "SELECT "+ledgerVersion+", "+ledgerDirty+" FROM "+m.qi(m.table))
+	rows, err := sess.Query(ctx, "SELECT "+ledgerVersion+", "+ledgerDirty+" FROM "+m.qi(m.table))
 	if err != nil {
 		return 0, nil, false, err
 	}
@@ -535,7 +535,7 @@ func (m *Migrator) runStep(ctx context.Context, from, to uint64, body string, no
 			return errSkipStep
 		}
 		for _, stmt := range splitStatements(body, m.syntax()) {
-			if _, err := tx.ExecContext(ctx, stmt); err != nil {
+			if _, err := tx.Exec(ctx, stmt); err != nil {
 				return err
 			}
 		}
@@ -831,7 +831,7 @@ func (m *Migrator) runDirect(ctx context.Context, from, to uint64, body string) 
 			return err
 		}
 		for _, stmt := range splitStatements(body, m.syntax()) {
-			if _, err := sess.ExecContext(ctx, stmt); err != nil {
+			if _, err := sess.Exec(ctx, stmt); err != nil {
 				return err // leaves the ledger dirty
 			}
 		}
@@ -866,7 +866,7 @@ func (m *Migrator) markDirty(ctx context.Context, sess liteorm.Session) (bool, e
 	if err != nil {
 		return false, err
 	}
-	res, err := sess.ExecContext(ctx, q, args...)
+	res, err := sess.Exec(ctx, q, args...)
 	if err != nil {
 		return false, err
 	}
@@ -885,7 +885,7 @@ func (m *Migrator) setVersion(ctx context.Context, sess liteorm.Session, version
 	if err != nil {
 		return err
 	}
-	_, err = sess.ExecContext(ctx, q, args...)
+	_, err = sess.Exec(ctx, q, args...)
 	return err
 }
 
@@ -932,7 +932,7 @@ func (m *Migrator) createLedger(ctx context.Context, sess liteorm.Session, creat
 		// concurrent runners then queue here and the seed below sees the row a
 		// predecessor committed.
 		if l, ok := d.(dialect.TableLocker); ok {
-			if _, err := sess.ExecContext(ctx, l.LockTableSQL(m.table, dialect.LockBlockWriters)); err != nil {
+			if _, err := sess.Exec(ctx, l.LockTableSQL(m.table, dialect.LockBlockWriters)); err != nil {
 				return err
 			}
 		}
@@ -945,7 +945,7 @@ func (m *Migrator) createLedger(ctx context.Context, sess liteorm.Session, creat
 			ddl += "IF NOT EXISTS "
 		}
 		ddl += m.qi(m.table) + " (" + ledgerVersion + " " + versionType + " NOT NULL, " + ledgerDirty + " " + boolType + " NOT NULL)"
-		if _, err := sess.ExecContext(ctx, ddl); err != nil {
+		if _, err := sess.Exec(ctx, ddl); err != nil {
 			return err
 		}
 	}
@@ -956,7 +956,7 @@ func (m *Migrator) createLedger(ctx context.Context, sess liteorm.Session, creat
 	seed = append(seed, ", "...)
 	seed = d.AppendPlaceholder(seed, 2)
 	seed = append(seed, " FROM (SELECT 1 AS one) seed WHERE NOT EXISTS (SELECT 1 FROM "+m.qi(m.table)+")"...)
-	_, err := sess.ExecContext(ctx, string(seed), int64(0), false)
+	_, err := sess.Exec(ctx, string(seed), int64(0), false)
 	return err
 }
 

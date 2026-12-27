@@ -137,7 +137,7 @@ Tag translation (a sample):
 | `Preload` on a `query.Select` (joins, locks) or for a row read before | `orm.NewPreloader[X](tx).With("A").With("B.C").LoadOne(ctx, &x)`, or `.Load(ctx, xs)` for a slice. No helper that puts one row in a slice. |
 | `Unscoped().Preload("A")` includes deleted `A`s | `repo.IncludeDeleted()` reaches the rows of `X` only: `Preload("A", orm.LoadIncludeDeleted())`. |
 | `Preload("A.B", func(db) { return db.Order(…).Where(…) })` | `Preload("A.B", orm.LoadOrderBy("rank"), orm.LoadWhere("…", v))`: the options apply to the last level, so an order of `A` is a `Preload("A", …)` of its own. Works for many-to-many too. |
-| `db.Raw("… ?", v)`, `db.Exec("… ?", v)` | `query.RawWithMarkers[T]`, `query.ExecWithMarkers`. `query.Raw` and `db.ExecContext` take native placeholders, so a `?` that works on SQLite and MySQL fails on Postgres and SQL Server. |
+| `db.Raw("… ?", v)`, `db.Exec("… ?", v)` | `query.RawWithMarkers[T]`, `query.ExecWithMarkers`. `query.Raw` and `db.Exec` take native placeholders, so a `?` that works on SQLite and MySQL fails on Postgres and SQL Server. |
 | `Where("a = @n OR b = @n", sql.Named("n", v))`, or a map or struct for `@n` | No named arguments: one `?` for each, `Where("a = ? OR b = ?", v, v)`. |
 | `Limit(-1)`, `Offset(-1)` | An error; don't call it. `Limit(0)` returns no rows. |
 | `Where("tenant = ?", t).Save(&x)` / `.Updates(&x)` / `.Delete(&x)` on a struct with its key | The same on a view, `repo.Where("tenant = ?", t).Save(ctx, &x)`: the condition joins the key and no match is `ErrNoRows` (test for it instead of `RowsAffected == 0`). gorm's `Save` falls back to an upsert without the condition and overwrites the row after all; LiteORM's doesn't. An `Order` or `Limit` on such a view is an error. |

@@ -73,7 +73,7 @@ func TestPostgresStringLiteralSetting(t *testing.T) {
 		} {
 			t.Run(setting+"/"+path, func(t *testing.T) {
 				var got string
-				if err := db.QueryRowContext(ctx, "SHOW standard_conforming_strings").Scan(&got); err != nil || got != setting {
+				if err := db.QueryRow(ctx, "SHOW standard_conforming_strings").Scan(&got); err != nil || got != setting {
 					t.Fatalf("standard_conforming_strings = %q, %v; want %s", got, err, setting)
 				}
 				dropTables(t, db, `"slp\item"`)

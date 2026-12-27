@@ -41,7 +41,7 @@ func TestCreateIfAbsentAndTheSearchIndex(t *testing.T) {
 	}
 	entries := func() []int64 {
 		t.Helper()
-		rows, err := db.QueryContext(ctx, `SELECT rowid FROM "`+specs[0].Name+`" ORDER BY rowid`)
+		rows, err := db.Query(ctx, `SELECT rowid FROM "`+specs[0].Name+`" ORDER BY rowid`)
 		if err != nil {
 			t.Fatal(err)
 		}

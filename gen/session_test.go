@@ -28,7 +28,7 @@ type catalogSession struct {
 func (s *catalogSession) Dialect() dialect.Dialect { return sqlgen.SQLite }
 func (s *catalogSession) Logger() *slog.Logger     { return slog.New(slog.DiscardHandler) }
 
-func (s *catalogSession) QueryContext(_ context.Context, query string, _ ...any) (liteorm.Rows, error) {
+func (s *catalogSession) Query(_ context.Context, query string, _ ...any) (liteorm.Rows, error) {
 	intro := sqlgen.SQLite.(dialect.Introspector)
 	for table, cols := range s.tables {
 		if query == intro.ColumnsQuery(table) {
@@ -38,7 +38,7 @@ func (s *catalogSession) QueryContext(_ context.Context, query string, _ ...any)
 	return &pairRows{}, nil
 }
 
-func (s *catalogSession) ExecContext(_ context.Context, query string, _ ...any) (liteorm.Result, error) {
+func (s *catalogSession) Exec(_ context.Context, query string, _ ...any) (liteorm.Result, error) {
 	s.execs = append(s.execs, query)
 	return nil, nil
 }

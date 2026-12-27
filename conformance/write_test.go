@@ -26,7 +26,7 @@ func TestWriteBuildersLive(t *testing.T) {
 		`INSERT INTO people (id,name,age) VALUES (1,'Ada',12),(2,'Bo',40),(3,'Cy',70),(4,'Di',55)`,
 		`INSERT INTO adjustments (person_id,delta) VALUES (2,10),(4,-5)`,
 	} {
-		if _, err := db.ExecContext(ctx, ddl); err != nil {
+		if _, err := db.Exec(ctx, ddl); err != nil {
 			t.Fatal(err)
 		}
 	}

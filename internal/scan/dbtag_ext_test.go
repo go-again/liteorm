@@ -44,12 +44,12 @@ func TestUnknownDBTagOptionIsAModelError(t *testing.T) {
 // noSession counts the statements it is handed and fails each one.
 type noSession struct{ calls int }
 
-func (s *noSession) QueryContext(context.Context, string, ...any) (liteorm.Rows, error) {
+func (s *noSession) Query(context.Context, string, ...any) (liteorm.Rows, error) {
 	s.calls++
 	return nil, errors.New("noSession: no database")
 }
 
-func (s *noSession) ExecContext(context.Context, string, ...any) (liteorm.Result, error) {
+func (s *noSession) Exec(context.Context, string, ...any) (liteorm.Result, error) {
 	s.calls++
 	return nil, errors.New("noSession: no database")
 }

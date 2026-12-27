@@ -39,11 +39,11 @@ type pinnedConn struct {
 	scope *pinned.Scope
 }
 
-func (c *pinnedConn) QueryContext(ctx context.Context, query string, args ...any) (liteorm.Rows, error) {
+func (c *pinnedConn) Query(ctx context.Context, query string, args ...any) (liteorm.Rows, error) {
 	if c.scope.Check() != nil {
 		return nil, errPinReleased
 	}
-	rows, err := c.Conn.QueryContext(ctx, query, args...)
+	rows, err := c.Conn.Query(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -53,11 +53,11 @@ func (c *pinnedConn) QueryContext(ctx context.Context, query string, args ...any
 	return rows, nil
 }
 
-func (c *pinnedConn) ExecContext(ctx context.Context, query string, args ...any) (liteorm.Result, error) {
+func (c *pinnedConn) Exec(ctx context.Context, query string, args ...any) (liteorm.Result, error) {
 	if c.scope.Check() != nil {
 		return nil, errPinReleased
 	}
-	return c.Conn.ExecContext(ctx, query, args...)
+	return c.Conn.Exec(ctx, query, args...)
 }
 
 func (c *pinnedConn) Ping(ctx context.Context) error {

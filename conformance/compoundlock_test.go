@@ -25,7 +25,7 @@ func TestCompoundRowLockAllBackends(t *testing.T) {
 			execAll(t, b.db, "DROP TABLE IF EXISTS compound_lock_rows",
 				"CREATE TABLE compound_lock_rows (id INTEGER NOT NULL PRIMARY KEY, grp INTEGER NOT NULL)",
 				"INSERT INTO compound_lock_rows (id, grp) VALUES (1, 1), (2, 2), (3, 3)")
-			t.Cleanup(func() { _, _ = b.db.ExecContext(ctx, "DROP TABLE IF EXISTS compound_lock_rows") })
+			t.Cleanup(func() { _, _ = b.db.Exec(ctx, "DROP TABLE IF EXISTS compound_lock_rows") })
 			id := query.Col[int64]("id")
 			row := func(sess liteorm.Session, n int64) *query.SelectBuilder[compoundLockRow] {
 				return query.Select[compoundLockRow](sess).Filter(id.Eq(n))

@@ -95,7 +95,7 @@ func openIndexDB(t *testing.T) *liteorm.DB {
 func execAll(t *testing.T, db *liteorm.DB, stmts ...string) {
 	t.Helper()
 	for _, s := range stmts {
-		if _, err := db.ExecContext(context.Background(), s); err != nil {
+		if _, err := db.Exec(context.Background(), s); err != nil {
 			t.Fatalf("%s: %v", s, err)
 		}
 	}
@@ -105,7 +105,7 @@ func execAll(t *testing.T, db *liteorm.DB, stmts ...string) {
 // keyed by name, with its stored CREATE statement ("" for an autoindex).
 func indexSQLs(t *testing.T, db *liteorm.DB, table string) map[string]string {
 	t.Helper()
-	rows, err := db.QueryContext(context.Background(), "SELECT name, COALESCE(sql, '') FROM sqlite_master WHERE type = 'index' AND tbl_name = ?", table)
+	rows, err := db.Query(context.Background(), "SELECT name, COALESCE(sql, '') FROM sqlite_master WHERE type = 'index' AND tbl_name = ?", table)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -789,11 +789,11 @@ func TestIndexSyncNeverCreatesOverLiveName(t *testing.T) {
 // whether a step reads foreign keys.
 type noForeignKeysSession struct{ liteorm.Session }
 
-func (s noForeignKeysSession) QueryContext(ctx context.Context, query string, args ...any) (liteorm.Rows, error) {
+func (s noForeignKeysSession) Query(ctx context.Context, query string, args ...any) (liteorm.Rows, error) {
 	if strings.Contains(query, "foreign_key_list") {
 		return nil, errors.New("foreign-key query refused")
 	}
-	return s.Session.QueryContext(ctx, query, args...)
+	return s.Session.Query(ctx, query, args...)
 }
 
 // AutoMigrate never reads foreign keys, even next to a live index no model

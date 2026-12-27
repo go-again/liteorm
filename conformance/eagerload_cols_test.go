@@ -173,7 +173,7 @@ func eagerLoadColumnScenarios(t *testing.T, db *liteorm.DB, log *selectLog) {
 		t.Fatalf("automigrate: %v", err)
 	}
 	for _, tbl := range elcTargets {
-		if _, err := db.ExecContext(ctx, "ALTER TABLE "+tbl+" ADD extra INTEGER"); err != nil {
+		if _, err := db.Exec(ctx, "ALTER TABLE "+tbl+" ADD extra INTEGER"); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -192,7 +192,7 @@ func eagerLoadColumnScenarios(t *testing.T, db *liteorm.DB, log *selectLog) {
 		t.Fatal(err)
 	}
 	for _, tbl := range elcTargets {
-		if _, err := db.ExecContext(ctx, "UPDATE "+tbl+" SET extra = 1"); err != nil {
+		if _, err := db.Exec(ctx, "UPDATE "+tbl+" SET extra = 1"); err != nil {
 			t.Fatal(err)
 		}
 	}

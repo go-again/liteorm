@@ -55,11 +55,11 @@ func (b Backend) setup(t *testing.T) *liteorm.DB {
 	t.Cleanup(func() { _ = db.Close() })
 	ctx := context.Background()
 	if b.Reset != "" {
-		if _, err := db.ExecContext(ctx, b.Reset); err != nil {
+		if _, err := db.Exec(ctx, b.Reset); err != nil {
 			t.Fatalf("reset: %v", err)
 		}
 	}
-	if _, err := db.ExecContext(ctx, b.Schema); err != nil {
+	if _, err := db.Exec(ctx, b.Schema); err != nil {
 		t.Fatalf("schema: %v", err)
 	}
 	return db
@@ -98,7 +98,7 @@ func codecRoundTrip(t *testing.T, b Backend) {
 		t.Fatalf("open: %v", err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	if _, err := db.ExecContext(ctx, "DROP TABLE IF EXISTS cf_docs"); err != nil {
+	if _, err := db.Exec(ctx, "DROP TABLE IF EXISTS cf_docs"); err != nil {
 		t.Fatal(err)
 	}
 	if err := orm.AutoMigrate[cfDoc](ctx, db); err != nil {
@@ -166,7 +166,7 @@ func migrateRunner(t *testing.T, b Backend) {
 	}
 	t.Cleanup(func() { _ = db.Close() })
 	for _, tbl := range []string{"migdemo", "schema_migrations"} {
-		if _, err := db.ExecContext(ctx, "DROP TABLE IF EXISTS "+tbl); err != nil {
+		if _, err := db.Exec(ctx, "DROP TABLE IF EXISTS "+tbl); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -340,7 +340,7 @@ func newMigFixture(t *testing.T, b Backend) *migFixture {
 	t.Cleanup(func() { _ = db.Close() })
 	drop := func() {
 		for _, tbl := range []string{"cf_mig_base", "cf_mig_partial", "cf_mig_down", migLedger} {
-			if _, err := db.ExecContext(ctx, "DROP TABLE IF EXISTS "+tbl); err != nil {
+			if _, err := db.Exec(ctx, "DROP TABLE IF EXISTS "+tbl); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -387,7 +387,7 @@ func migrateIrreversibleDown(t *testing.T, b Backend) {
 	const ledger = "cf_irr_ledger"
 	drop := func(t *testing.T) {
 		for _, tbl := range []string{"cf_irr_a", "cf_irr_b", ledger} {
-			if _, err := db.ExecContext(ctx, "DROP TABLE IF EXISTS "+tbl); err != nil {
+			if _, err := db.Exec(ctx, "DROP TABLE IF EXISTS "+tbl); err != nil {
 				t.Fatal(err)
 			}
 		}

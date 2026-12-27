@@ -41,11 +41,11 @@ func TestCapture_InheritsObservers(t *testing.T) {
 	const insert = `INSERT INTO users (name) VALUES ('observed')`
 	run := func(t *testing.T, db *liteorm.DB, rec *sqlRecorder) {
 		t.Helper()
-		if _, err := db.ExecContext(ctx, `CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT NOT NULL)`); err != nil {
+		if _, err := db.Exec(ctx, `CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT NOT NULL)`); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := changeset.Capture(ctx, db, nil, func(ctx context.Context, s liteorm.Session) error {
-			_, err := s.ExecContext(ctx, insert)
+			_, err := s.Exec(ctx, insert)
 			return err
 		}); err != nil {
 			t.Fatal(err)

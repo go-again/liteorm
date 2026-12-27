@@ -88,17 +88,17 @@ func TestUpsertAfterDeadlock(t *testing.T) {
 				// The other transaction has changed more, or has the higher priority, or
 				// begins to wait later, so that the database ends the upsert.
 				if b.id == conformance.BackendMSSQL {
-					if _, err := other.ExecContext(ctx, "SET DEADLOCK_PRIORITY HIGH"); err != nil {
+					if _, err := other.Exec(ctx, "SET DEADLOCK_PRIORITY HIGH"); err != nil {
 						t.Fatal(err)
 					}
 				}
-				if _, err := other.ExecContext(ctx, "UPDATE udl_totals SET n = n + 100"); err != nil {
+				if _, err := other.Exec(ctx, "UPDATE udl_totals SET n = n + 100"); err != nil {
 					t.Fatal(err)
 				}
 				v, done := &udlRow{Name: "a", Hits: 5, UpdatedAt: time.Now().UTC().Truncate(time.Second)}, make(chan error, 1)
 				go func() { done <- upsert(v) }()
 				time.Sleep(400 * time.Millisecond) // until it waits
-				if _, err := other.ExecContext(ctx, "UPDATE udl_rows SET hits = hits + 1000 WHERE name = 'a'"); err != nil {
+				if _, err := other.Exec(ctx, "UPDATE udl_rows SET hits = hits + 1000 WHERE name = 'a'"); err != nil {
 					t.Errorf("the other transaction: %v", err)
 				}
 				if err := other.Commit(ctx); err != nil {

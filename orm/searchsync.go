@@ -222,7 +222,7 @@ func modelField(mv reflect.Value, name string) reflect.Value {
 
 func execSearchStmts(ctx context.Context, sess liteorm.Session, stmts []dialect.SearchStmt) error {
 	for _, st := range stmts {
-		if _, err := sess.ExecContext(ctx, st.SQL, st.Args...); err != nil {
+		if _, err := sess.Exec(ctx, st.SQL, st.Args...); err != nil {
 			return err
 		}
 	}

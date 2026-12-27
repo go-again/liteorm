@@ -39,7 +39,7 @@ func GetAuthor(ctx context.Context, sess liteorm.Session, id int64) (GetAuthorRo
 const namesSQL = `SELECT name FROM authors WHERE born > $1 AND x = $2`
 
 func Names(ctx context.Context, sess liteorm.Session, bornAt time.Time, arg2 any) ([]string, error) {
-	rows, err := sess.QueryContext(ctx, namesSQL, bornAt, arg2)
+	rows, err := sess.Query(ctx, namesSQL, bornAt, arg2)
 	if err != nil {
 		return nil, err
 	}
@@ -58,21 +58,21 @@ func Names(ctx context.Context, sess liteorm.Session, bornAt time.Time, arg2 any
 const nothingSQL = `SELECT`
 
 func Nothing(ctx context.Context, sess liteorm.Session) error {
-	_, err := sess.ExecContext(ctx, nothingSQL)
+	_, err := sess.Exec(ctx, nothingSQL)
 	return err
 }
 
 const delSQL = "DELETE FROM `authors`"
 
 func Del(ctx context.Context, sess liteorm.Session) error {
-	_, err := sess.ExecContext(ctx, delSQL)
+	_, err := sess.Exec(ctx, delSQL)
 	return err
 }
 
 const delRowsSQL = `DELETE FROM authors`
 
 func DelRows(ctx context.Context, sess liteorm.Session) (int64, error) {
-	res, err := sess.ExecContext(ctx, delRowsSQL)
+	res, err := sess.Exec(ctx, delRowsSQL)
 	if err != nil {
 		return 0, err
 	}
@@ -82,13 +82,13 @@ func DelRows(ctx context.Context, sess liteorm.Session) (int64, error) {
 const delResultSQL = `DELETE FROM authors`
 
 func DelResult(ctx context.Context, sess liteorm.Session) (liteorm.Result, error) {
-	return sess.ExecContext(ctx, delResultSQL)
+	return sess.Exec(ctx, delResultSQL)
 }
 
 const addSQL = `INSERT INTO authors (name) VALUES (?)`
 
 func Add(ctx context.Context, sess liteorm.Session, name string) (int64, error) {
-	res, err := sess.ExecContext(ctx, addSQL, name)
+	res, err := sess.Exec(ctx, addSQL, name)
 	if err != nil {
 		return 0, err
 	}

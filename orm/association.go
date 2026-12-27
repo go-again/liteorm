@@ -389,7 +389,7 @@ func (a *associationCore) link(ctx context.Context, op string, targets []reflect
 			if err != nil {
 				return err
 			}
-			if _, err := sess.ExecContext(ctx, q, args...); err != nil {
+			if _, err := sess.Exec(ctx, q, args...); err != nil {
 				return err
 			}
 		}
@@ -469,7 +469,7 @@ func (a *associationCore) delete(ctx context.Context, targets []reflect.Value) e
 			if err != nil {
 				return err
 			}
-			res, err := sess.ExecContext(ctx, q, qargs...)
+			res, err := sess.Exec(ctx, q, qargs...)
 			if err != nil {
 				return err
 			}
@@ -525,7 +525,7 @@ func (a *associationCore) linksOf(ctx context.Context, sess liteorm.Session, pks
 		if err != nil {
 			return nil, err
 		}
-		rows, err := sess.QueryContext(ctx, q, args...)
+		rows, err := sess.Query(ctx, q, args...)
 		if err != nil {
 			return nil, err
 		}
@@ -586,7 +586,7 @@ func (a *associationCore) count(ctx context.Context) (int64, error) {
 		if err != nil {
 			return 0, err
 		}
-		rows, err := a.sess.QueryContext(ctx, q, args...)
+		rows, err := a.sess.Query(ctx, q, args...)
 		if err != nil {
 			return 0, err
 		}

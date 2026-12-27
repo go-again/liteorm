@@ -501,7 +501,7 @@ func (g *graphInsert) countRows(ctx context.Context, l *graphLink, keys []any) (
 	if err != nil {
 		return 0, err
 	}
-	rows, err := g.sess.QueryContext(ctx, q, args...)
+	rows, err := g.sess.Query(ctx, q, args...)
 	if err != nil {
 		return 0, err
 	}

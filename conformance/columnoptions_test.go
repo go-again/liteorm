@@ -63,7 +63,7 @@ func TestSliceOfScannersAllBackends(t *testing.T) {
 			}
 			dropTables(t, db, "null_names", "null_counts")
 			t.Cleanup(func() { dropTables(t, db, "null_names", "null_counts") })
-			if _, err := db.ExecContext(ctx, "CREATE TABLE null_names (id bigserial PRIMARY KEY, names text[])"); err != nil {
+			if _, err := db.Exec(ctx, "CREATE TABLE null_names (id bigserial PRIMARY KEY, names text[])"); err != nil {
 				t.Fatal(err)
 			}
 			names := nullNames{Names: []sql.NullString{{String: "a", Valid: true}, {}}}

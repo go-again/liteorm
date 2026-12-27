@@ -34,7 +34,7 @@ func seedExplain(t *testing.T) (context.Context, *liteorm.DB) {
 		`CREATE INDEX users_city ON users(city)`,
 		`INSERT INTO users(city, age) VALUES ('paris', 20), ('london', 25), ('paris', 30)`,
 	} {
-		if _, err := db.ExecContext(ctx, s); err != nil {
+		if _, err := db.Exec(ctx, s); err != nil {
 			t.Fatal(err)
 		}
 	}

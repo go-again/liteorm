@@ -25,10 +25,10 @@ func (tuser) TableName() string { return "users" }
 // mockSession provides a dialect (for SQL building) and no-op execution.
 type mockSession struct{ d dialect.Dialect }
 
-func (m mockSession) QueryContext(context.Context, string, ...any) (liteorm.Rows, error) {
+func (m mockSession) Query(context.Context, string, ...any) (liteorm.Rows, error) {
 	return nil, nil
 }
-func (m mockSession) ExecContext(context.Context, string, ...any) (liteorm.Result, error) {
+func (m mockSession) Exec(context.Context, string, ...any) (liteorm.Result, error) {
 	return nil, nil
 }
 func (m mockSession) Dialect() dialect.Dialect { return m.d }

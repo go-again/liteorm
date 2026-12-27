@@ -44,7 +44,7 @@ func TestObserverCancelKeepsRowsAllBackends(t *testing.T) {
 			if err := orm.AutoMigrate[wideRow](ctx, b.db); err != nil {
 				t.Fatal(err)
 			}
-			t.Cleanup(func() { _, _ = b.db.ExecContext(ctx, "DROP TABLE IF EXISTS wide_rows") })
+			t.Cleanup(func() { _, _ = b.db.Exec(ctx, "DROP TABLE IF EXISTS wide_rows") })
 			batch := make([]wideRow, rows)
 			for i := range batch {
 				batch[i] = wideRow{Pad: strings.Repeat("0123456789", 20)}

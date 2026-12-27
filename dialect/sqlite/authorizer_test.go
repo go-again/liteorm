@@ -31,7 +31,7 @@ func TestAuthorizerDenial(t *testing.T) {
 		return gosqlite.SQLITE_OK
 	})
 	defer conn.RegisterAuthorizer(nil)
-	_, err = bound.ExecContext(t.Context(), "CREATE TABLE denied (id INTEGER)")
+	_, err = bound.Exec(t.Context(), "CREATE TABLE denied (id INTEGER)")
 	if !errors.Is(err, liteorm.ErrPermission) || liteorm.IsRetryable(err) {
 		t.Errorf("a denied statement = %v, want ErrPermission, not retryable", err)
 	}

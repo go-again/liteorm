@@ -72,10 +72,10 @@ func TestSliceFieldOnNativeArrays(t *testing.T) {
 		}
 		t.Run(string(b.id), func(t *testing.T) {
 			db := b.db
-			if _, err := db.ExecContext(ctx, "DROP TABLE IF EXISTS array_model"); err != nil {
+			if _, err := db.Exec(ctx, "DROP TABLE IF EXISTS array_model"); err != nil {
 				t.Fatal(err)
 			}
-			t.Cleanup(func() { _, _ = db.ExecContext(context.Background(), "DROP TABLE IF EXISTS array_model") })
+			t.Cleanup(func() { _, _ = db.Exec(context.Background(), "DROP TABLE IF EXISTS array_model") })
 			if err := orm.AutoMigrate[arrayModel](ctx, db); err != nil {
 				t.Fatalf("AutoMigrate: %v", err)
 			}

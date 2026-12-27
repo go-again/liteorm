@@ -103,9 +103,9 @@ type joinedSession struct {
 	plan   *loadNode
 }
 
-// QueryContext runs the query and checks the columns of its result.
-func (s joinedSession) QueryContext(ctx context.Context, q string, args ...any) (liteorm.Rows, error) {
-	rows, err := s.Session.QueryContext(ctx, q, args...)
+// Query runs the query and checks the columns of its result.
+func (s joinedSession) Query(ctx context.Context, q string, args ...any) (liteorm.Rows, error) {
+	rows, err := s.Session.Query(ctx, q, args...)
 	if err != nil {
 		return nil, err
 	}

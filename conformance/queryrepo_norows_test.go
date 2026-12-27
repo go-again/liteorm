@@ -29,7 +29,7 @@ func TestQueryRepoMissingRowAllBackends(t *testing.T) {
 				"CREATE TABLE nr_rows (id INTEGER NOT NULL PRIMARY KEY, name VARCHAR(20) NOT NULL)",
 				"INSERT INTO nr_rows (id, name) VALUES (1, 'a')",
 			)
-			t.Cleanup(func() { _, _ = b.db.ExecContext(ctx, "DROP TABLE IF EXISTS nr_rows") })
+			t.Cleanup(func() { _, _ = b.db.Exec(ctx, "DROP TABLE IF EXISTS nr_rows") })
 			repo := query.NewRepo[nrRow](b.db)
 
 			if err := repo.Update(ctx, &nrRow{ID: 99, Name: "x"}); !errors.Is(err, liteorm.ErrNoRows) {

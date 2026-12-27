@@ -49,8 +49,8 @@ type docSession struct {
 	at time.Time
 }
 
-func (s *docSession) QueryContext(ctx context.Context, q string, args ...any) (liteorm.Rows, error) {
-	_, _ = s.recordSession.QueryContext(ctx, q, args...)
+func (s *docSession) Query(ctx context.Context, q string, args ...any) (liteorm.Rows, error) {
+	_, _ = s.recordSession.Query(ctx, q, args...)
 	return &oneDoc{at: s.at}, nil
 }
 

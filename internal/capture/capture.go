@@ -125,7 +125,7 @@ func readUnset(ctx context.Context, sess liteorm.Session, ins sqlgen.Insert, rv 
 		}
 		return fmt.Errorf("liteorm: the row is written, but reading its defaults failed: %w", err)
 	}
-	rows, err := sess.QueryContext(ctx, q, args...)
+	rows, err := sess.Query(ctx, q, args...)
 	if err != nil {
 		return failed(err)
 	}
@@ -174,7 +174,7 @@ func insertMarked(ctx context.Context, sess liteorm.Session, ins sqlgen.Insert, 
 		return false, err
 	}
 	run := func(sess liteorm.Session) error {
-		res, err := sess.ExecContext(ctx, q, args...)
+		res, err := sess.Exec(ctx, q, args...)
 		if err != nil {
 			return err
 		}
@@ -209,7 +209,7 @@ func insertMarked(ctx context.Context, sess liteorm.Session, ins sqlgen.Insert, 
 
 // lastInsertID reads the last insert id of the connection that sess is on.
 func lastInsertID(ctx context.Context, sess liteorm.Session) (int64, error) {
-	rows, err := sess.QueryContext(ctx, sqlgen.LastInsertIDQuery)
+	rows, err := sess.Query(ctx, sqlgen.LastInsertIDQuery)
 	if err != nil {
 		return 0, err
 	}
@@ -275,7 +275,7 @@ func insertValue(ctx context.Context, sess liteorm.Session, ins sqlgen.Insert, r
 	if err != nil {
 		return false, err
 	}
-	res, err := sess.ExecContext(ctx, q, args...)
+	res, err := sess.Exec(ctx, q, args...)
 	if err != nil {
 		return false, err
 	}
@@ -453,7 +453,7 @@ func InsertMany(ctx context.Context, sess liteorm.Session, ins sqlgen.Insert, t 
 	if err != nil {
 		return err
 	}
-	_, err = sess.ExecContext(ctx, q, args...)
+	_, err = sess.Exec(ctx, q, args...)
 	return err
 }
 
@@ -481,7 +481,7 @@ func returning(ctx context.Context, sess liteorm.Session, t reflect.Type, ins sq
 	if err != nil {
 		return 0, err
 	}
-	rows, err := sess.QueryContext(ctx, q, args...)
+	rows, err := sess.Query(ctx, q, args...)
 	if err != nil {
 		return 0, err
 	}

@@ -139,7 +139,7 @@ func TestNullBinary(t *testing.T) {
 			for i, col := range []string{"plain", "named", "pointer", "named_ptr", "wrapped", "wrap_name", "sized", "secret"} {
 				set.Write(append(db.Dialect().AppendPlaceholder([]byte(col+" = "), i+1), ", "...))
 			}
-			_, err := db.ExecContext(ctx, "UPDATE nb_rows SET "+set.String()+"generic = NULL, coded = NULL, secret_p = NULL, none = NULL WHERE id = 1", args...)
+			_, err := db.Exec(ctx, "UPDATE nb_rows SET "+set.String()+"generic = NULL, coded = NULL, secret_p = NULL, none = NULL WHERE id = 1", args...)
 			return err
 		}},
 		{"comparisons", func(db *liteorm.DB, _ *orm.Repo[nbRow]) error {

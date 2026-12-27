@@ -274,7 +274,7 @@ func TestResetIsolation_OnAPinnedConnection(t *testing.T) {
 				return err
 			}
 		}
-		_, err := q.ExecContext(ctx, "still pinned")
+		_, err := q.Exec(ctx, "still pinned")
 		return err
 	}); err != nil {
 		t.Fatal(err)

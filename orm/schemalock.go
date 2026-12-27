@@ -119,7 +119,7 @@ func withSchemaLock(ctx context.Context, sess liteorm.Session, fn func(liteorm.S
 		defer func() {
 			uctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 			defer cancel()
-			_, _ = sess.ExecContext(uctx, l.UnlockSchemaChangesSQL())
+			_, _ = sess.Exec(uctx, l.UnlockSchemaChangesSQL())
 		}()
 		return fn(sess)
 	}
@@ -139,7 +139,7 @@ func withSchemaLock(ctx context.Context, sess liteorm.Session, fn func(liteorm.S
 func lockSchemaChanges(ctx context.Context, sess liteorm.Session) error {
 	switch l := sess.Dialect().(type) {
 	case dialect.DatabaseLocker:
-		if _, err := sess.ExecContext(ctx, l.LockDatabaseSQL()); err != nil {
+		if _, err := sess.Exec(ctx, l.LockDatabaseSQL()); err != nil {
 			return fmt.Errorf("orm: lock the database for schema changes: %w", err)
 		}
 	case dialect.SchemaChangeLocker:
@@ -156,7 +156,7 @@ func lockSchemaChanges(ctx context.Context, sess liteorm.Session) error {
 
 // queryInt runs a query that yields one row with one integer.
 func queryInt(ctx context.Context, sess liteorm.Session, query string) (int64, error) {
-	rows, err := sess.QueryContext(ctx, query)
+	rows, err := sess.Query(ctx, query)
 	if err != nil {
 		return 0, err
 	}

@@ -162,12 +162,12 @@ func TestSearch_RemoteRuns(t *testing.T) {
 // fakeQuerier is a backend that records statements and fails them.
 type fakeQuerier struct{ n atomic.Int64 }
 
-func (f *fakeQuerier) QueryContext(context.Context, string, ...any) (liteorm.Rows, error) {
+func (f *fakeQuerier) Query(context.Context, string, ...any) (liteorm.Rows, error) {
 	f.n.Add(1)
 	return nil, errors.New("fake: no database")
 }
 
-func (f *fakeQuerier) ExecContext(context.Context, string, ...any) (liteorm.Result, error) {
+func (f *fakeQuerier) Exec(context.Context, string, ...any) (liteorm.Result, error) {
 	f.n.Add(1)
 	return nil, errors.New("fake: no database")
 }

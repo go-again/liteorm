@@ -42,7 +42,7 @@ func TestAssignmentsStoreAsInsertDoes(t *testing.T) {
 	for _, b := range liveBackends(t) {
 		t.Run(string(b.id), func(t *testing.T) {
 			execAll(t, b.db, "DROP TABLE IF EXISTS as_docs")
-			t.Cleanup(func() { _, _ = b.db.ExecContext(ctx, "DROP TABLE IF EXISTS as_docs") })
+			t.Cleanup(func() { _, _ = b.db.Exec(ctx, "DROP TABLE IF EXISTS as_docs") })
 			if err := orm.AutoMigrate[asDoc](ctx, b.db); err != nil {
 				t.Fatal(err)
 			}
@@ -113,7 +113,7 @@ func TestAssignmentMismatchLeavesTransactionUsable(t *testing.T) {
 	for _, b := range liveBackends(t) {
 		t.Run(string(b.id), func(t *testing.T) {
 			execAll(t, b.db, "DROP TABLE IF EXISTS as_docs")
-			t.Cleanup(func() { _, _ = b.db.ExecContext(ctx, "DROP TABLE IF EXISTS as_docs") })
+			t.Cleanup(func() { _, _ = b.db.Exec(ctx, "DROP TABLE IF EXISTS as_docs") })
 			if err := orm.AutoMigrate[asDoc](ctx, b.db); err != nil {
 				t.Fatal(err)
 			}
@@ -161,7 +161,7 @@ func TestMSSQLOptimisticLockOnDatetime(t *testing.T) {
 	execAll(t, db, "DROP TABLE IF EXISTS as_stamps",
 		"CREATE TABLE as_stamps (id BIGINT PRIMARY KEY, body VARCHAR(40) COLLATE Cyrillic_General_CI_AS NOT NULL, upd DATETIME NOT NULL)",
 		"INSERT INTO as_stamps VALUES (1, 'x', '2026-12-22T10:00:00.127')")
-	t.Cleanup(func() { _, _ = db.ExecContext(ctx, "DROP TABLE IF EXISTS as_stamps") })
+	t.Cleanup(func() { _, _ = db.Exec(ctx, "DROP TABLE IF EXISTS as_stamps") })
 	repo := query.NewRepo[asStamp](db)
 	first, err := repo.Get(ctx, 1)
 	if err != nil {

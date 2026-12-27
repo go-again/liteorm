@@ -106,10 +106,10 @@ func TestReplaceReferencedIndex(t *testing.T) {
 						t.Errorf("AutoMigrate without replacing = %v, %d reports; want the index left and reported", err, reported)
 					}
 				}
-				if _, err := db.ExecContext(ctx, "INSERT INTO rix_child (id, parent_id, parent_code, parent_region) VALUES (1, 1, 'a', 'r')"); err != nil {
+				if _, err := db.Exec(ctx, "INSERT INTO rix_child (id, parent_id, parent_code, parent_region) VALUES (1, 1, 'a', 'r')"); err != nil {
 					t.Errorf("the foreign key accepts no child: %v", err)
 				}
-				if _, err := db.ExecContext(ctx, "DELETE FROM rix_parent WHERE id = 1"); !liteorm.IsForeignKeyViolation(err) {
+				if _, err := db.Exec(ctx, "DELETE FROM rix_parent WHERE id = 1"); !liteorm.IsForeignKeyViolation(err) {
 					t.Errorf("deleting a referenced parent = %v, want a foreign-key violation", err)
 				}
 			})

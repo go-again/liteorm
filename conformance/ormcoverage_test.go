@@ -126,7 +126,7 @@ func TestORMCoverageMSSQL(t *testing.T) {
 func ormCoverageScenarios(t *testing.T, db *liteorm.DB) {
 	ctx := context.Background()
 	for _, tbl := range ormCoverageTables {
-		if _, err := db.ExecContext(ctx, "DROP TABLE IF EXISTS "+tbl); err != nil {
+		if _, err := db.Exec(ctx, "DROP TABLE IF EXISTS "+tbl); err != nil {
 			t.Fatal(err)
 		}
 	}

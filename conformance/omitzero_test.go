@@ -183,7 +183,7 @@ func TestServerGeneratedKey(t *testing.T) {
 		var err error
 		dropTables(t, db, "oz_keyed")
 		for _, expr := range []string{"CAST(gen_random_uuid() AS VARCHAR(64))", "(lower(hex(randomblob(16))))", "CAST(NEWID() AS VARCHAR(64))"} {
-			if _, err = db.ExecContext(ctx, "CREATE TABLE oz_keyed (k VARCHAR(64) NOT NULL DEFAULT "+expr+" PRIMARY KEY, name VARCHAR(40) NOT NULL)"); err == nil {
+			if _, err = db.Exec(ctx, "CREATE TABLE oz_keyed (k VARCHAR(64) NOT NULL DEFAULT "+expr+" PRIMARY KEY, name VARCHAR(40) NOT NULL)"); err == nil {
 				break
 			}
 		}

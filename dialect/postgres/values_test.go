@@ -71,7 +71,7 @@ func TestTypedDestinations(t *testing.T) {
 		{"NULL::bytea", sql.NullString{}},
 	} {
 		got := reflect.New(reflect.TypeOf(c.want))
-		if err := db.QueryRowContext(t.Context(), "SELECT "+c.expr).Scan(got.Interface()); err != nil {
+		if err := db.QueryRow(t.Context(), "SELECT "+c.expr).Scan(got.Interface()); err != nil {
 			t.Errorf("%s into %T: %v", c.expr, c.want, err)
 			continue
 		}
@@ -86,7 +86,7 @@ type byteaText string
 // A BYTEA column fills the strings of each row, and is NULL only for a pointer.
 func TestByteaIntoString(t *testing.T) {
 	db := openPG(t)
-	rows, err := db.QueryContext(t.Context(), `SELECT * FROM (VALUES (1, 'a'::bytea, 'x'), (2, 'b'::bytea, 'y'), (3, NULL, 'z')) v`)
+	rows, err := db.Query(t.Context(), `SELECT * FROM (VALUES (1, 'a'::bytea, 'x'), (2, 'b'::bytea, 'y'), (3, NULL, 'z')) v`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,13 +131,13 @@ func TestNativeArguments(t *testing.T) {
 	length := pgtype.Interval{Months: 1, Days: 2, Microseconds: 3e6, Valid: true}
 	const table = "native_arguments"
 	for _, stmt := range []string{"DROP TABLE IF EXISTS " + table, "CREATE TABLE " + table + " (made DATE, length INTERVAL)"} {
-		if _, err := db.ExecContext(ctx, stmt); err != nil {
+		if _, err := db.Exec(ctx, stmt); err != nil {
 			t.Fatal(err)
 		}
 	}
-	t.Cleanup(func() { _, _ = db.ExecContext(context.Background(), "DROP TABLE IF EXISTS "+table) })
+	t.Cleanup(func() { _, _ = db.Exec(context.Background(), "DROP TABLE IF EXISTS "+table) })
 
-	if _, err := db.ExecContext(ctx, "INSERT INTO "+table+" (made, length) VALUES ($1, $2)", infinite, length); err != nil {
+	if _, err := db.Exec(ctx, "INSERT INTO "+table+" (made, length) VALUES ($1, $2)", infinite, length); err != nil {
 		t.Fatal(err)
 	}
 	src := &oneRow{row: []any{infinite, length}}
@@ -145,7 +145,7 @@ func TestNativeArguments(t *testing.T) {
 		t.Fatalf("COPY: %v", err)
 	}
 	var n int
-	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM "+table+" WHERE made = 'infinity' AND length = '1 mon 2 days 00:00:03'").Scan(&n); err != nil {
+	if err := db.QueryRow(ctx, "SELECT count(*) FROM "+table+" WHERE made = 'infinity' AND length = '1 mon 2 days 00:00:03'").Scan(&n); err != nil {
 		t.Fatal(err)
 	}
 	if n != 2 {

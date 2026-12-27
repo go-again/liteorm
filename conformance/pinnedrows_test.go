@@ -85,7 +85,7 @@ func TestPinnedHandleBesideItsTransaction(t *testing.T) {
 					if v := recovered(t, func() {
 						err = b.db.RunPinned(ctx, func(p *liteorm.DB) error {
 							_ = liteorm.Transaction(ctx, p, func(tx *liteorm.BoundTx) error {
-								rows, err := tx.QueryContext(ctx, "SELECT id FROM shr_rows")
+								rows, err := tx.Query(ctx, "SELECT id FROM shr_rows")
 								if err == nil {
 									rows.Next()
 								}
@@ -112,7 +112,7 @@ func TestPinnedHandleBesideItsTransaction(t *testing.T) {
 						if err := end(tx); err != nil {
 							return err
 						}
-						rows, err := p.QueryContext(ctx, "SELECT id FROM shr_rows")
+						rows, err := p.Query(ctx, "SELECT id FROM shr_rows")
 						if err != nil {
 							return err
 						}
@@ -141,7 +141,7 @@ func TestPinnedHandleBesideItsTransaction(t *testing.T) {
 							if err := orm.NewRepo[shrRow](tx).Create(ctx, &shrRow{Name: "kept"}); err != nil {
 								return err
 							}
-							rows, err := p.QueryContext(ctx, "SELECT id FROM shr_rows")
+							rows, err := p.Query(ctx, "SELECT id FROM shr_rows")
 							if err == nil {
 								rows.Next()
 							}

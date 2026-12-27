@@ -19,11 +19,11 @@ func TestOverlappingSavepoints(t *testing.T) {
 	for _, b := range liveBackends(t) {
 		t.Run(string(b.id), func(t *testing.T) {
 			execAll(t, b.db, "DROP TABLE IF EXISTS sp_rows", "CREATE TABLE sp_rows (id INT PRIMARY KEY)")
-			t.Cleanup(func() { _, _ = b.db.ExecContext(ctx, "DROP TABLE IF EXISTS sp_rows") })
+			t.Cleanup(func() { _, _ = b.db.Exec(ctx, "DROP TABLE IF EXISTS sp_rows") })
 
 			insert := func(t *testing.T, q liteorm.Querier, id string) {
 				t.Helper()
-				if _, err := q.ExecContext(ctx, "INSERT INTO sp_rows (id) VALUES ("+id+")"); err != nil {
+				if _, err := q.Exec(ctx, "INSERT INTO sp_rows (id) VALUES ("+id+")"); err != nil {
 					t.Fatalf("insert %s: %v", id, err)
 				}
 			}
@@ -63,11 +63,11 @@ func TestOverlappingSavepoints(t *testing.T) {
 						t.Fatal(err)
 					}
 
-					_, execErr := newer.ExecContext(ctx, "INSERT INTO sp_rows (id) VALUES (9)")
-					_, queryErr := newer.QueryContext(ctx, "SELECT id FROM sp_rows")
+					_, execErr := newer.Exec(ctx, "INSERT INTO sp_rows (id) VALUES (9)")
+					_, queryErr := newer.Query(ctx, "SELECT id FROM sp_rows")
 					_, beginErr := newer.Begin(ctx)
 					for op, err := range map[string]error{
-						"ExecContext": execErr, "QueryContext": queryErr, "Begin": beginErr,
+						"Exec": execErr, "Query": queryErr, "Begin": beginErr,
 						"Commit": newer.Commit(ctx), "Rollback": newer.Rollback(ctx),
 					} {
 						if !errors.Is(err, sql.ErrTxDone) {
@@ -98,7 +98,7 @@ func TestSavepointRollbackAfterCommit(t *testing.T) {
 	for _, b := range liveBackends(t) {
 		t.Run(string(b.id), func(t *testing.T) {
 			execAll(t, b.db, "DROP TABLE IF EXISTS sp_done", "CREATE TABLE sp_done (id INT PRIMARY KEY)")
-			t.Cleanup(func() { _, _ = b.db.ExecContext(ctx, "DROP TABLE IF EXISTS sp_done") })
+			t.Cleanup(func() { _, _ = b.db.Exec(ctx, "DROP TABLE IF EXISTS sp_done") })
 			tx, err := b.db.Begin(ctx)
 			if err != nil {
 				t.Fatal(err)
@@ -108,7 +108,7 @@ func TestSavepointRollbackAfterCommit(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := sp.ExecContext(ctx, "INSERT INTO sp_done (id) VALUES (1)"); err != nil {
+			if _, err := sp.Exec(ctx, "INSERT INTO sp_done (id) VALUES (1)"); err != nil {
 				t.Fatal(err)
 			}
 			if err := sp.Commit(ctx); err != nil {
@@ -132,7 +132,7 @@ func TestSavepointRollbackAfterCommit(t *testing.T) {
 
 func queryInts(t *testing.T, q liteorm.Querier, query string) []int64 {
 	t.Helper()
-	rows, err := q.QueryContext(context.Background(), query)
+	rows, err := q.Query(context.Background(), query)
 	if err != nil {
 		t.Fatal(err)
 	}

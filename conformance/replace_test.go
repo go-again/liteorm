@@ -118,7 +118,7 @@ func TestReplaceAllBackends(t *testing.T) {
 				"CREATE TABLE rp_marks (id BIGINT NOT NULL PRIMARY KEY, post_id BIGINT)")
 			// Association.Count joins the targets, which have no tables here.
 			linksOf := func(table string, post int) (n int, err error) {
-				err = b.db.QueryRowContext(t.Context(), fmt.Sprintf("SELECT COUNT(*) FROM %s WHERE rp_post_id = %d", table, post)).Scan(&n)
+				err = b.db.QueryRow(t.Context(), fmt.Sprintf("SELECT COUNT(*) FROM %s WHERE rp_post_id = %d", table, post)).Scan(&n)
 				return n, err
 			}
 			t.Run("number key", func(t *testing.T) {

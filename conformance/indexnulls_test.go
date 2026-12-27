@@ -299,7 +299,7 @@ func wantIndexDefs(t *testing.T, db *liteorm.DB, table string, want map[string]s
 // explain returns the plan Postgres chooses for stmt.
 func explain(t *testing.T, db *liteorm.DB, stmt string, args ...any) string {
 	t.Helper()
-	rows, err := db.QueryContext(context.Background(), "EXPLAIN "+stmt, args...)
+	rows, err := db.Query(context.Background(), "EXPLAIN "+stmt, args...)
 	if err != nil {
 		t.Fatalf("EXPLAIN %s: %v", stmt, err)
 	}

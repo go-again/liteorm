@@ -31,7 +31,7 @@ func TestWindowAndScalarSubqueryLive(t *testing.T) {
 		`CREATE TABLE sales (id INTEGER PRIMARY KEY, region TEXT NOT NULL, amount INTEGER NOT NULL)`,
 		`INSERT INTO sales (id,region,amount) VALUES (1,'west',100),(2,'west',300),(3,'east',200),(4,'east',50)`,
 	} {
-		if _, err := db.ExecContext(ctx, ddl); err != nil {
+		if _, err := db.Exec(ctx, ddl); err != nil {
 			t.Fatal(err)
 		}
 	}

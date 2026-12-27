@@ -18,12 +18,12 @@ type bareDialect struct{ dialect.Dialect }
 // be refused before any SQL runs.
 type noRunQuerier struct{ t *testing.T }
 
-func (q noRunQuerier) QueryContext(context.Context, string, ...any) (liteorm.Rows, error) {
+func (q noRunQuerier) Query(context.Context, string, ...any) (liteorm.Rows, error) {
 	q.t.Fatal("a statement ran")
 	return nil, nil
 }
 
-func (q noRunQuerier) ExecContext(context.Context, string, ...any) (liteorm.Result, error) {
+func (q noRunQuerier) Exec(context.Context, string, ...any) (liteorm.Result, error) {
 	q.t.Fatal("a statement ran")
 	return nil, nil
 }

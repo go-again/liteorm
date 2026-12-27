@@ -90,7 +90,7 @@ func TestRebuild_IndexesExistingRows(t *testing.T) {
 		t.Fatalf("before Rebuild: full-text hits %v, err %v; want an empty index", rbIDs(hits), err)
 	}
 	// An entry whose row does not exist, as a dropped row leaves behind.
-	if _, err := db.ExecContext(ctx, `INSERT INTO rb_docs_vec(rowid, embedding) VALUES (99, ?)`, f32blob(0, 0)); err != nil {
+	if _, err := db.Exec(ctx, `INSERT INTO rb_docs_vec(rowid, embedding) VALUES (99, ?)`, f32blob(0, 0)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -215,7 +215,7 @@ func TestSearch_ReturnsKLiveHits(t *testing.T) {
 
 func countRows(t *testing.T, db *liteorm.DB, table string) int64 {
 	t.Helper()
-	rows, err := db.QueryContext(context.Background(), "SELECT count(*) FROM "+table)
+	rows, err := db.Query(context.Background(), "SELECT count(*) FROM "+table)
 	if err != nil {
 		t.Fatal(err)
 	}

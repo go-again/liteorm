@@ -106,7 +106,7 @@ func TestRemote_GoMigrationSetsForeignKeys(t *testing.T) {
 	m := migrate.NewGoMigrator(db)
 	step := func(text string) []migrate.GoMigration {
 		return []migrate.GoMigration{{Name: "one", NoTx: true, Up: func(ctx context.Context, db liteorm.Transactor) error {
-			_, err := db.ExecContext(ctx, text)
+			_, err := db.Exec(ctx, text)
 			return err
 		}}}
 	}

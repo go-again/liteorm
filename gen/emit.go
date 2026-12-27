@@ -367,7 +367,7 @@ func emitFunc(b *strings.Builder, name string, cmd QueryCmd, constName, result, 
 	case CmdMany:
 		fmt.Fprintf(b, "func %s(%s) ([]%s, error) {\n", name, params, result)
 		if isScalar(result) {
-			fmt.Fprintf(b, "\trows, err := sess.QueryContext(ctx, %s%s)\n", constName, callArgs)
+			fmt.Fprintf(b, "\trows, err := sess.Query(ctx, %s%s)\n", constName, callArgs)
 			b.WriteString("\tif err != nil {\n\t\treturn nil, err\n\t}\n\tdefer func() { _ = rows.Close() }()\n")
 			fmt.Fprintf(b, "\tvar out []%s\n\tfor rows.Next() {\n\t\tvar v %s\n", result, result)
 			b.WriteString("\t\tif err := rows.Scan(&v); err != nil {\n\t\t\treturn nil, err\n\t\t}\n\t\tout = append(out, v)\n\t}\n\treturn out, rows.Err()\n}\n\n")
@@ -377,7 +377,7 @@ func emitFunc(b *strings.Builder, name string, cmd QueryCmd, constName, result, 
 	case CmdOne:
 		fmt.Fprintf(b, "func %s(%s) (%s, error) {\n\tvar zero %s\n", name, params, result, result)
 		if isScalar(result) {
-			fmt.Fprintf(b, "\trows, err := sess.QueryContext(ctx, %s%s)\n", constName, callArgs)
+			fmt.Fprintf(b, "\trows, err := sess.Query(ctx, %s%s)\n", constName, callArgs)
 			b.WriteString("\tif err != nil {\n\t\treturn zero, err\n\t}\n\tdefer func() { _ = rows.Close() }()\n")
 			b.WriteString("\tif !rows.Next() {\n\t\tif err := rows.Err(); err != nil {\n\t\t\treturn zero, err\n\t\t}\n\t\treturn zero, liteorm.ErrNoRows\n\t}\n")
 			b.WriteString("\tif err := rows.Scan(&zero); err != nil {\n\t\treturn zero, err\n\t}\n\treturn zero, nil\n}\n\n")
@@ -386,15 +386,15 @@ func emitFunc(b *strings.Builder, name string, cmd QueryCmd, constName, result, 
 			b.WriteString("\tif err != nil {\n\t\treturn zero, err\n\t}\n\tif len(rows) == 0 {\n\t\treturn zero, liteorm.ErrNoRows\n\t}\n\treturn rows[0], nil\n}\n\n")
 		}
 	case CmdExecRows:
-		fmt.Fprintf(b, "func %s(%s) (int64, error) {\n\tres, err := sess.ExecContext(ctx, %s%s)\n", name, params, constName, callArgs)
+		fmt.Fprintf(b, "func %s(%s) (int64, error) {\n\tres, err := sess.Exec(ctx, %s%s)\n", name, params, constName, callArgs)
 		b.WriteString("\tif err != nil {\n\t\treturn 0, err\n\t}\n\treturn res.RowsAffected(), nil\n}\n\n")
 	case CmdExecResult:
-		fmt.Fprintf(b, "func %s(%s) (liteorm.Result, error) {\n\treturn sess.ExecContext(ctx, %s%s)\n}\n\n", name, params, constName, callArgs)
+		fmt.Fprintf(b, "func %s(%s) (liteorm.Result, error) {\n\treturn sess.Exec(ctx, %s%s)\n}\n\n", name, params, constName, callArgs)
 	case CmdExecLastID:
-		fmt.Fprintf(b, "func %s(%s) (int64, error) {\n\tres, err := sess.ExecContext(ctx, %s%s)\n", name, params, constName, callArgs)
+		fmt.Fprintf(b, "func %s(%s) (int64, error) {\n\tres, err := sess.Exec(ctx, %s%s)\n", name, params, constName, callArgs)
 		b.WriteString("\tif err != nil {\n\t\treturn 0, err\n\t}\n\tli, ok := res.(liteorm.LastInsertIder)\n\tif !ok {\n\t\treturn 0, errors.New(\"liteorm: backend does not report LastInsertId\")\n\t}\n\treturn li.LastInsertId()\n}\n\n")
 	case CmdExec:
-		fmt.Fprintf(b, "func %s(%s) error {\n\t_, err := sess.ExecContext(ctx, %s%s)\n\treturn err\n}\n\n", name, params, constName, callArgs)
+		fmt.Fprintf(b, "func %s(%s) error {\n\t_, err := sess.Exec(ctx, %s%s)\n\treturn err\n}\n\n", name, params, constName, callArgs)
 	}
 }
 

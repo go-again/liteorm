@@ -623,7 +623,7 @@ func (b *selectCore) run(ctx context.Context, sel sqlgen.Select) (liteorm.Rows, 
 
 // send runs a statement of build in sess.
 func send(ctx context.Context, sess liteorm.Session, q string, args []any, names map[string]string) (liteorm.Rows, error) {
-	rows, err := sess.QueryContext(ctx, q, args...)
+	rows, err := sess.Query(ctx, q, args...)
 	if err != nil || names == nil {
 		return rows, err
 	}
@@ -818,7 +818,7 @@ func Raw[T any](ctx context.Context, sess liteorm.Session, query string, args ..
 		}
 		return out, nil
 	}
-	rows, err := sess.QueryContext(ctx, query, args...)
+	rows, err := sess.Query(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -841,19 +841,19 @@ func RawWithMarkers[T any](ctx context.Context, sess liteorm.Session, query stri
 }
 
 // ExecWithMarkers runs a statement that returns no rows, as the session's
-// ExecContext does, with its parameters written as RawWithMarkers takes them.
+// Exec does, with its parameters written as RawWithMarkers takes them.
 func ExecWithMarkers(ctx context.Context, sess liteorm.Session, query string, args ...any) (liteorm.Result, error) {
 	q, bound, err := sqlgen.RenderMarkers(sess.Dialect(), query, args)
 	if err != nil {
 		return nil, err
 	}
-	return sess.ExecContext(ctx, q, bound...)
+	return sess.Exec(ctx, q, bound...)
 }
 
 // rowsInto runs a query and appends one struct per row, filled by column name, to the slice
 // that out points to.
 func rowsInto(ctx context.Context, sess liteorm.Session, out any, query string, args []any) error {
-	rows, err := sess.QueryContext(ctx, query, args...)
+	rows, err := sess.Query(ctx, query, args...)
 	if err != nil {
 		return err
 	}

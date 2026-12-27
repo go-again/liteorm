@@ -32,8 +32,8 @@ func TestJoinSubKindsAllBackends(t *testing.T) {
 				"INSERT INTO qj_right (id) VALUES (2), (3), (4)",
 			)
 			t.Cleanup(func() {
-				_, _ = b.db.ExecContext(ctx, "DROP TABLE IF EXISTS qj_left")
-				_, _ = b.db.ExecContext(ctx, "DROP TABLE IF EXISTS qj_right")
+				_, _ = b.db.Exec(ctx, "DROP TABLE IF EXISTS qj_left")
+				_, _ = b.db.Exec(ctx, "DROP TABLE IF EXISTS qj_right")
 			})
 			right := func() query.Subquery {
 				return query.Select[qjRight](b.db).Project("id").Filter(query.Col[int64]("id").Gt(0))

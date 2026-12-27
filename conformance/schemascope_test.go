@@ -30,9 +30,9 @@ func TestIntrospectionScope(t *testing.T) {
 		}
 		t.Run(string(b.id), func(t *testing.T) {
 			reset := func() {
-				_, _ = b.db.ExecContext(ctx, "DROP TABLE IF EXISTS ss_items")
-				_, _ = b.db.ExecContext(ctx, "DROP TABLE IF EXISTS ss_other.ss_items")
-				_, _ = b.db.ExecContext(ctx, "DROP SCHEMA IF EXISTS ss_other")
+				_, _ = b.db.Exec(ctx, "DROP TABLE IF EXISTS ss_items")
+				_, _ = b.db.Exec(ctx, "DROP TABLE IF EXISTS ss_other.ss_items")
+				_, _ = b.db.Exec(ctx, "DROP SCHEMA IF EXISTS ss_other")
 			}
 			reset()
 			t.Cleanup(reset)

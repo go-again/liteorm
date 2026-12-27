@@ -28,7 +28,7 @@ func TestContextEndsDuringCommit(t *testing.T) {
 		t.Run(string(b.id), func(t *testing.T) {
 			drop := func() {
 				for _, stmt := range []string{"DROP TABLE IF EXISTS slow_commits", "DROP FUNCTION IF EXISTS slow_commit()"} {
-					if _, err := b.db.ExecContext(context.Background(), stmt); err != nil {
+					if _, err := b.db.Exec(context.Background(), stmt); err != nil {
 						t.Error(err)
 					}
 				}
@@ -45,7 +45,7 @@ func TestContextEndsDuringCommit(t *testing.T) {
 					RETURN NULL; END $$`,
 				`CREATE CONSTRAINT TRIGGER slow_commit AFTER INSERT ON slow_commits DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION slow_commit()`,
 			} {
-				if _, err := b.db.ExecContext(t.Context(), stmt); err != nil {
+				if _, err := b.db.Exec(t.Context(), stmt); err != nil {
 					t.Fatal(err)
 				}
 			}

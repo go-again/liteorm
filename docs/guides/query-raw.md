@@ -30,7 +30,7 @@ cheap, err := query.Raw[Product](ctx, db,
 
 ### One statement for every backend
 
-`query.RawWithMarkers[T]` is `Raw` for SQL whose parameters are `?` markers on every backend, as in a builder fragment. LiteORM renders them as the dialect's placeholders, so one text runs everywhere its SQL does. `query.ExecWithMarkers` is the same for a statement that returns no rows, with the result of the session's `ExecContext`:
+`query.RawWithMarkers[T]` is `Raw` for SQL whose parameters are `?` markers on every backend, as in a builder fragment. LiteORM renders them as the dialect's placeholders, so one text runs everywhere its SQL does. `query.ExecWithMarkers` is the same for a statement that returns no rows, with the result of the session's `Exec`:
 
 ```go
 cheap, err := query.RawWithMarkers[Product](ctx, db,
@@ -43,7 +43,7 @@ res, err := query.ExecWithMarkers(ctx, db,
 | Use | When |
 | --- | --- |
 | `query.RawWithMarkers`, `query.ExecWithMarkers` | the statement runs on more than one backend, or you would rather not number placeholders |
-| `query.Raw`, the session's `ExecContext` | the statement is written for one backend, comes from a tool that already numbered its placeholders, or uses one parameter twice (`$1 … $1`) |
+| `query.Raw`, the session's `Exec` | the statement is written for one backend, comes from a tool that already numbered its placeholders, or uses one parameter twice (`$1 … $1`) |
 
 The [rules for question marks](#question-marks-in-a-fragment) are those of a fragment. A statement whose markers are not as many as its arguments is an error, and isn't sent. Rows are read the same way by both, as the next sections describe.
 
@@ -80,20 +80,20 @@ The setting applies to the whole database, its transactions and pinned connectio
 
 The queries LiteORM builds select exactly the columns their model reads, so strict scanning changes nothing for them. A field reads don't fill (`writeonly`), an association and a skipped field need no column, and a result column of a `writeonly` field counts as one without a field. The check runs whether or not the result has rows. To read part of a model with `Raw` in strict mode, declare a struct of the columns you select.
 
-## One row by hand: QueryRowContext
+## One row by hand: QueryRow
 
-For a statement whose columns you scan yourself, `*liteorm.DB`, `*liteorm.BoundTx` and the `liteorm.Transactor` that stands for either have `QueryRowContext`, which works like the one in `database/sql`. It takes the SQL verbatim, as `Raw` does, and puts every error off until `Scan`:
+For a statement whose columns you scan yourself, `*liteorm.DB`, `*liteorm.BoundTx` and the `liteorm.Transactor` that stands for either have `QueryRow`, which works like `QueryRowContext` in `database/sql`. It takes the SQL verbatim, as `Raw` does, and puts every error off until `Scan`:
 
 ```go
 var name string
 var stock int64
-err := db.QueryRowContext(ctx, `SELECT name, stock FROM products WHERE id = $1`, id).Scan(&name, &stock)
+err := db.QueryRow(ctx, `SELECT name, stock FROM products WHERE id = $1`, id).Scan(&name, &stock)
 if errors.Is(err, liteorm.ErrNoRows) {
 	// no such product
 }
 ```
 
-`Scan` reads the first row, closes the result and returns `liteorm.ErrNoRows` when there is none. Always call it: until then the row holds its connection. `Err` reports a failure to run the query without scanning. A `*sql.RawBytes` destination is an error, since the row is closed before you could read it. For several rows, use `QueryContext` and close the `Rows` it returns.
+`Scan` reads the first row, closes the result and returns `liteorm.ErrNoRows` when there is none. Always call it: until then the row holds its connection. `Err` reports a failure to run the query without scanning. A `*sql.RawBytes` destination is an error, since the row is closed before you could read it. For several rows, use `Query` and close the `Rows` it returns.
 
 ## Raw fragments inside a typed query
 
@@ -168,7 +168,7 @@ sel.Where("id NOT IN (?) AND kind = ?", ids, "book") // id NOT IN ($1, $2, $3) A
 
 An empty list compares with nothing, as the typed `In()` and `NotIn()` do: `IN` matches no row and `NOT IN` every row, a NULL included; so does a row of columns, `(a, b) IN ?`, on the backends that have them (SQL Server doesn't). An `Update`, `Delete` or `DeleteMatching` whose only condition is a column, or such a row, `NOT IN` an empty list is refused like a WHERE-less one, also when a `RawPredicate` says it or `query.Not` makes it of an `IN`. So is one whose text joins several such tests, and nothing else, with `AND`, `OR` or `NOT`: `a NOT IN ? AND b NOT IN ?` with two empty lists. Comments make no difference. Beside a condition of another kind the text is taken as it is: `a NOT IN ? OR b = 1` writes every row when the list is empty. Write that one with `query.Or`, which is refused.
 
-This happens in every fragment that takes arguments: `Where` of a query, an update, a delete and a `Repo`, `RawPredicate`, `Having`, the joins, `PluckExpr` and `PluckExprFirst`, `ToExpr`, `UpdateBuilder.From`, `orm.LoadWhere`, and in `RawWithMarkers` and `ExecWithMarkers`. `query.Raw` and the session's own `QueryContext` and `ExecContext` send their arguments as they are.
+This happens in every fragment that takes arguments: `Where` of a query, an update, a delete and a `Repo`, `RawPredicate`, `Having`, the joins, `PluckExpr` and `PluckExprFirst`, `ToExpr`, `UpdateBuilder.From`, `orm.LoadWhere`, and in `RawWithMarkers` and `ExecWithMarkers`. `query.Raw` and the session's own `Query` and `Exec` send their arguments as they are.
 
 Only a marker that is the whole right side of an `IN` takes a list. Anywhere else the slice is bound as one value, so on Postgres `id = ANY(?)` still binds an array. A `[]byte` and a type that implements `driver.Valuer` are values everywhere. An element that is a slice itself is a row of values, for the databases that compare rows: `(a, b) IN ?` with `[][]any{{1, "x"}, {2, "y"}}` is `(a, b) IN (($1, $2), ($3, $4))`.
 

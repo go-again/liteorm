@@ -25,13 +25,13 @@ type recordSession struct {
 	args  [][]any
 }
 
-func (s *recordSession) QueryContext(_ context.Context, q string, args ...any) (liteorm.Rows, error) {
+func (s *recordSession) Query(_ context.Context, q string, args ...any) (liteorm.Rows, error) {
 	s.stmts = append(s.stmts, q)
 	s.args = append(s.args, args)
 	return noRows{}, nil
 }
 
-func (s *recordSession) ExecContext(_ context.Context, q string, args ...any) (liteorm.Result, error) {
+func (s *recordSession) Exec(_ context.Context, q string, args ...any) (liteorm.Result, error) {
 	s.stmts = append(s.stmts, q)
 	s.args = append(s.args, args)
 	return oneRow{}, nil

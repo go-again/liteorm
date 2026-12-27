@@ -761,7 +761,7 @@ func (r *repoCore) updateRow(ctx context.Context, s *Schema, rv reflect.Value, c
 	if err != nil {
 		return err
 	}
-	res, err := r.sess.ExecContext(ctx, q, args...)
+	res, err := r.sess.Exec(ctx, q, args...)
 	if err != nil {
 		return err
 	}
@@ -780,7 +780,7 @@ func rowExists(ctx context.Context, sess liteorm.Session, s *Schema, where []sql
 	if err != nil {
 		return false, err
 	}
-	rows, err := sess.QueryContext(ctx, q, args...)
+	rows, err := sess.Query(ctx, q, args...)
 	if err != nil {
 		return false, err
 	}
@@ -862,7 +862,7 @@ func (r *repoCore) deleteMatching(ctx context.Context) (int64, error) {
 		if err != nil {
 			return err
 		}
-		rows, err := sess.QueryContext(ctx, stmt, args...)
+		rows, err := sess.Query(ctx, stmt, args...)
 		if err != nil {
 			return err
 		}
@@ -892,7 +892,7 @@ func execCount(ctx context.Context, sess liteorm.Session, st interface {
 	if err != nil {
 		return 0, err
 	}
-	res, err := sess.ExecContext(ctx, q, args...)
+	res, err := sess.Exec(ctx, q, args...)
 	if err != nil {
 		return 0, err
 	}
@@ -968,7 +968,7 @@ func (r *repoCore) deleteRow(ctx context.Context, s *Schema, rv reflect.Value, c
 	if err != nil {
 		return err
 	}
-	res, err := r.sess.ExecContext(ctx, stmt, args...)
+	res, err := r.sess.Exec(ctx, stmt, args...)
 	if err != nil {
 		return err
 	}

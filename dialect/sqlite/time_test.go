@@ -30,18 +30,18 @@ func TestTime_NamedZoneKeepsInstant(t *testing.T) {
 	for name, run := range sessions {
 		t.Run(name, func(t *testing.T) {
 			db := openMemory(t)
-			if _, err := db.ExecContext(ctx, "CREATE TABLE stamps (id INTEGER PRIMARY KEY, at TIMESTAMP, ptr TIMESTAMP, null_at TIMESTAMP)"); err != nil {
+			if _, err := db.Exec(ctx, "CREATE TABLE stamps (id INTEGER PRIMARY KEY, at TIMESTAMP, ptr TIMESTAMP, null_at TIMESTAMP)"); err != nil {
 				t.Fatal(err)
 			}
 			err := run(db, func(q liteorm.Querier) error {
-				_, err := q.ExecContext(ctx, "INSERT INTO stamps (id, at, ptr, null_at) VALUES (?, ?, ?, ?)",
+				_, err := q.Exec(ctx, "INSERT INTO stamps (id, at, ptr, null_at) VALUES (?, ?, ?, ?)",
 					1, at, &at, sql.NullTime{Time: at, Valid: true})
 				return err
 			})
 			if err != nil {
 				t.Fatal(err)
 			}
-			rows, err := db.QueryContext(ctx, "SELECT at, ptr, null_at FROM stamps WHERE id = 1")
+			rows, err := db.Query(ctx, "SELECT at, ptr, null_at FROM stamps WHERE id = 1")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -69,7 +69,7 @@ func TestTime_NamedZoneKeepsInstant(t *testing.T) {
 
 func countWhere(t *testing.T, q liteorm.Querier, query string, args ...any) int {
 	t.Helper()
-	rows, err := q.QueryContext(context.Background(), query, args...)
+	rows, err := q.Query(context.Background(), query, args...)
 	if err != nil {
 		t.Fatal(err)
 	}

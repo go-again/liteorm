@@ -41,11 +41,11 @@ type keySession struct {
 	keys int
 }
 
-func (s keySession) QueryContext(context.Context, string, ...any) (liteorm.Rows, error) {
+func (s keySession) Query(context.Context, string, ...any) (liteorm.Rows, error) {
 	return &keyRows{n: s.keys}, nil
 }
 
-func (s keySession) ExecContext(context.Context, string, ...any) (liteorm.Result, error) {
+func (s keySession) Exec(context.Context, string, ...any) (liteorm.Result, error) {
 	return keyResult{}, nil
 }
 func (s keySession) Dialect() dialect.Dialect { return s.d }

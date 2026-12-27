@@ -146,7 +146,7 @@ func TestDeleteMatchingKeepsSidecars(t *testing.T) {
 func execAllSQLite(t *testing.T, db *liteorm.DB, stmts ...string) {
 	t.Helper()
 	for _, s := range stmts {
-		if _, err := db.ExecContext(context.Background(), s); err != nil {
+		if _, err := db.Exec(context.Background(), s); err != nil {
 			t.Fatal(err)
 		}
 	}

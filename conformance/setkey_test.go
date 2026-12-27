@@ -102,7 +102,7 @@ func TestSetKey(t *testing.T) {
 				t.Errorf("the key after 50 is %d", zero.ID)
 			}
 			if b.id == conformance.BackendPostgres {
-				if _, err := db.ExecContext(ctx, "SELECT setval(pg_get_serial_sequence('sk_gorm', 'id'), (SELECT MAX(id) FROM sk_gorm))"); err != nil {
+				if _, err := db.Exec(ctx, "SELECT setval(pg_get_serial_sequence('sk_gorm', 'id'), (SELECT MAX(id) FROM sk_gorm))"); err != nil {
 					t.Fatal(err)
 				}
 				next := skGorm{Name: "next"}

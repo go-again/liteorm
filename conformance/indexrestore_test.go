@@ -144,7 +144,7 @@ func runMigrationSQL(t *testing.T, db *liteorm.DB, script string) {
 // table, by column name, with each value as text.
 func indexKeyRows(t *testing.T, db *liteorm.DB, table string) []map[string]string {
 	t.Helper()
-	rows, err := db.QueryContext(context.Background(), db.Dialect().(dialect.IndexDefinitionIntrospector).IndexDefinitionsQuery(table))
+	rows, err := db.Query(context.Background(), db.Dialect().(dialect.IndexDefinitionIntrospector).IndexDefinitionsQuery(table))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -165,7 +165,7 @@ func TestGoMigrationBehindPooler(t *testing.T) {
 	if n := held(db, ""); n != 0 {
 		t.Fatalf("%d locks are left after a migration that failed", n)
 	}
-	if _, err := db.ExecContext(ctx, "DELETE FROM go_migrations WHERE name <> 'users'"); err != nil {
+	if _, err := db.Exec(ctx, "DELETE FROM go_migrations WHERE name <> 'users'"); err != nil {
 		t.Fatal(err)
 	}
 	fail = false

@@ -177,7 +177,7 @@ type Booking struct {
 
 ```go
 var tags []string
-err := db.QueryRowContext(ctx, "SELECT tags FROM bookings WHERE id = $1", id).Scan(&tags)
+err := db.QueryRow(ctx, "SELECT tags FROM bookings WHERE id = $1", id).Scan(&tags)
 ```
 
 These columns come back in the text format, which follows the session's settings. Keep `IntervalStyle` at `postgres` to scan an interval into anything but a string, and `DateStyle` at an `ISO` style to do so with an array or range of dates or timestamps; both are the server's defaults.

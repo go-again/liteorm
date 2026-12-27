@@ -25,7 +25,7 @@ func TestIterStopsOnCancelAllBackends(t *testing.T) {
 		t.Run(string(b.id), func(t *testing.T) {
 			t.Cleanup(func() { closeWithin(t, b.db) })
 			execAll(t, b.db, "DROP TABLE IF EXISTS iter_cancel_rows")
-			t.Cleanup(func() { _, _ = b.db.ExecContext(context.Background(), "DROP TABLE IF EXISTS iter_cancel_rows") })
+			t.Cleanup(func() { _, _ = b.db.Exec(context.Background(), "DROP TABLE IF EXISTS iter_cancel_rows") })
 			if err := orm.AutoMigrate[cancelRow](t.Context(), b.db); err != nil {
 				t.Fatal(err)
 			}

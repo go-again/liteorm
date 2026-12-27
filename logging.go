@@ -25,8 +25,8 @@ import (
 // match on these to format liteorm's statement logs specially. QueryOp.Message
 // maps an observer event's Op to its message string.
 const (
-	MsgQuery = "liteorm.query" // a QueryContext (SELECT / RETURNING) event
-	MsgExec  = "liteorm.exec"  // an ExecContext (INSERT/UPDATE/DELETE/DDL) event
+	MsgQuery = "liteorm.query" // a Query (SELECT / RETURNING) event
+	MsgExec  = "liteorm.exec"  // an Exec (INSERT/UPDATE/DELETE/DDL) event
 
 	AttrSQL    = "sql"    // the SQL text, with the dialect's placeholders
 	AttrArgs   = "args"   // the bind args ([]any) or, when redacted, their count (int)

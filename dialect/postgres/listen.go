@@ -41,7 +41,7 @@ type Notification struct {
 // channel name is an identifier, so it is passed through pg_notify's first
 // argument as a bound parameter (no identifier interpolation).
 func Notify(ctx context.Context, sess liteorm.Session, channel, payload string) error {
-	_, err := sess.ExecContext(ctx, "SELECT pg_notify($1, $2)", channel, payload)
+	_, err := sess.Exec(ctx, "SELECT pg_notify($1, $2)", channel, payload)
 	return err
 }
 

@@ -283,7 +283,7 @@ func (r runner) normRows(ctx context.Context) NormalizeFunc {
 	return func(err error) error { return cause(ctx, begun, norm(err)) }
 }
 
-func (r runner) QueryContext(ctx context.Context, query string, args ...any) (liteorm.Rows, error) {
+func (r runner) Query(ctx context.Context, query string, args ...any) (liteorm.Rows, error) {
 	if err := r.open.Check(); err != nil {
 		return nil, err
 	}
@@ -298,7 +298,7 @@ func (r runner) QueryContext(ctx context.Context, query string, args ...any) (li
 	return &rowsAdapter{rows: rows, norm: r.normRows(ctx), readTime: r.readTime, textTime: r.textTime, readText: r.readText, keepBytes: r.keepBytes, open: r.open.Add(r.owner, rows.Close)}, nil
 }
 
-func (r runner) ExecContext(ctx context.Context, query string, args ...any) (liteorm.Result, error) {
+func (r runner) Exec(ctx context.Context, query string, args ...any) (liteorm.Result, error) {
 	if err := r.open.Check(); err != nil {
 		return nil, err
 	}
@@ -450,22 +450,22 @@ func NewConn(sc *sql.Conn, cfg Config) *Conn {
 	return &Conn{beginner: newBeginner(sc, cfg)}
 }
 
-func (c *Conn) QueryContext(ctx context.Context, query string, args ...any) (liteorm.Rows, error) {
+func (c *Conn) Query(ctx context.Context, query string, args ...any) (liteorm.Rows, error) {
 	if err := c.scope.Check(); err != nil {
 		return nil, err
 	}
-	rows, err := c.beginner.QueryContext(ctx, query, args...)
+	rows, err := c.beginner.Query(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
 	return c.scope.Rows(rows)
 }
 
-func (c *Conn) ExecContext(ctx context.Context, query string, args ...any) (liteorm.Result, error) {
+func (c *Conn) Exec(ctx context.Context, query string, args ...any) (liteorm.Result, error) {
 	if err := c.scope.Check(); err != nil {
 		return nil, err
 	}
-	return c.beginner.ExecContext(ctx, query, args...)
+	return c.beginner.Exec(ctx, query, args...)
 }
 
 func (c *Conn) Ping(ctx context.Context) error {
@@ -622,12 +622,12 @@ type txQuerier struct {
 	n     int                                 // the savepoint's number in saves; 0 for the transaction itself
 }
 
-func (q txQuerier) QueryContext(ctx context.Context, query string, args ...any) (liteorm.Rows, error) {
+func (q txQuerier) Query(ctx context.Context, query string, args ...any) (liteorm.Rows, error) {
 	q.settle(ctx)
 	if err := q.saves.Check(q.n); err != nil {
 		return nil, err
 	}
-	rows, err := q.runner.QueryContext(ctx, query, args...)
+	rows, err := q.runner.Query(ctx, query, args...)
 	if err != nil {
 		q.after(err)
 		return nil, err
@@ -636,12 +636,12 @@ func (q txQuerier) QueryContext(ctx context.Context, query string, args ...any) 
 	return rows, nil
 }
 
-func (q txQuerier) ExecContext(ctx context.Context, query string, args ...any) (liteorm.Result, error) {
+func (q txQuerier) Exec(ctx context.Context, query string, args ...any) (liteorm.Result, error) {
 	q.settle(ctx)
 	if err := q.saves.Check(q.n); err != nil {
 		return nil, err
 	}
-	res, err := q.runner.ExecContext(ctx, query, args...)
+	res, err := q.runner.Exec(ctx, query, args...)
 	if err != nil {
 		q.after(err)
 	}

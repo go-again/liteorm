@@ -19,7 +19,7 @@ func eachBackend(t *testing.T, models []any, tables []string, f func(t *testing.
 		t.Run(string(b.id), func(t *testing.T) {
 			drop := func() {
 				for _, name := range tables {
-					_, _ = b.db.ExecContext(context.Background(), "DROP TABLE IF EXISTS "+string(b.db.Dialect().QuoteIdent(nil, name)))
+					_, _ = b.db.Exec(context.Background(), "DROP TABLE IF EXISTS "+string(b.db.Dialect().QuoteIdent(nil, name)))
 				}
 			}
 			drop()

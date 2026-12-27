@@ -29,7 +29,7 @@ func TestTypedOrderNullsAllBackends(t *testing.T) {
 				"CREATE TABLE ranked_rows (id INTEGER NOT NULL PRIMARY KEY, grp INTEGER NOT NULL, score INTEGER)",
 				"INSERT INTO ranked_rows (id, grp, score) VALUES (1, 1, 20), (2, 1, NULL), (3, 2, 10), (4, 2, NULL), (5, 2, 30)",
 			)
-			t.Cleanup(func() { _, _ = b.db.ExecContext(ctx, "DROP TABLE IF EXISTS ranked_rows") })
+			t.Cleanup(func() { _, _ = b.db.Exec(ctx, "DROP TABLE IF EXISTS ranked_rows") })
 
 			id, score := query.Col[int64]("id"), query.Col[int64]("score")
 			for name, c := range map[string]struct {

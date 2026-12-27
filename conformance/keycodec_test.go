@@ -85,7 +85,7 @@ func TestKeyCodec(t *testing.T) {
 				if b.id == conformance.BackendMySQL || b.id == conformance.BackendMariaDB {
 					stored = strings.ReplaceAll(stored, `\`, `\\`)
 				}
-				if _, err := b.db.ExecContext(ctx, "INSERT INTO kc_grants (id, name) VALUES ('"+stored+"', 'raw')"); err != nil {
+				if _, err := b.db.Exec(ctx, "INSERT INTO kc_grants (id, name) VALUES ('"+stored+"', 'raw')"); err != nil {
 					t.Fatal(err)
 				}
 				got, err := grants.Get(ctx, kcScope{"n": "1", "a": "<2>"})

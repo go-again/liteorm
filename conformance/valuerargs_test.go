@@ -57,7 +57,7 @@ func TestValuerIsCalledOncePerArgument(t *testing.T) {
 		t.Run(string(b.id), func(t *testing.T) {
 			execAll(t, b.db, "DROP TABLE IF EXISTS valuer_rows",
 				"CREATE TABLE valuer_rows (id BIGINT NOT NULL PRIMARY KEY, body VARCHAR(100) NOT NULL)")
-			t.Cleanup(func() { _, _ = b.db.ExecContext(ctx, "DROP TABLE IF EXISTS valuer_rows") })
+			t.Cleanup(func() { _, _ = b.db.Exec(ctx, "DROP TABLE IF EXISTS valuer_rows") })
 
 			row := func(id int64) valuerRow { return valuerRow{ID: id, Body: countedText{"text"}} }
 			insert := func(sess liteorm.Session, id int64) error {
@@ -131,7 +131,7 @@ func TestValuerArguments(t *testing.T) {
 			}[b.id]
 			execAll(t, b.db, "DROP TABLE IF EXISTS valuer_values",
 				"CREATE TABLE valuer_values (id INT NOT NULL PRIMARY KEY, body VARCHAR(100) NULL, n INT NULL, made "+timeType+" NULL)")
-			t.Cleanup(func() { _, _ = b.db.ExecContext(ctx, "DROP TABLE IF EXISTS valuer_values") })
+			t.Cleanup(func() { _, _ = b.db.Exec(ctx, "DROP TABLE IF EXISTS valuer_values") })
 			stmt := []byte("INSERT INTO valuer_values (id, body, n, made) VALUES (")
 			for i := range 4 {
 				if i > 0 {
@@ -141,7 +141,7 @@ func TestValuerArguments(t *testing.T) {
 			}
 			stmt = append(stmt, ')')
 			insert := func(id int, body, n, made any) error {
-				_, err := b.db.ExecContext(ctx, string(stmt), id, body, n, made)
+				_, err := b.db.Exec(ctx, string(stmt), id, body, n, made)
 				return err
 			}
 			if err := insert(1, (*countedText)(nil), sql.NullInt32{}, sql.NullTime{}); err != nil {
@@ -198,7 +198,7 @@ func TestMSSQLValuerParameterTypes(t *testing.T) {
 		// SQL_VARIANT_PROPERTY yields NULL for a NULL, so the type is read from
 		// the column a SELECT INTO would create.
 		var got string
-		if err := db.QueryRowContext(t.Context(),
+		if err := db.QueryRow(t.Context(),
 			"SELECT @p1 AS v INTO #valuer_param; SELECT t.name FROM tempdb.sys.columns c JOIN tempdb.sys.types t ON t.user_type_id = c.user_type_id WHERE c.object_id = OBJECT_ID('tempdb..#valuer_param')", c.arg).Scan(&got); err != nil {
 			t.Errorf("%T: %v", c.arg, err)
 			continue

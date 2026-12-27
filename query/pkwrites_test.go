@@ -117,7 +117,7 @@ func TestRepoKeyedVerbsNeedAKey(t *testing.T) {
 	}
 }
 
-// lastIDSession answers ExecContext with a result that reports a last insert id.
+// lastIDSession answers Exec with a result that reports a last insert id.
 type lastIDSession struct {
 	fakeSession
 	id int64
@@ -128,8 +128,8 @@ type lastIDResult struct{ id int64 }
 func (lastIDResult) RowsAffected() int64            { return 1 }
 func (r lastIDResult) LastInsertId() (int64, error) { return r.id, nil }
 
-func (s *lastIDSession) ExecContext(ctx context.Context, q string, args ...any) (liteorm.Result, error) {
-	_, _ = s.fakeSession.ExecContext(ctx, q, args...)
+func (s *lastIDSession) Exec(ctx context.Context, q string, args ...any) (liteorm.Result, error) {
+	_, _ = s.fakeSession.Exec(ctx, q, args...)
 	return lastIDResult{s.id}, nil
 }
 

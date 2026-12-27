@@ -101,7 +101,7 @@ func upEntries[T any](t *testing.T, sess liteorm.Session) map[string]string {
 	if !specs[0].RowidKeyed() {
 		key = specs[0].PKColumn
 	}
-	rows, err := sess.QueryContext(context.Background(), `SELECT CAST(`+key+` AS TEXT), hex(embedding) FROM "`+specs[0].Name+`"`)
+	rows, err := sess.Query(context.Background(), `SELECT CAST(`+key+` AS TEXT), hex(embedding) FROM "`+specs[0].Name+`"`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,7 +130,7 @@ func (k upKind[T]) check(t *testing.T, sess liteorm.Session, table string, want 
 		if !k.column {
 			embedding = k.stored(vec)
 		}
-		rows, err := sess.QueryContext(context.Background(), `SELECT CAST(`+k.keyColumn(t)+` AS TEXT), hex(`+embedding+`) FROM "`+table+`" WHERE slug = ?`, slug)
+		rows, err := sess.Query(context.Background(), `SELECT CAST(`+k.keyColumn(t)+` AS TEXT), hex(`+embedding+`) FROM "`+table+`" WHERE slug = ?`, slug)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -259,7 +259,7 @@ func (k upKind[T]) run(t *testing.T) {
 				if err := orm.AutoMigrate[T](ctx, db); err != nil {
 					t.Fatal(err)
 				}
-				if _, err := db.ExecContext(ctx, `CREATE TRIGGER refuse BEFORE UPDATE ON "`+s.Table+`" WHEN NEW.title = 'refused' BEGIN SELECT RAISE(IGNORE); END`); err != nil {
+				if _, err := db.Exec(ctx, `CREATE TRIGGER refuse BEFORE UPDATE ON "`+s.Table+`" WHEN NEW.title = 'refused' BEGIN SELECT RAISE(IGNORE); END`); err != nil {
 					t.Fatal(err)
 				}
 				if err := orm.NewRepo[T](db).Create(ctx, k.model(1, "a", "old", 1)); err != nil {
@@ -344,7 +344,7 @@ func TestEmptyHookSyncedIndex(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.ExecContext(ctx, `INSERT INTO "`+specs[0].Name+`"(code, embedding) VALUES ('k9', vec_quantize_binary(vec_f32(?)))`, vblob(upVec(2)...)); err != nil {
+	if _, err := db.Exec(ctx, `INSERT INTO "`+specs[0].Name+`"(code, embedding) VALUES ('k9', vec_quantize_binary(vec_f32(?)))`, vblob(upVec(2)...)); err != nil {
 		t.Fatal(err)
 	}
 	if err := orm.DropSearchIndexes[upString](ctx, db); err != nil {

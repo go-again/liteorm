@@ -14,7 +14,7 @@ import "liteorm.org/dialect/sqlite/changeset"
 cs, err := changeset.Capture(ctx, db, []string{"users", "orders"},
 	func(ctx context.Context, s liteorm.Session) error {
 		// Mutations MUST use s — the pinned session — to be recorded.
-		_, err := s.ExecContext(ctx, `UPDATE users SET name = ? WHERE id = ?`, "Ada", 1)
+		_, err := s.Exec(ctx, `UPDATE users SET name = ? WHERE id = ?`, "Ada", 1)
 		return err
 	},
 )

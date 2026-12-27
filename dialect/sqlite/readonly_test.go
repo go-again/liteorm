@@ -30,7 +30,7 @@ func openReadOnlyTest(t *testing.T) *liteorm.DB {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	if _, err := db.ExecContext(context.Background(), "CREATE TABLE ro (id INTEGER PRIMARY KEY, n INTEGER NOT NULL)"); err != nil {
+	if _, err := db.Exec(context.Background(), "CREATE TABLE ro (id INTEGER PRIMARY KEY, n INTEGER NOT NULL)"); err != nil {
 		t.Fatal(err)
 	}
 	return db
@@ -47,10 +47,10 @@ func TestReadOnlyTxRefusesWrites(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	if _, err := tx.QueryContext(ctx, "SELECT n FROM ro"); err != nil {
+	if _, err := tx.Query(ctx, "SELECT n FROM ro"); err != nil {
 		t.Fatalf("read in a read-only transaction: %v", err)
 	}
-	if _, err := tx.ExecContext(ctx, "INSERT INTO ro (n) VALUES (1)"); !isReadOnlyErr(err) {
+	if _, err := tx.Exec(ctx, "INSERT INTO ro (n) VALUES (1)"); !isReadOnlyErr(err) {
 		t.Fatalf("write in a read-only transaction: err = %v, want ErrReadOnly over SQLITE_READONLY", err)
 	}
 	sp, err := tx.Begin(ctx)
@@ -60,7 +60,7 @@ func TestReadOnlyTxRefusesWrites(t *testing.T) {
 	if err := sp.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := tx.ExecContext(ctx, "INSERT INTO ro (n) VALUES (1)"); !isReadOnlyErr(err) {
+	if _, err := tx.Exec(ctx, "INSERT INTO ro (n) VALUES (1)"); !isReadOnlyErr(err) {
 		t.Fatalf("write after a nested savepoint: err = %v, want ErrReadOnly over SQLITE_READONLY", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -77,7 +77,7 @@ func TestReadOnlyTxRestoresConnection(t *testing.T) {
 		"commit":   func(tx *liteorm.BoundTx) error { return tx.Commit(ctx) },
 		"rollback": func(tx *liteorm.BoundTx) error { return tx.Rollback(ctx) },
 		"failed write then rollback": func(tx *liteorm.BoundTx) error {
-			if _, err := tx.ExecContext(ctx, "INSERT INTO ro (n) VALUES (1)"); err == nil {
+			if _, err := tx.Exec(ctx, "INSERT INTO ro (n) VALUES (1)"); err == nil {
 				t.Error("write in a read-only transaction succeeded")
 			}
 			return tx.Rollback(ctx)
@@ -94,7 +94,7 @@ func TestReadOnlyTxRestoresConnection(t *testing.T) {
 				if err := finish(tx); err != nil {
 					return err
 				}
-				_, err = p.ExecContext(ctx, "INSERT INTO ro (n) VALUES (2)")
+				_, err = p.Exec(ctx, "INSERT INTO ro (n) VALUES (2)")
 				return err
 			})
 			if err != nil {
@@ -115,7 +115,7 @@ func TestReadOnlyTxRestoresConnection(t *testing.T) {
 			if err := finish(tx); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := db.ExecContext(ctx, "INSERT INTO ro (n) VALUES (2)"); err != nil {
+			if _, err := db.Exec(ctx, "INSERT INTO ro (n) VALUES (2)"); err != nil {
 				t.Fatalf("write on the pool after the read-only transaction: %v", err)
 			}
 		})
@@ -128,10 +128,10 @@ func TestReadOnlyTxKeepsQueryOnlyConnection(t *testing.T) {
 	ctx := context.Background()
 	db := openReadOnlyTest(t)
 	err := db.RunPinned(ctx, func(p *liteorm.DB) error {
-		if _, err := p.ExecContext(ctx, "PRAGMA query_only = 1"); err != nil {
+		if _, err := p.Exec(ctx, "PRAGMA query_only = 1"); err != nil {
 			return err
 		}
-		defer func() { _, _ = p.ExecContext(ctx, "PRAGMA query_only = 0") }()
+		defer func() { _, _ = p.Exec(ctx, "PRAGMA query_only = 0") }()
 		tx, err := p.BeginTx(ctx, liteorm.TxOptions{ReadOnly: true})
 		if err != nil {
 			return err
@@ -139,7 +139,7 @@ func TestReadOnlyTxKeepsQueryOnlyConnection(t *testing.T) {
 		if err := tx.Commit(ctx); err != nil {
 			return err
 		}
-		if _, err := p.ExecContext(ctx, "INSERT INTO ro (n) VALUES (1)"); !isReadOnlyErr(err) {
+		if _, err := p.Exec(ctx, "INSERT INTO ro (n) VALUES (1)"); !isReadOnlyErr(err) {
 			t.Errorf("write after the transaction: err = %v, want ErrReadOnly over SQLITE_READONLY", err)
 		}
 		return nil
@@ -166,7 +166,7 @@ func TestReadOnlyTxCanceledContext(t *testing.T) {
 	}
 	cancel()
 	_ = tx.Rollback(ctx) // the transaction may already be rolled back by the cancellation
-	if _, err := db.ExecContext(context.Background(), "INSERT INTO ro (n) VALUES (1)"); err != nil {
+	if _, err := db.Exec(context.Background(), "INSERT INTO ro (n) VALUES (1)"); err != nil {
 		t.Fatalf("write after a canceled read-only transaction: %v", err)
 	}
 }
@@ -182,7 +182,7 @@ func TestReadOnlyTxReleasesConnectionWhenContextEnds(t *testing.T) {
 			cancel()
 			t.Fatal(err)
 		}
-		rows, err := tx.QueryContext(ctx, "SELECT n FROM ro")
+		rows, err := tx.Query(ctx, "SELECT n FROM ro")
 		if err != nil {
 			cancel()
 			t.Fatal(err)
@@ -194,7 +194,7 @@ func TestReadOnlyTxReleasesConnectionWhenContextEnds(t *testing.T) {
 	}
 	open := func(t *testing.T) *liteorm.DB {
 		db := openReadOnlyTest(t)
-		if _, err := db.ExecContext(context.Background(), "INSERT INTO ro (n) VALUES (1), (2), (3)"); err != nil {
+		if _, err := db.Exec(context.Background(), "INSERT INTO ro (n) VALUES (1), (2), (3)"); err != nil {
 			t.Fatal(err)
 		}
 		return db
@@ -211,7 +211,7 @@ func TestReadOnlyTxReleasesConnectionWhenContextEnds(t *testing.T) {
 			cancel()
 			wctx, stop := context.WithTimeout(context.Background(), 5*time.Second)
 			defer stop()
-			if _, err := db.ExecContext(wctx, "INSERT INTO ro (n) VALUES (4)"); err != nil {
+			if _, err := db.Exec(wctx, "INSERT INTO ro (n) VALUES (4)"); err != nil {
 				t.Errorf("write while the canceled transaction is not rolled back: %v", err)
 			}
 			if err := end(tx); !errors.Is(err, sql.ErrTxDone) {
@@ -229,7 +229,7 @@ func TestReadOnlyTxReleasesConnectionWhenContextEnds(t *testing.T) {
 			cancel()
 			deadline := time.Now().Add(5 * time.Second)
 			for {
-				_, err := p.ExecContext(context.Background(), "INSERT INTO ro (n) VALUES (4)")
+				_, err := p.Exec(context.Background(), "INSERT INTO ro (n) VALUES (4)")
 				if err == nil || time.Now().After(deadline) {
 					_ = tx.Rollback(context.Background())
 					return err

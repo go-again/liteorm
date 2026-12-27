@@ -66,7 +66,7 @@ func TestConversionOfDriverTimes(t *testing.T) {
 				if _, err := raw.ExecContext(ctx, "INSERT INTO events (at) VALUES (?)", at); err != nil { // as the driver writes it
 					t.Fatal(err)
 				}
-				if _, err := db.ExecContext(ctx, "UPDATE events SET want = ? WHERE id = last_insert_rowid() OR id = (SELECT max(id) FROM events)", at); err != nil {
+				if _, err := db.Exec(ctx, "UPDATE events SET want = ? WHERE id = last_insert_rowid() OR id = (SELECT max(id) FROM events)", at); err != nil {
 					t.Fatal(err)
 				}
 				n++
@@ -80,16 +80,16 @@ func TestConversionOfDriverTimes(t *testing.T) {
 		"2026-02-30T03:04:05Z", "2026-13-01T03:04:05Z", "2026-01-02T24:00:00Z", "2026-01-02T03:04:60Z", "2026-01-02T03:04:05+24:00", "2026-01-02T03:04:05+02:60", "2026-01-02T03:04:05+0200",
 		"0000-01-01T01:00:00+02:00", "9999-12-31T23:00:00-02:00", "2026-01-02T03:04:05Z\x00", []byte("2026-01-02T03:04:05Z"), `{"at":"2026-01-02T03:04:05Z"}`, " 2026-01-02T03:04:05Z",
 	} {
-		if _, err := db.ExecContext(ctx, kept, v); err != nil {
+		if _, err := db.Exec(ctx, kept, v); err != nil {
 			t.Fatal(err)
 		}
 	}
 	// Digits that a driver of another language writes.
-	if _, err := db.ExecContext(ctx, "INSERT INTO events (at, want) VALUES ('2026-01-02T03:04:05.500Z', '2026-01-02 03:04:05.5 +0000 UTC'), ('2026-01-02T03:04:05.000000000+00:00', '2026-01-02 03:04:05 +0000 UTC')"); err != nil {
+	if _, err := db.Exec(ctx, "INSERT INTO events (at, want) VALUES ('2026-01-02T03:04:05.500Z', '2026-01-02 03:04:05.5 +0000 UTC'), ('2026-01-02T03:04:05.000000000+00:00', '2026-01-02 03:04:05 +0000 UTC')"); err != nil {
 		t.Fatal(err)
 	}
 	for run := range 2 {
-		if err := liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error { _, err := tx.ExecContext(ctx, convert); return err }); err != nil {
+		if err := liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error { _, err := tx.Exec(ctx, convert); return err }); err != nil {
 			t.Fatal(err)
 		}
 		wrong, err := query.Raw[string](ctx, db, "SELECT id || ': ' || quote(at) || ', want ' || quote(want) FROM events WHERE at IS NOT want OR typeof(at) <> typeof(want)")

@@ -13,7 +13,7 @@ Each dialect writes bind-variable placeholders in its native style. Predicates, 
 | Postgres | `$1`, `$2`, … |
 | SQL Server | `@p1`, `@p2`, … |
 
-Raw SQL is passed to the driver untouched: when you write a whole statement for a backend (`query.Raw`, `ExecContext`/`QueryContext` on a session, a generated query), use that backend's placeholder style. `query.RawWithMarkers` and `query.ExecWithMarkers` take a whole statement with `?` markers on every backend (see [raw SQL](../guides/query-raw.md#one-statement-for-every-backend)). A slice bound to the marker after an `IN` becomes one parameter per element in either kind of `?` text (see [a list after IN](../guides/query-raw.md#a-list-after-in)).
+Raw SQL is passed to the driver untouched: when you write a whole statement for a backend (`query.Raw`, `Exec`/`Query` on a session, a generated query), use that backend's placeholder style. `query.RawWithMarkers` and `query.ExecWithMarkers` take a whole statement with `?` markers on every backend (see [raw SQL](../guides/query-raw.md#one-statement-for-every-backend)). A slice bound to the marker after an `IN` becomes one parameter per element in either kind of `?` text (see [a list after IN](../guides/query-raw.md#a-list-after-in)).
 
 ## Identifier quoting
 

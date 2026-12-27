@@ -102,7 +102,7 @@ func TestUniqueIndexRules(t *testing.T) {
 					t.Errorf("the indexes changed: %v -> %v", before, after)
 				}
 				execAll(t, db, "INSERT INTO url_item (id, code, score) VALUES "+c.rows[0])
-				if _, err := db.ExecContext(ctx, "INSERT INTO url_item (id, code, score) VALUES "+c.rows[1]); err == nil {
+				if _, err := db.Exec(ctx, "INSERT INTO url_item (id, code, score) VALUES "+c.rows[1]); err == nil {
 					t.Error("the table took a row the live index refuses")
 				}
 			})

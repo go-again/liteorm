@@ -52,10 +52,10 @@ func TestTransaction_ReadThenWriteUnderContention(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer func() { _ = db.Close() }()
-			if _, err := db.ExecContext(ctx, "CREATE TABLE c (n INTEGER NOT NULL)"); err != nil {
+			if _, err := db.Exec(ctx, "CREATE TABLE c (n INTEGER NOT NULL)"); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := db.ExecContext(ctx, "INSERT INTO c (n) VALUES (0)"); err != nil {
+			if _, err := db.Exec(ctx, "INSERT INTO c (n) VALUES (0)"); err != nil {
 				t.Fatal(err)
 			}
 			const workers = 8
@@ -67,7 +67,7 @@ func TestTransaction_ReadThenWriteUnderContention(t *testing.T) {
 					start.Wait()
 					errs <- liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
 						var n int64
-						rows, err := tx.QueryContext(ctx, "SELECT n FROM c")
+						rows, err := tx.Query(ctx, "SELECT n FROM c")
 						if err != nil {
 							return err
 						}
@@ -81,7 +81,7 @@ func TestTransaction_ReadThenWriteUnderContention(t *testing.T) {
 							return err
 						}
 						time.Sleep(time.Millisecond) // widen the read-to-write window
-						_, err = tx.ExecContext(ctx, "UPDATE c SET n = ?", n+1)
+						_, err = tx.Exec(ctx, "UPDATE c SET n = ?", n+1)
 						return err
 					})
 				})
@@ -122,7 +122,7 @@ func TestTransaction_LockModes(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = db.Close() })
-		if _, err := db.ExecContext(ctx, "CREATE TABLE c (n INTEGER)"); err != nil {
+		if _, err := db.Exec(ctx, "CREATE TABLE c (n INTEGER)"); err != nil {
 			t.Fatal(err)
 		}
 		return db
@@ -135,7 +135,7 @@ func TestTransaction_LockModes(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer func() { _ = w.Rollback(ctx) }()
-		if _, err := w.ExecContext(ctx, "INSERT INTO c (n) VALUES (1)"); err != nil {
+		if _, err := w.Exec(ctx, "INSERT INTO c (n) VALUES (1)"); err != nil {
 			t.Fatal(err)
 		}
 		bctx, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
@@ -170,7 +170,7 @@ func TestTransaction_LockModes(t *testing.T) {
 
 func scalarN(t *testing.T, db *liteorm.DB, q string) int64 {
 	t.Helper()
-	rows, err := db.QueryContext(context.Background(), q)
+	rows, err := db.Query(context.Background(), q)
 	if err != nil {
 		t.Fatal(err)
 	}

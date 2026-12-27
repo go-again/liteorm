@@ -32,11 +32,11 @@ func (r *ctxRows) Values() ([]any, error)     { return []any{1}, r.ctx.Err() }
 // ctxConn answers every query with rows bound to the query's context.
 type ctxConn struct {
 	noTxConn
-	during func(ctx context.Context) error // runs inside QueryContext, when set
+	during func(ctx context.Context) error // runs inside Query, when set
 	ctx    context.Context                 // the last query's context
 }
 
-func (c *ctxConn) QueryContext(ctx context.Context, _ string, _ ...any) (Rows, error) {
+func (c *ctxConn) Query(ctx context.Context, _ string, _ ...any) (Rows, error) {
 	c.ctx = ctx
 	if c.during != nil {
 		if err := c.during(ctx); err != nil {
@@ -70,7 +70,7 @@ func (o *scopedObserver) AfterQuery(ctx context.Context, _ *QueryEvent) {
 func TestObserver_CancelInAfterQueryKeepsRows(t *testing.T) {
 	c, o := &ctxConn{}, &scopedObserver{}
 	db := New(c, sqlgen.SQLite, WithObserver(o))
-	rows, err := db.QueryContext(context.Background(), "SELECT n")
+	rows, err := db.Query(context.Background(), "SELECT n")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,7 +103,7 @@ func TestObserver_CancelInAfterQueryKeepsRows(t *testing.T) {
 func TestObserver_CallerCancelStopsRows(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	rows, err := New(&ctxConn{}, sqlgen.SQLite, WithObserver(&scopedObserver{})).QueryContext(ctx, "SELECT n")
+	rows, err := New(&ctxConn{}, sqlgen.SQLite, WithObserver(&scopedObserver{})).Query(ctx, "SELECT n")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +131,7 @@ func (deadlineObserver) AfterQuery(context.Context, *QueryEvent) {}
 // applies while the statement executes, and is reported as a deadline.
 func TestObserver_DerivedDeadlineStopsStatement(t *testing.T) {
 	c := &ctxConn{during: func(ctx context.Context) error { <-ctx.Done(); return ctx.Err() }}
-	_, err := New(c, sqlgen.SQLite, WithObserver(deadlineObserver{})).QueryContext(context.Background(), "SELECT n")
+	_, err := New(c, sqlgen.SQLite, WithObserver(deadlineObserver{})).Query(context.Background(), "SELECT n")
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("err = %v, want context.DeadlineExceeded", err)
 	}

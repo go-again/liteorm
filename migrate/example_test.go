@@ -76,11 +76,11 @@ func ExampleGoMigrator() {
 	ctx := context.Background()
 	migs := []migrate.GoMigration{
 		{Name: "202601021504", Up: func(ctx context.Context, db liteorm.Transactor) error {
-			_, err := db.ExecContext(ctx, "UPDATE users SET name = TRIM(name)")
+			_, err := db.Exec(ctx, "UPDATE users SET name = TRIM(name)")
 			return err
 		}},
 		{Name: "202602031200", NoTx: true, Up: func(ctx context.Context, db liteorm.Transactor) error {
-			_, err := db.ExecContext(ctx, "CREATE INDEX CONCURRENTLY idx_users_name ON users (name)")
+			_, err := db.Exec(ctx, "CREATE INDEX CONCURRENTLY idx_users_name ON users (name)")
 			return err
 		}},
 	}

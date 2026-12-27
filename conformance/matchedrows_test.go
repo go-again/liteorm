@@ -26,7 +26,7 @@ func TestMatchedRowsAllBackends(t *testing.T) {
 	for _, b := range liveBackends(t) {
 		t.Run(string(b.id), func(t *testing.T) {
 			execAll(t, b.db, "DROP TABLE IF EXISTS mr_rows")
-			t.Cleanup(func() { _, _ = b.db.ExecContext(ctx, "DROP TABLE IF EXISTS mr_rows") })
+			t.Cleanup(func() { _, _ = b.db.Exec(ctx, "DROP TABLE IF EXISTS mr_rows") })
 			if err := orm.AutoMigrate[mrRow](ctx, b.db); err != nil {
 				t.Fatal(err)
 			}
@@ -49,7 +49,7 @@ func TestMatchedRowsAllBackends(t *testing.T) {
 				t.Errorf("Restore of a live row: %v", err)
 			}
 
-			res, err := b.db.ExecContext(ctx, "UPDATE mr_rows SET name = 'same' WHERE id = 1")
+			res, err := b.db.Exec(ctx, "UPDATE mr_rows SET name = 'same' WHERE id = 1")
 			if err != nil {
 				t.Fatal(err)
 			}

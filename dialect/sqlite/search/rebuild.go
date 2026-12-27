@@ -55,7 +55,7 @@ func Rebuild[T any](ctx context.Context, sess liteorm.Session) error {
 	}
 	run := func(s liteorm.Session) error {
 		for _, q := range stmts {
-			if _, err := s.ExecContext(ctx, q); err != nil {
+			if _, err := s.Exec(ctx, q); err != nil {
 				return fmt.Errorf("search: rebuild %T: %w", *new(T), err)
 			}
 		}

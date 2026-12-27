@@ -83,7 +83,7 @@ func TestOpenConnector_Live(t *testing.T) {
 			}
 			for range 3 {
 				var timeout int
-				if err := db.QueryRowContext(ctx, "SELECT @@LOCK_TIMEOUT").Scan(&timeout); err != nil || timeout != 1234 {
+				if err := db.QueryRow(ctx, "SELECT @@LOCK_TIMEOUT").Scan(&timeout); err != nil || timeout != 1234 {
 					t.Fatalf("LOCK_TIMEOUT = %d, %v; want the session setting 1234", timeout, err)
 				}
 			}

@@ -25,7 +25,7 @@ func DropTriggers(ctx context.Context, sess liteorm.Session, names ...string) er
 			return fmt.Errorf("sqlite: DropTriggers: empty trigger name")
 		}
 		q := "DROP TRIGGER IF EXISTS " + string(d.QuoteIdent(nil, name))
-		if _, err := sess.ExecContext(ctx, q); err != nil {
+		if _, err := sess.Exec(ctx, q); err != nil {
 			return fmt.Errorf("sqlite: DropTriggers: drop %s: %w", name, err)
 		}
 	}

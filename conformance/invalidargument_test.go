@@ -36,7 +36,7 @@ func TestInvalidArgumentsAllBackends(t *testing.T) {
 				t.Fatal(err)
 			}
 			table := orm.NewRepo[measurement](b.db)
-			t.Cleanup(func() { _, _ = b.db.ExecContext(ctx, "DROP TABLE IF EXISTS arg_measurements") })
+			t.Cleanup(func() { _, _ = b.db.Exec(ctx, "DROP TABLE IF EXISTS arg_measurements") })
 
 			refused := func(t *testing.T, path string, err error) {
 				t.Helper()

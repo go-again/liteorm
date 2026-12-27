@@ -62,7 +62,7 @@ func TestListenerOwnConnection(t *testing.T) {
 	short, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	if err := liteorm.Transaction(short, db, func(tx *liteorm.BoundTx) error {
-		_, err := tx.ExecContext(short, "SELECT 1")
+		_, err := tx.Exec(short, "SELECT 1")
 		return err
 	}); err != nil {
 		t.Errorf("a transaction beside the listeners: %v", err)

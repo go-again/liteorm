@@ -20,7 +20,7 @@ type deadlocking struct {
 	leavesRow      bool // the statement that runs writes no row
 }
 
-func (d *deadlocking) ExecContext(context.Context, string, ...any) (liteorm.Result, error) {
+func (d *deadlocking) Exec(context.Context, string, ...any) (liteorm.Result, error) {
 	if d.ran++; d.ran <= d.deadlocks {
 		return nil, d.fails
 	}
@@ -56,8 +56,8 @@ type deadlockingTx struct {
 	db *deadlocking
 }
 
-func (tx deadlockingTx) ExecContext(ctx context.Context, query string, args ...any) (liteorm.Result, error) {
-	return tx.db.ExecContext(ctx, query, args...)
+func (tx deadlockingTx) Exec(ctx context.Context, query string, args ...any) (liteorm.Result, error) {
+	return tx.db.Exec(ctx, query, args...)
 }
 
 func (deadlockingTx) Rollback(context.Context) error { return nil }

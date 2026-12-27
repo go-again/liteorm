@@ -215,7 +215,7 @@ func TestORMReadsMSSQL(t *testing.T) {
 func ormReadScenarios(t *testing.T, db *liteorm.DB) {
 	ctx := context.Background()
 	for _, tbl := range ormReadTables {
-		if _, err := db.ExecContext(ctx, "DROP TABLE IF EXISTS "+tbl); err != nil {
+		if _, err := db.Exec(ctx, "DROP TABLE IF EXISTS "+tbl); err != nil {
 			t.Fatal(err)
 		}
 	}

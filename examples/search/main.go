@@ -101,7 +101,7 @@ func run() error {
 	// ===== Low-level building blocks: drive the vec/fts sidecars by hand, for
 	// callers that own the index lifecycle.
 	section("Low-level: manage the sidecars yourself")
-	if _, err := db.ExecContext(ctx, `CREATE TABLE docs (
+	if _, err := db.Exec(ctx, `CREATE TABLE docs (
 		id INTEGER PRIMARY KEY,
 		title TEXT NOT NULL,
 		body  TEXT NOT NULL
@@ -119,7 +119,7 @@ func run() error {
 		return err
 	}
 	for _, c := range corpus {
-		if _, err := db.ExecContext(ctx, `INSERT INTO docs (id, title, body) VALUES (?, ?, ?)`, c.doc.ID, c.doc.Title, c.doc.Body); err != nil {
+		if _, err := db.Exec(ctx, `INSERT INTO docs (id, title, body) VALUES (?, ?, ?)`, c.doc.ID, c.doc.Title, c.doc.Body); err != nil {
 			return err
 		}
 		if err := vidx.Add(ctx, c.doc.ID, c.emb); err != nil {

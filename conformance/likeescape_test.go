@@ -29,7 +29,7 @@ func TestLiteralSubstringAllBackends(t *testing.T) {
 			if err := orm.AutoMigrate[likeRow](ctx, b.db); err != nil {
 				t.Fatal(err)
 			}
-			t.Cleanup(func() { _, _ = b.db.ExecContext(ctx, "DROP TABLE IF EXISTS like_rows") })
+			t.Cleanup(func() { _, _ = b.db.Exec(ctx, "DROP TABLE IF EXISTS like_rows") })
 			for _, v := range values {
 				if err := query.NewRepo[likeRow](b.db).Insert(ctx, &likeRow{Txt: v}); err != nil {
 					t.Fatal(err)

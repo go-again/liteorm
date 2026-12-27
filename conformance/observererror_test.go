@@ -64,7 +64,7 @@ func TestObserverSeesQueryFailureAllBackends(t *testing.T) {
 				return
 			}
 			var n int64
-			err = b.db.QueryRowContext(ctx, fails).Scan(&n)
+			err = b.db.QueryRow(ctx, fails).Scan(&n)
 			if err == nil {
 				t.Fatalf("%s gave %d", fails, n)
 			}
@@ -85,7 +85,7 @@ func TestObservedQueryRowsAllBackends(t *testing.T) {
 			t.Cleanup(func() { closeWithin(t, b.db) })
 			setupQPItems(t, b)
 			for where, want := range map[string]int{"id > 0": 5, "id = 1": 1, "id < 0": 0} {
-				rows, err := b.db.QueryContext(ctx, "SELECT id, name FROM qp_items WHERE "+where+" ORDER BY id")
+				rows, err := b.db.Query(ctx, "SELECT id, name FROM qp_items WHERE "+where+" ORDER BY id")
 				if err != nil {
 					t.Fatal(err)
 				}

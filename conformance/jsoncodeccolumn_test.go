@@ -35,7 +35,7 @@ func TestJSONKeyOnACodecColumn(t *testing.T) {
 				t.Skip("no JSON key extraction")
 			}
 			execAll(t, b.db, "DROP TABLE IF EXISTS json_codec_docs")
-			t.Cleanup(func() { _, _ = b.db.ExecContext(ctx, "DROP TABLE IF EXISTS json_codec_docs") })
+			t.Cleanup(func() { _, _ = b.db.Exec(ctx, "DROP TABLE IF EXISTS json_codec_docs") })
 			if err := orm.AutoMigrate[jsonCodecDoc](ctx, b.db); err != nil {
 				t.Fatal(err)
 			}

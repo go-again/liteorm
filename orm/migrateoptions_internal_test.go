@@ -232,12 +232,12 @@ func TestDefaultLiteral(t *testing.T) {
 // created the table, which the catalog shows from then on.
 type racingSession struct{ catalogSession }
 
-func (s *racingSession) ExecContext(ctx context.Context, query string, args ...any) (liteorm.Result, error) {
+func (s *racingSession) Exec(ctx context.Context, query string, args ...any) (liteorm.Result, error) {
 	if len(s.tables) == 0 && strings.HasPrefix(query, "CREATE TABLE") {
 		s.tables = map[string][]string{"opt_parents": {"id"}}
 		return nil, errRaced
 	}
-	return s.catalogSession.ExecContext(ctx, query, args...)
+	return s.catalogSession.Exec(ctx, query, args...)
 }
 
 var errRaced = errors.New("table already exists")

@@ -40,7 +40,7 @@ func TestMSSQLDatetimeReadBackMatches(t *testing.T) {
 	db := openMSSQL(t)
 	execAll(t, db, "DROP TABLE IF EXISTS db_events", dbEventsDDL,
 		"INSERT INTO db_events (id, at, small) VALUES (1, '2026-12-22T10:00:00.120', '2026-12-22T10:00:00'), (2, '2026-12-22T10:00:00.123', '2026-12-22T10:01:00'), (3, '2026-12-22T10:00:00.127', '2026-12-22T10:02:00')")
-	t.Cleanup(func() { _, _ = db.ExecContext(ctx, "DROP TABLE IF EXISTS db_events") })
+	t.Cleanup(func() { _, _ = db.Exec(ctx, "DROP TABLE IF EXISTS db_events") })
 	id, at, small := query.Col[int64]("id"), query.Col[time.Time]("at"), query.Col[time.Time]("small")
 	rows, err := query.Select[dbEvent](db).OrderBy(query.Asc(id)).All(ctx)
 	if err != nil {
@@ -112,7 +112,7 @@ func TestMSSQLDatetimeWrites(t *testing.T) {
 	ctx := context.Background()
 	db := openMSSQL(t)
 	execAll(t, db, "DROP TABLE IF EXISTS db_events", dbEventsDDL)
-	t.Cleanup(func() { _, _ = db.ExecContext(ctx, "DROP TABLE IF EXISTS db_events") })
+	t.Cleanup(func() { _, _ = db.Exec(ctx, "DROP TABLE IF EXISTS db_events") })
 	at := func(i int) time.Time { return time.Date(2026, 5, 6, 7, 8, i, 123456789, time.UTC) }
 	ev := func(i int) dbEvent { return dbEvent{ID: int64(i), At: at(i), Small: at(i)} }
 	repo, q := orm.NewRepo[dbEvent](db), query.NewRepo[dbEvent](db)
@@ -179,7 +179,7 @@ func TestMSSQLVarcharColumns(t *testing.T) {
 	db := openMSSQL(t)
 	execAll(t, db, "DROP TABLE IF EXISTS db_codes",
 		"CREATE TABLE db_codes (code VARCHAR(20) COLLATE SQL_Latin1_General_CP1_CI_AS PRIMARY KEY, fixed CHAR(6) NOT NULL, cyr VARCHAR(20) COLLATE Cyrillic_General_CI_AS NOT NULL, body VARCHAR(MAX) NOT NULL, wide NVARCHAR(20) NOT NULL, old TEXT NOT NULL)")
-	t.Cleanup(func() { _, _ = db.ExecContext(ctx, "DROP TABLE IF EXISTS db_codes") })
+	t.Cleanup(func() { _, _ = db.Exec(ctx, "DROP TABLE IF EXISTS db_codes") })
 	rows := []dbCode{
 		{"a-1", "ab", "plain", strings.Repeat("x", 9000), "Ünï", "old"},
 		{"café", "é", "Привет", strings.Repeat("é", 5000), "日本", "é"},
@@ -235,14 +235,14 @@ func TestMSSQLDeclaredParameterTypes(t *testing.T) {
 	ctx := context.Background()
 	db := openMSSQL(t)
 	execAll(t, db, "DROP TABLE IF EXISTS db_codes", "CREATE TABLE db_codes (code VARCHAR(20) PRIMARY KEY, fixed CHAR(6) NOT NULL, cyr VARCHAR(20) NOT NULL, body VARCHAR(MAX) NOT NULL, wide NVARCHAR(20) NOT NULL, old TEXT NOT NULL)")
-	t.Cleanup(func() { _, _ = db.ExecContext(ctx, "DROP TABLE IF EXISTS db_codes") })
+	t.Cleanup(func() { _, _ = db.Exec(ctx, "DROP TABLE IF EXISTS db_codes") })
 	sent := func(p query.Predicate) string {
 		t.Helper()
 		if _, err := query.Select[dbCode](db).Project("(SELECT TOP (1) t.text FROM sys.dm_exec_requests r CROSS APPLY sys.dm_exec_sql_text(r.sql_handle) t WHERE r.session_id = @@SPID) AS code").Filter(p).All(ctx); err != nil {
 			t.Fatal(err)
 		}
 		var text string
-		err := db.QueryRowContext(ctx, "SELECT TOP (1) t.text FROM sys.dm_exec_query_stats s CROSS APPLY sys.dm_exec_sql_text(s.sql_handle) t WHERE t.text LIKE '(@p1%db_codes%' ORDER BY s.last_execution_time DESC").Scan(&text)
+		err := db.QueryRow(ctx, "SELECT TOP (1) t.text FROM sys.dm_exec_query_stats s CROSS APPLY sys.dm_exec_sql_text(s.sql_handle) t WHERE t.text LIKE '(@p1%db_codes%' ORDER BY s.last_execution_time DESC").Scan(&text)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -50,7 +50,7 @@ func (u *updateCore) returningChanges(ctx context.Context, out any) error {
 	if err != nil {
 		return err
 	}
-	rows, err := u.sess.QueryContext(ctx, q, args...)
+	rows, err := u.sess.Query(ctx, q, args...)
 	if err != nil {
 		return err
 	}

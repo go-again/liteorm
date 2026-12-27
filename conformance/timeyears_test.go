@@ -163,7 +163,7 @@ func TestMSSQLTimeOfDayYear(t *testing.T) {
 					continue
 				}
 				var got string
-				if err := db.QueryRowContext(ctx, "SELECT CONCAT(CONVERT(CHAR(5), at, 108), ' ', CONVERT(CHAR(5), ptr, 108), ' ', CONVERT(CHAR(5), wall, 108)) FROM day_time_rows").Scan(&got); err != nil {
+				if err := db.QueryRow(ctx, "SELECT CONCAT(CONVERT(CHAR(5), at, 108), ' ', CONVERT(CHAR(5), ptr, 108), ' ', CONVERT(CHAR(5), wall, 108)) FROM day_time_rows").Scan(&got); err != nil {
 					t.Fatal(err)
 				}
 				if got != "15:04 15:04 03:04" {

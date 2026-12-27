@@ -106,7 +106,7 @@ func TestNullIntoNamedBytes(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			db := sql.OpenDB(&valueServer{value: c.value})
 			t.Cleanup(func() { _ = db.Close() })
-			rows, err := NewPool(db, Config{Dialect: sqlgen.SQLite}).QueryContext(t.Context(), "SELECT v")
+			rows, err := NewPool(db, Config{Dialect: sqlgen.SQLite}).Query(t.Context(), "SELECT v")
 			if err != nil {
 				t.Fatal(err)
 			}

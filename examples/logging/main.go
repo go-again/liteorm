@@ -51,7 +51,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	if _, err := db.ExecContext(ctx, `CREATE TABLE widgets (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, price INTEGER NOT NULL)`); err != nil {
+	if _, err := db.Exec(ctx, `CREATE TABLE widgets (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, price INTEGER NOT NULL)`); err != nil {
 		return err
 	}
 	repo := query.NewRepo[Widget](db)
@@ -69,10 +69,10 @@ func run() error {
 		return err
 	}
 	defer db2.Close()
-	if _, err := db2.ExecContext(ctx, `CREATE TABLE widgets (id INTEGER PRIMARY KEY, name TEXT NOT NULL, price INTEGER NOT NULL)`); err != nil {
+	if _, err := db2.Exec(ctx, `CREATE TABLE widgets (id INTEGER PRIMARY KEY, name TEXT NOT NULL, price INTEGER NOT NULL)`); err != nil {
 		return err
 	}
-	_, _ = db2.QueryContext(ctx, `SELECT count(*) FROM widgets`)
+	_, _ = db2.Query(ctx, `SELECT count(*) FROM widgets`)
 
 	// ---- 3. Redacting argument values ----
 	fmt.Println("\n── args redacted (WithLogArgs(false)) ──")
@@ -80,7 +80,7 @@ func run() error {
 		liteorm.WithLogger(slog.New(devlog.NewHandler(os.Stdout, &devlog.Options{NoColor: true}))),
 		liteorm.WithLogArgs(false))
 	defer db3.Close()
-	_, _ = db3.ExecContext(ctx, `CREATE TABLE secrets (id INTEGER PRIMARY KEY, token TEXT)`)
-	_, _ = db3.ExecContext(ctx, `INSERT INTO secrets (token) VALUES (?)`, "s3cr3t")
+	_, _ = db3.Exec(ctx, `CREATE TABLE secrets (id INTEGER PRIMARY KEY, token TEXT)`)
+	_, _ = db3.Exec(ctx, `INSERT INTO secrets (token) VALUES (?)`, "s3cr3t")
 	return nil
 }

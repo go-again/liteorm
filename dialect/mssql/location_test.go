@@ -36,7 +36,7 @@ func openIn(t *testing.T, opts ...liteorm.Option) *liteorm.DB {
 		t.Fatal(err)
 	}
 	exec := func(stmt string) {
-		if _, err := db.ExecContext(t.Context(), stmt); err != nil {
+		if _, err := db.Exec(t.Context(), stmt); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -89,11 +89,11 @@ func TestWithLocation_Live(t *testing.T) {
 				t.Fatal(err)
 			}
 			if err := liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
-				_, err := tx.ExecContext(ctx, "INSERT INTO location_events (id, d1, d2, small, day, sent) SELECT 4, @p1, @p1, @p1, @p1, @p1", at)
+				_, err := tx.Exec(ctx, "INSERT INTO location_events (id, d1, d2, small, day, sent) SELECT 4, @p1, @p1, @p1, @p1, @p1", at)
 				if err != nil {
 					return err
 				}
-				_, err = tx.ExecContext(ctx, "UPDATE location_events SET d1 = @p1, sent = @p1 WHERE id = 4", at)
+				_, err = tx.Exec(ctx, "UPDATE location_events SET d1 = @p1, sent = @p1 WHERE id = 4", at)
 				return err
 			}); err != nil {
 				t.Fatal(err)
@@ -160,7 +160,7 @@ func TestWithLocation_Live(t *testing.T) {
 			}
 			type values struct{ Param, Off, Null any }
 			var v values
-			if err := db.QueryRowContext(ctx, "SELECT @p1, sent, CAST(NULL AS datetime) FROM location_events WHERE id = 1", at).Scan(&v.Param, &v.Off, &v.Null); err != nil {
+			if err := db.QueryRow(ctx, "SELECT @p1, sent, CAST(NULL AS datetime) FROM location_events WHERE id = 1", at).Scan(&v.Param, &v.Off, &v.Null); err != nil {
 				t.Fatal(err)
 			}
 			if p, ok := v.Param.(time.Time); !ok || !p.Equal(at) {
@@ -188,7 +188,7 @@ func TestWithLocationZeroTime_Live(t *testing.T) {
 		noon := time.Date(1, 1, 1, 12, 0, 0, 0, loc)
 		var stored string
 		var zero, day time.Time
-		err = db.QueryRowContext(t.Context(), `DECLARE @t TABLE (z datetime2, d time);
+		err = db.QueryRow(t.Context(), `DECLARE @t TABLE (z datetime2, d time);
 			INSERT INTO @t VALUES (@p1, @p2); SELECT CONVERT(varchar(19), z, 126), z, d FROM @t WHERE z = @p1`,
 			time.Time{}, noon).Scan(&stored, &zero, &day)
 		_ = db.Close()
@@ -209,7 +209,7 @@ func TestWithLocationPinned_Live(t *testing.T) {
 		return liteorm.Transaction(t.Context(), p, func(tx *liteorm.BoundTx) error {
 			var wall string
 			var back time.Time
-			err := tx.QueryRowContext(t.Context(), "SELECT CONVERT(varchar(19), @p1, 126), CAST(@p1 AS datetime)", at).Scan(&wall, &back)
+			err := tx.QueryRow(t.Context(), "SELECT CONVERT(varchar(19), @p1, 126), CAST(@p1 AS datetime)", at).Scan(&wall, &back)
 			got = append(got, wall, back.UTC().Format(time.RFC3339))
 			return err
 		})

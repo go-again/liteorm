@@ -116,7 +116,7 @@ func TestValuesInEveryQueryMode(t *testing.T) {
 	for _, mode := range queryModes {
 		t.Run(mode, func(t *testing.T) {
 			ctx, db := t.Context(), openWith(t, mode)
-			if _, err := db.ExecContext(ctx, "SET TimeZone = 'UTC'"); err != nil {
+			if _, err := db.Exec(ctx, "SET TimeZone = 'UTC'"); err != nil {
 				t.Fatal(err)
 			}
 			for i, c := range cases {
@@ -124,28 +124,28 @@ func TestValuesInEveryQueryMode(t *testing.T) {
 				table := fmt.Sprintf("pg_mode_values_%d", i)
 				mustExec(t, db, "DROP TABLE IF EXISTS "+table)
 				mustExec(t, db, "CREATE TABLE "+table+" (id INT PRIMARY KEY, v "+c.column+")")
-				t.Cleanup(func() { _, _ = db.ExecContext(context.Background(), "DROP TABLE "+table) })
-				if _, err := db.ExecContext(ctx, "INSERT INTO "+table+" (id, v) VALUES (1, $1)", c.value); err != nil {
+				t.Cleanup(func() { _, _ = db.Exec(context.Background(), "DROP TABLE "+table) })
+				if _, err := db.Exec(ctx, "INSERT INTO "+table+" (id, v) VALUES (1, $1)", c.value); err != nil {
 					t.Errorf("%s: %v", name, err)
 					continue
 				}
 				var back int
-				if err := db.QueryRowContext(ctx, "INSERT INTO "+table+" (id, v) VALUES (2, $1) RETURNING id", c.value).Scan(&back); err != nil {
+				if err := db.QueryRow(ctx, "INSERT INTO "+table+" (id, v) VALUES (2, $1) RETURNING id", c.value).Scan(&back); err != nil {
 					t.Errorf("%s with RETURNING: %v", name, err)
 				}
-				if _, err := db.ExecContext(ctx, "INSERT INTO "+table+" (id) VALUES (3)"); err != nil {
+				if _, err := db.Exec(ctx, "INSERT INTO "+table+" (id) VALUES (3)"); err != nil {
 					t.Error(err)
 				}
-				if _, err := db.ExecContext(ctx, "UPDATE "+table+" SET v = $1 WHERE id = $2", c.value, 3); err != nil {
+				if _, err := db.Exec(ctx, "UPDATE "+table+" SET v = $1 WHERE id = $2", c.value, 3); err != nil {
 					t.Errorf("%s in an UPDATE: %v", name, err)
 				}
 				var stored string
 				var rows int
-				if err := db.QueryRowContext(ctx, "SELECT coalesce(min(v::text), ''), count(*) FROM "+table+" GROUP BY v::text").Scan(&stored, &rows); err != nil || stored != c.stored || rows != 3 {
+				if err := db.QueryRow(ctx, "SELECT coalesce(min(v::text), ''), count(*) FROM "+table+" GROUP BY v::text").Scan(&stored, &rows); err != nil || stored != c.stored || rows != 3 {
 					t.Errorf("%s: %d rows with %s, %v; want 3 with %s", name, rows, stored, err, c.stored)
 				}
 				if c.column != "json" && c.stored != "" {
-					if err := db.QueryRowContext(ctx, "SELECT count(*) FROM "+table+" WHERE v = $1", c.value).Scan(&rows); err != nil || rows != 3 {
+					if err := db.QueryRow(ctx, "SELECT count(*) FROM "+table+" WHERE v = $1", c.value).Scan(&rows); err != nil || rows != 3 {
 						t.Errorf("%s: a filter found %d rows, %v", name, rows, err)
 					}
 				}
@@ -153,7 +153,7 @@ func TestValuesInEveryQueryMode(t *testing.T) {
 					continue
 				}
 				got := reflect.New(reflect.TypeOf(c.value))
-				if err := db.QueryRowContext(ctx, "SELECT v FROM "+table+" WHERE id = 1").Scan(got.Interface()); err != nil || !reflect.DeepEqual(got.Elem().Interface(), c.value) && fmt.Sprint(got.Elem()) != fmt.Sprint(c.value) {
+				if err := db.QueryRow(ctx, "SELECT v FROM "+table+" WHERE id = 1").Scan(got.Interface()); err != nil || !reflect.DeepEqual(got.Elem().Interface(), c.value) && fmt.Sprint(got.Elem()) != fmt.Sprint(c.value) {
 					t.Errorf("%s: read %v, %v; want %v", name, got.Elem(), err, c.value)
 				}
 			}
@@ -189,7 +189,7 @@ func TestModelsInEveryQueryMode(t *testing.T) {
 	for _, mode := range queryModes {
 		t.Run(mode, func(t *testing.T) {
 			ctx, db := t.Context(), openWith(t, mode)
-			drop := func() { _, _ = db.ExecContext(context.Background(), "DROP TABLE IF EXISTS pg_mode_rows") }
+			drop := func() { _, _ = db.Exec(context.Background(), "DROP TABLE IF EXISTS pg_mode_rows") }
 			drop()
 			t.Cleanup(drop)
 			if err := orm.AutoMigrate[modeRow](ctx, db); err != nil {
@@ -235,7 +235,7 @@ func TestModelsInEveryQueryMode(t *testing.T) {
 			}
 
 			var stored string
-			if err := db.QueryRowContext(ctx, `SELECT string_agg(DISTINCT concat_ws(' ', tags, doc, key, maybe, day, names, took, attrs, seen AT TIME ZONE 'UTC'), ' and ') || ' in ' || count(*) FROM pg_mode_rows`).Scan(&stored); err != nil {
+			if err := db.QueryRow(ctx, `SELECT string_agg(DISTINCT concat_ws(' ', tags, doc, key, maybe, day, names, took, attrs, seen AT TIME ZONE 'UTC'), ' and ') || ' in ' || count(*) FROM pg_mode_rows`).Scan(&stored); err != nil {
 				t.Fatal(err)
 			}
 			const id = "01ff0304-0506-0708-090a-0b0c0d0e0f10"
@@ -259,7 +259,7 @@ func TestModelsInEveryQueryMode(t *testing.T) {
 				}
 			}
 			// NULL into a slice and into a pointer.
-			if _, err := db.ExecContext(ctx, "UPDATE pg_mode_rows SET key = $1, maybe = $1 WHERE id = 1", nil); err != nil {
+			if _, err := db.Exec(ctx, "UPDATE pg_mode_rows SET key = $1, maybe = $1 WHERE id = 1", nil); err != nil {
 				t.Fatal(err)
 			}
 			if back, err := rows.Get(ctx, 1); err != nil || back.Key != nil || back.Maybe != nil {
@@ -309,7 +309,7 @@ func TestTextModesAskForTypes(t *testing.T) {
 			defer db.Close()
 			mustExec(t, db, "DROP TABLE IF EXISTS pg_mode_asks")
 			mustExec(t, db, "CREATE TABLE pg_mode_asks (id INT, doc TEXT)")
-			defer func() { _, _ = db.ExecContext(context.Background(), "DROP TABLE pg_mode_asks") }()
+			defer func() { _, _ = db.Exec(context.Background(), "DROP TABLE pg_mode_asks") }()
 			text, n := "a", 3
 			for range 3 {
 				mustExec(t, db, "INSERT INTO pg_mode_asks VALUES ($1, $2)", 1, "a")
@@ -321,7 +321,7 @@ func TestTextModesAskForTypes(t *testing.T) {
 			}
 			const find = "SELECT * FROM pg_mode_asks WHERE doc = $1"
 			for i := range 3 {
-				rows, err := db.QueryContext(ctx, find, []byte("a"))
+				rows, err := db.Query(ctx, find, []byte("a"))
 				if err != nil {
 					t.Fatal(err)
 				}

@@ -55,9 +55,9 @@ func (db *DB) WrapTx(tx Tx) *BoundTx {
 // takes a Session. No other type implements Transactor, but for one that embeds either.
 type Transactor interface {
 	Session
-	// QueryRowContext runs a query that returns at most one row (see
-	// DB.QueryRowContext).
-	QueryRowContext(ctx context.Context, query string, args ...any) *Row
+	// QueryRow runs a query that returns at most one row (see
+	// DB.QueryRow).
+	QueryRow(ctx context.Context, query string, args ...any) *Row
 	// Begin starts a transaction with the default options.
 	Begin(ctx context.Context) (*BoundTx, error)
 	// BeginTx starts a transaction with opts. On a *BoundTx any option is an

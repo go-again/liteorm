@@ -109,7 +109,7 @@ func TestLOB_AdoptPreviousTableWithoutStore(t *testing.T) {
 	if err := orm.AutoMigrate[lobNote](ctx, db); err != nil {
 		t.Fatalf("adopt without a store: %v", err)
 	}
-	rows, err := db.QueryContext(ctx, `SELECT name FROM notes`)
+	rows, err := db.Query(ctx, `SELECT name FROM notes`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -144,7 +144,7 @@ func TestLOB_AdoptIgnoresUnrelatedPrefixedTable(t *testing.T) {
 	if err := orm.AutoMigrate[plainNote](ctx, db); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.ExecContext(ctx, `CREATE TABLE notes_v1_content_archive (id INTEGER PRIMARY KEY)`); err != nil {
+	if _, err := db.Exec(ctx, `CREATE TABLE notes_v1_content_archive (id INTEGER PRIMARY KEY)`); err != nil {
 		t.Fatal(err)
 	}
 	if err := orm.AutoMigrate[lobNote](ctx, db); err != nil {

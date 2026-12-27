@@ -40,7 +40,7 @@ func lostNames(t *testing.T, db *liteorm.DB) []string {
 func lostEnd(ctx context.Context, t *testing.T, id conformance.BackendID, tx *liteorm.BoundTx) error {
 	t.Helper()
 	exec := func(ctx context.Context, stmt string) error {
-		_, err := tx.ExecContext(ctx, stmt)
+		_, err := tx.Exec(ctx, stmt)
 		return err
 	}
 	switch id {
@@ -197,7 +197,7 @@ func TestTransactionLostByDeadlock(t *testing.T) {
 				}
 			}
 			change := func(sess liteorm.Session, name string) error {
-				_, err := sess.ExecContext(ctx, "UPDATE lost_rows SET name = CONCAT('x', name) WHERE name = '"+name+"'")
+				_, err := sess.Exec(ctx, "UPDATE lost_rows SET name = CONCAT('x', name) WHERE name = '"+name+"'")
 				return err
 			}
 			// The other transaction changes more rows, so the server ends this one.
@@ -263,12 +263,12 @@ func TestTransactionLostByClosedConnection(t *testing.T) {
 		canceled := func(tx *liteorm.BoundTx) error {
 			short, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
 			defer cancel()
-			_, err := tx.ExecContext(short, slow[b.id])
+			_, err := tx.Exec(short, slow[b.id])
 			return err
 		}
 		killed := func(tx *liteorm.BoundTx) error {
 			var id int64
-			rows, err := tx.QueryContext(ctx, own[b.id])
+			rows, err := tx.Query(ctx, own[b.id])
 			if err != nil {
 				return err
 			}
@@ -284,7 +284,7 @@ func TestTransactionLostByClosedConnection(t *testing.T) {
 			if b.id == conformance.BackendPostgres {
 				kill = fmt.Sprintf("SELECT pg_terminate_backend(%d)", id)
 			}
-			if _, err := b.db.ExecContext(ctx, kill); err != nil {
+			if _, err := b.db.Exec(ctx, kill); err != nil {
 				return err
 			}
 			time.Sleep(100 * time.Millisecond)

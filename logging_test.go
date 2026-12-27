@@ -47,7 +47,7 @@ func TestLogArgsCapped(t *testing.T) {
 
 	bigText := strings.Repeat("x", 5000)
 	bigBlob := make([]byte, 4000)
-	if _, err := db.ExecContext(context.Background(), "INSERT INTO t VALUES (?,?,?)", 7, bigText, bigBlob); err != nil {
+	if _, err := db.Exec(context.Background(), "INSERT INTO t VALUES (?,?,?)", 7, bigText, bigBlob); err != nil {
 		t.Fatal(err)
 	}
 
@@ -75,7 +75,7 @@ func TestLogArgsCapped(t *testing.T) {
 func TestLogArgsRedactedSkipsValues(t *testing.T) {
 	h := &capHandler{}
 	db := New(&fakeConn{}, sqlgen.SQLite, WithLogger(slog.New(h)), WithLogArgs(false))
-	if _, err := db.ExecContext(context.Background(), "INSERT INTO t VALUES (?,?)", "a", "b"); err != nil {
+	if _, err := db.Exec(context.Background(), "INSERT INTO t VALUES (?,?)", "a", "b"); err != nil {
 		t.Fatal(err)
 	}
 	var kind slog.Kind

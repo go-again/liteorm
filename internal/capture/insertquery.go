@@ -55,7 +55,7 @@ func insertQuery(ctx context.Context, sess liteorm.Session, ins sqlgen.Insert, t
 	if err != nil {
 		return 0, err
 	}
-	res, err := sess.ExecContext(ctx, q, args...)
+	res, err := sess.Exec(ctx, q, args...)
 	if err != nil {
 		return 0, err
 	}
@@ -74,10 +74,10 @@ func countInserted(ctx context.Context, sess liteorm.Session, ins sqlgen.Insert,
 		return 0, err
 	}
 	run := func(sess liteorm.Session) error {
-		if _, err := sess.ExecContext(ctx, count.CountReset()); err != nil {
+		if _, err := sess.Exec(ctx, count.CountReset()); err != nil {
 			return err
 		}
-		if _, err := sess.ExecContext(ctx, q, args...); err != nil {
+		if _, err := sess.Exec(ctx, q, args...); err != nil {
 			return err
 		}
 		at, err := readCount(ctx, sess, sqlgen.CountQuery, nil)
@@ -100,7 +100,7 @@ func countInserted(ctx context.Context, sess liteorm.Session, ins sqlgen.Insert,
 
 // readCount returns the number that the query q reads.
 func readCount(ctx context.Context, sess liteorm.Session, q string, args []any) (n sql.Null[int64], err error) {
-	rows, err := sess.QueryContext(ctx, q, args...)
+	rows, err := sess.Query(ctx, q, args...)
 	if err != nil {
 		return n, err
 	}

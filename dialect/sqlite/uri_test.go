@@ -16,7 +16,7 @@ import (
 // pragmaText returns the value of PRAGMA name on one of db's connections.
 func pragmaText(t *testing.T, db *liteorm.DB, name string) string {
 	t.Helper()
-	rows, err := db.QueryContext(context.Background(), "PRAGMA "+name)
+	rows, err := db.Query(context.Background(), "PRAGMA "+name)
 	if err != nil {
 		t.Fatalf("PRAGMA %s: %v", name, err)
 	}
@@ -50,7 +50,7 @@ func TestOpenURI_PathAndParameters(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "app db.db")
 	db := openURI(t, "file:"+strings.ReplaceAll(path, " ", "%20")+"?_pragma=busy_timeout(1234)&_txlock=deferred")
-	if _, err := db.ExecContext(context.Background(), "CREATE TABLE t (n INTEGER)"); err != nil {
+	if _, err := db.Exec(context.Background(), "CREATE TABLE t (n INTEGER)"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(path); err != nil {
@@ -105,13 +105,13 @@ func TestOpenURI_ReadOnlyMode(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "a.db")
 	rw := openURI(t, path)
-	if _, err := rw.ExecContext(ctx, "CREATE TABLE t (n INTEGER)"); err != nil {
+	if _, err := rw.Exec(ctx, "CREATE TABLE t (n INTEGER)"); err != nil {
 		t.Fatal(err)
 	}
 	_ = rw.Close()
 
 	ro := openURI(t, "file:"+path+"?mode=ro")
-	_, err := ro.ExecContext(ctx, "INSERT INTO t (n) VALUES (1)")
+	_, err := ro.Exec(ctx, "INSERT INTO t (n) VALUES (1)")
 	if !errors.Is(err, liteorm.ErrReadOnly) {
 		t.Errorf("write on mode=ro: %v, want ErrReadOnly", err)
 	}
@@ -141,14 +141,14 @@ func TestOpenURI_UnknownParameter(t *testing.T) {
 func TestOpenURI_TimeFormat(t *testing.T) {
 	ctx := context.Background()
 	db := openURI(t, "file:"+filepath.Join(t.TempDir(), "a.db")+"?_time_format=datetime")
-	if _, err := db.ExecContext(ctx, "CREATE TABLE t (at TEXT)"); err != nil {
+	if _, err := db.Exec(ctx, "CREATE TABLE t (at TEXT)"); err != nil {
 		t.Fatal(err)
 	}
 	at := time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)
-	if _, err := db.ExecContext(ctx, "INSERT INTO t (at) VALUES (?)", at); err != nil {
+	if _, err := db.Exec(ctx, "INSERT INTO t (at) VALUES (?)", at); err != nil {
 		t.Fatal(err)
 	}
-	rows, err := db.QueryContext(ctx, "SELECT at FROM t")
+	rows, err := db.Query(ctx, "SELECT at FROM t")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -174,7 +174,7 @@ func TestOpenURI_Memory(t *testing.T) {
 	for _, dsn := range []string{"file::memory:?_txlock=deferred", "file:scratch?mode=memory"} {
 		t.Run(dsn, func(t *testing.T) {
 			db := openURI(t, dsn)
-			if _, err := db.ExecContext(ctx, "CREATE TABLE t (n INTEGER)"); err != nil {
+			if _, err := db.Exec(ctx, "CREATE TABLE t (n INTEGER)"); err != nil {
 				t.Fatal(err)
 			}
 			// A table created on one connection is visible on another.
@@ -192,7 +192,7 @@ func TestOpenURI_Memory(t *testing.T) {
 				t.Fatal(err)
 			}
 			other := openURI(t, dsn)
-			if _, err := other.ExecContext(ctx, "SELECT count(*) FROM t"); err == nil {
+			if _, err := other.Exec(ctx, "SELECT count(*) FROM t"); err == nil {
 				t.Error("a second handle sees the first handle's in-memory database")
 			}
 		})
@@ -200,7 +200,7 @@ func TestOpenURI_Memory(t *testing.T) {
 	t.Run("cache=shared", func(t *testing.T) {
 		dsn := "file:uri_shared?mode=memory&cache=shared"
 		a := openURI(t, dsn)
-		if _, err := a.ExecContext(ctx, "CREATE TABLE t (n INTEGER)"); err != nil {
+		if _, err := a.Exec(ctx, "CREATE TABLE t (n INTEGER)"); err != nil {
 			t.Fatal(err)
 		}
 		b := openURI(t, dsn)

@@ -746,7 +746,7 @@ func (p *schemaPlan) addSearch(ctx context.Context, sess liteorm.Session, s *Sch
 // exec runs the plan's statements on sess.
 func (p *schemaPlan) exec(ctx context.Context, sess liteorm.Session) error {
 	for _, stmt := range slices.Concat(p.stmts, p.refresh) {
-		if _, err := sess.ExecContext(ctx, stmt); err != nil {
+		if _, err := sess.Exec(ctx, stmt); err != nil {
 			if c, ok := p.constraints[stmt]; ok {
 				return foreignKeyError(sess.Dialect(), c.table, c.keys, err)
 			}
@@ -865,7 +865,7 @@ func DropSearchIndexes[T any](ctx context.Context, sess liteorm.Session) error {
 			return err
 		}
 		for _, stmt := range stmts {
-			if _, err := sess.ExecContext(ctx, stmt); err != nil {
+			if _, err := sess.Exec(ctx, stmt); err != nil {
 				return err
 			}
 		}
@@ -1270,7 +1270,7 @@ func foreignKeyColumns(ctx context.Context, sess liteorm.Session, table string) 
 	if !ok {
 		return out, nil
 	}
-	rows, err := sess.QueryContext(ctx, di.ForeignKeyColumnsQuery(table))
+	rows, err := sess.Query(ctx, di.ForeignKeyColumnsQuery(table))
 	if err != nil {
 		return nil, err
 	}

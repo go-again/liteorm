@@ -101,7 +101,7 @@ func TestWriteAfterCanceledTransaction(t *testing.T) {
 			for name, end := range ends {
 				t.Run(name+" while a row is scanned", func(t *testing.T) {
 					after(t, end, func(_ *liteorm.DB, tx *liteorm.BoundTx) func() {
-						rows, err := tx.QueryContext(ctx, "SELECT id FROM ctx_rows")
+						rows, err := tx.Query(ctx, "SELECT id FROM ctx_rows")
 						if err != nil || !rows.Next() {
 							t.Fatal(err)
 						}
@@ -114,7 +114,7 @@ func TestWriteAfterCanceledTransaction(t *testing.T) {
 				t.Run(name+" among rows of the handle", func(t *testing.T) {
 					for range 40 {
 						after(t, end, func(p *liteorm.DB, _ *liteorm.BoundTx) func() {
-							rows, err := p.QueryContext(ctx, "SELECT id FROM ctx_rows")
+							rows, err := p.Query(ctx, "SELECT id FROM ctx_rows")
 							if err != nil {
 								return func() {} // the transaction has rows open
 							}
@@ -155,7 +155,7 @@ func TestErrorsAfterTransactionContext(t *testing.T) {
 							t.Fatal(err)
 						}
 						defer func() { _ = tx.Rollback(ctx) }()
-						rows, err := tx.QueryContext(ctx, "SELECT id FROM ctx_rows")
+						rows, err := tx.Query(ctx, "SELECT id FROM ctx_rows")
 						if err != nil || !rows.Next() {
 							t.Fatal(err)
 						}
@@ -174,7 +174,7 @@ func TestErrorsAfterTransactionContext(t *testing.T) {
 							t.Errorf("Err: %v", err)
 						}
 						_ = rows.Close()
-						if _, err := tx.ExecContext(ctx, "SELECT 1"); !errors.Is(err, want) && !errors.Is(err, sql.ErrTxDone) {
+						if _, err := tx.Exec(ctx, "SELECT 1"); !errors.Is(err, want) && !errors.Is(err, sql.ErrTxDone) {
 							t.Errorf("a statement: %v", err)
 						}
 						if _, err := tx.Begin(ctx); !errors.Is(err, want) && !errors.Is(err, sql.ErrTxDone) {

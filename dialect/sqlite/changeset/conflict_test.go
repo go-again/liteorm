@@ -16,7 +16,7 @@ func TestConflictTypesAndActions(t *testing.T) {
 	ctx := context.Background()
 	src := openUsers(t)
 	for _, q := range []string{`INSERT INTO users (id, name) VALUES (1, 'a')`, `INSERT INTO users (id, name) VALUES (2, 'b')`} {
-		if _, err := src.ExecContext(ctx, q); err != nil {
+		if _, err := src.Exec(ctx, q); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -27,7 +27,7 @@ func TestConflictTypesAndActions(t *testing.T) {
 			`UPDATE users SET name = 'a2' WHERE id = 1`,
 			`DELETE FROM users WHERE id = 2`,
 		} {
-			if _, err := s.ExecContext(ctx, q); err != nil {
+			if _, err := s.Exec(ctx, q); err != nil {
 				return err
 			}
 		}
@@ -39,7 +39,7 @@ func TestConflictTypesAndActions(t *testing.T) {
 	// The destination already has id 3, has id 1 with other values, and lacks id 2.
 	dst := openUsers(t)
 	for _, q := range []string{`INSERT INTO users (id, name) VALUES (1, 'other')`, `INSERT INTO users (id, name) VALUES (3, 'z')`} {
-		if _, err := dst.ExecContext(ctx, q); err != nil {
+		if _, err := dst.Exec(ctx, q); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -69,7 +69,7 @@ func TestConflictTypesAndActions(t *testing.T) {
 	// ActionAbort, and an action outside the set, roll the whole apply back.
 	for _, action := range []changeset.ConflictAction{changeset.ActionAbort, changeset.ConflictAction(9)} {
 		dst := openUsers(t)
-		if _, err := dst.ExecContext(ctx, `INSERT INTO users (id, name) VALUES (3, 'z')`); err != nil {
+		if _, err := dst.Exec(ctx, `INSERT INTO users (id, name) VALUES (3, 'z')`); err != nil {
 			t.Fatal(err)
 		}
 		err := changeset.Apply(ctx, dst, cs, changeset.WithConflictHandler(func(changeset.ConflictType) changeset.ConflictAction { return action }))

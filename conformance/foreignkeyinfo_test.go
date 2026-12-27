@@ -115,7 +115,7 @@ func TestIntrospectForeignKeyActions(t *testing.T) {
 					t.Errorf("read %+v, want %+v", got, want)
 				}
 				execAll(t, db, "INSERT INTO fki_users (id) VALUES (1)", "INSERT INTO fki_users (id) VALUES (2)", "INSERT INTO "+c.table+" (user_id) VALUES (2)")
-				_, err = db.ExecContext(ctx, "UPDATE fki_users SET id = 3 WHERE id = 2")
+				_, err = db.Exec(ctx, "UPDATE fki_users SET id = 3 WHERE id = 2")
 				if (c.updated == refused) != (err != nil) {
 					t.Fatalf("changing the key: %v", err)
 				}
@@ -123,7 +123,7 @@ func TestIntrospectForeignKeyActions(t *testing.T) {
 					return
 				}
 				var got *int64
-				row, err := db.QueryContext(ctx, "SELECT user_id FROM "+c.table)
+				row, err := db.Query(ctx, "SELECT user_id FROM "+c.table)
 				if err != nil {
 					t.Fatal(err)
 				}

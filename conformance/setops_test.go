@@ -23,7 +23,7 @@ func TestSetOpsLiveSQLite(t *testing.T) {
 		`CREATE TABLE people (id INTEGER PRIMARY KEY, name TEXT NOT NULL, age INTEGER NOT NULL)`,
 		`INSERT INTO people (id,name,age) VALUES (1,'Ada',12),(2,'Bo',40),(3,'Cy',70),(4,'Di',55)`,
 	} {
-		if _, err := db.ExecContext(ctx, ddl); err != nil {
+		if _, err := db.Exec(ctx, ddl); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -76,7 +76,7 @@ func TestLockingAndDistinctOnLivePG(t *testing.T) {
 		`CREATE TABLE events (id BIGINT PRIMARY KEY, kind TEXT NOT NULL, seq BIGINT NOT NULL)`,
 		`INSERT INTO events (id,kind,seq) VALUES (1,'a',1),(2,'a',3),(3,'b',2),(4,'b',5)`,
 	} {
-		if _, err := db.ExecContext(ctx, ddl); err != nil {
+		if _, err := db.Exec(ctx, ddl); err != nil {
 			t.Fatal(err)
 		}
 	}

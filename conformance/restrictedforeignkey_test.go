@@ -57,7 +57,7 @@ func withPlainForeignKeys(t *testing.T, db *liteorm.DB, fn func(*liteorm.DB)) (r
 	ctx := context.Background()
 	if err := db.RunPinned(ctx, func(p *liteorm.DB) error {
 		var name, value string
-		if p.QueryRowContext(ctx, "SHOW VARIABLES LIKE 'restrict_fk_on_non_standard_key'").Scan(&name, &value) == nil {
+		if p.QueryRow(ctx, "SHOW VARIABLES LIKE 'restrict_fk_on_non_standard_key'").Scan(&name, &value) == nil {
 			restricts = value == "ON"
 			execAll(t, p, "SET SESSION restrict_fk_on_non_standard_key = OFF")
 			defer execAll(t, p, "SET SESSION restrict_fk_on_non_standard_key = "+value)

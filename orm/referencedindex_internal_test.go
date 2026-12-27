@@ -20,11 +20,11 @@ type referenceSession struct {
 	blocks bool
 }
 
-func (s referenceSession) QueryContext(ctx context.Context, query string, args ...any) (liteorm.Rows, error) {
+func (s referenceSession) Query(ctx context.Context, query string, args ...any) (liteorm.Rows, error) {
 	if query == s.d.(dialect.ReferencedIndexIntrospector).ReferencedIndexesQuery("t") {
 		return &referenceRows{rows: s.refs, blocks: s.blocks}, nil
 	}
-	return s.catalogSession.QueryContext(ctx, query, args...)
+	return s.catalogSession.Query(ctx, query, args...)
 }
 
 type referenceRows struct {

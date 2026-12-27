@@ -46,7 +46,7 @@ func atomicSetup(t *testing.T) (*liteorm.DB, *atomicDoc) {
 	if err := orm.NewRepo[atomicDoc](db).Create(ctx, doc); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.ExecContext(ctx, "DROP TABLE atomic_docs_vec"); err != nil {
+	if _, err := db.Exec(ctx, "DROP TABLE atomic_docs_vec"); err != nil {
 		t.Fatal(err)
 	}
 	return db, doc
@@ -194,7 +194,7 @@ func TestSearchSidecarCreateWithRelations(t *testing.T) {
 		}
 	}
 
-	if _, err := db.ExecContext(ctx, "DROP TABLE shelved_doc_vec"); err != nil {
+	if _, err := db.Exec(ctx, "DROP TABLE shelved_doc_vec"); err != nil {
 		t.Fatal(err)
 	}
 	lost := &atomicShelf{Docs: []shelvedDoc{{Embedding: []float32{0, 0, 1}}}}

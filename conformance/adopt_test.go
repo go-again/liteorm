@@ -441,7 +441,7 @@ func TestAdoptPreviousTableRules(t *testing.T) {
 		// A model that declares search indexes adopts when no sidecar exists yet;
 		// AutoMigrate then provisions the sidecars on the adopted table.
 		db := open(t)
-		if _, err := db.ExecContext(ctx, `CREATE TABLE ad_old_docs (id INTEGER PRIMARY KEY, body TEXT)`); err != nil {
+		if _, err := db.Exec(ctx, `CREATE TABLE ad_old_docs (id INTEGER PRIMARY KEY, body TEXT)`); err != nil {
 			t.Fatal(err)
 		}
 		if err := orm.AutoMigrate[adDoc](ctx, db); err != nil {
@@ -468,7 +468,7 @@ func TestAdoptPreviousTableRules(t *testing.T) {
 			`CREATE TABLE ad_src (id INTEGER PRIMARY KEY, name TEXT)`,
 			`CREATE VIEW ad_old_items AS SELECT id, name FROM ad_src`,
 		} {
-			if _, err := db.ExecContext(ctx, q); err != nil {
+			if _, err := db.Exec(ctx, q); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -492,7 +492,7 @@ func TestAdoptPreviousTableRules(t *testing.T) {
 
 	t.Run("PolymorphicValueRefused", func(t *testing.T) {
 		db := open(t)
-		if _, err := db.ExecContext(ctx, `CREATE TABLE ad_old_owners (id INTEGER PRIMARY KEY, name TEXT)`); err != nil {
+		if _, err := db.Exec(ctx, `CREATE TABLE ad_old_owners (id INTEGER PRIMARY KEY, name TEXT)`); err != nil {
 			t.Fatal(err)
 		}
 		if err := orm.AutoMigrate[adToy](ctx, db); err != nil {
@@ -527,7 +527,7 @@ func TestAdoptPreviousTableRules(t *testing.T) {
 func dropTables(t *testing.T, db *liteorm.DB, tables ...string) {
 	t.Helper()
 	for _, tbl := range tables {
-		if _, err := db.ExecContext(context.Background(), "DROP TABLE IF EXISTS "+tbl); err != nil {
+		if _, err := db.Exec(context.Background(), "DROP TABLE IF EXISTS "+tbl); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -548,7 +548,7 @@ func assertTables(t *testing.T, db *liteorm.DB, want map[string]bool) {
 
 func countRows(t *testing.T, db *liteorm.DB, table string) int64 {
 	t.Helper()
-	rows, err := db.QueryContext(context.Background(), "SELECT COUNT(*) FROM "+table)
+	rows, err := db.Query(context.Background(), "SELECT COUNT(*) FROM "+table)
 	if err != nil {
 		t.Fatal(err)
 	}

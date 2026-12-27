@@ -21,7 +21,7 @@ func openMemory(t *testing.T) *liteorm.DB {
 
 func countRows(t *testing.T, ctx context.Context, q liteorm.Querier, table string) int {
 	t.Helper()
-	rows, err := q.QueryContext(ctx, "SELECT count(*) FROM "+table)
+	rows, err := q.Query(ctx, "SELECT count(*) FROM "+table)
 	if err != nil {
 		t.Fatalf("count %s: %v", table, err)
 	}
@@ -42,10 +42,10 @@ func countRows(t *testing.T, ctx context.Context, q liteorm.Querier, table strin
 func TestMemory_SharedAcrossPool(t *testing.T) {
 	ctx := context.Background()
 	db := openMemory(t)
-	if _, err := db.ExecContext(ctx, `CREATE TABLE t (x INTEGER)`); err != nil {
+	if _, err := db.Exec(ctx, `CREATE TABLE t (x INTEGER)`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.ExecContext(ctx, `INSERT INTO t VALUES (1)`); err != nil {
+	if _, err := db.Exec(ctx, `INSERT INTO t VALUES (1)`); err != nil {
 		t.Fatal(err)
 	}
 	// A second, distinct connection held for the test, so the reads below cannot
@@ -59,7 +59,7 @@ func TestMemory_SharedAcrossPool(t *testing.T) {
 			return err
 		}
 		defer func() { _ = tx.Rollback(ctx) }()
-		if _, err := tx.ExecContext(ctx, `INSERT INTO t VALUES (2)`); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO t VALUES (2)`); err != nil {
 			return err
 		}
 		if n := countRows(t, ctx, tx, "t"); n != 2 {
@@ -89,10 +89,10 @@ func TestMemory_SharedAcrossPool(t *testing.T) {
 func TestMemory_PrivatePerHandle(t *testing.T) {
 	ctx := context.Background()
 	a, b := openMemory(t), openMemory(t)
-	if _, err := a.ExecContext(ctx, `CREATE TABLE only_a (x INTEGER)`); err != nil {
+	if _, err := a.Exec(ctx, `CREATE TABLE only_a (x INTEGER)`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := b.ExecContext(ctx, `SELECT * FROM only_a`); err == nil {
+	if _, err := b.Exec(ctx, `SELECT * FROM only_a`); err == nil {
 		t.Fatal("second in-memory handle sees the first handle's table")
 	}
 }
@@ -108,11 +108,11 @@ func TestMemory_SurvivesPoolChurn(t *testing.T) {
 	defer db.Close()
 	g, _ := sqlite.Native(db)
 	g.SetMaxIdleConns(0)
-	if _, err := db.ExecContext(ctx, `CREATE TABLE t (x INTEGER)`); err != nil {
+	if _, err := db.Exec(ctx, `CREATE TABLE t (x INTEGER)`); err != nil {
 		t.Fatal(err)
 	}
 	for i := range 5 {
-		if _, err := db.ExecContext(ctx, `INSERT INTO t VALUES (?)`, i); err != nil {
+		if _, err := db.Exec(ctx, `INSERT INTO t VALUES (?)`, i); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -132,14 +132,14 @@ func TestMemory_ReleasedOnClose(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.ExecContext(ctx, `CREATE TABLE gone (x INTEGER)`); err != nil {
+	if _, err := db.Exec(ctx, `CREATE TABLE gone (x INTEGER)`); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Close(); err != nil {
 		t.Fatalf("close: %v", err)
 	}
 	db2 := openMemory(t)
-	if _, err := db2.ExecContext(ctx, `SELECT * FROM gone`); err == nil {
+	if _, err := db2.Exec(ctx, `SELECT * FROM gone`); err == nil {
 		t.Fatal("re-opened in-memory database still has the closed handle's table")
 	}
 }
@@ -153,12 +153,12 @@ func TestMemory_OpenConfigModeMemory(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	if _, err := db.ExecContext(ctx, `CREATE TABLE t (x INTEGER)`); err != nil {
+	if _, err := db.Exec(ctx, `CREATE TABLE t (x INTEGER)`); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.RunPinned(ctx, func(pinned *liteorm.DB) error {
 		return db.RunPinned(ctx, func(other *liteorm.DB) error {
-			_, err := other.ExecContext(ctx, `SELECT * FROM t`)
+			_, err := other.Exec(ctx, `SELECT * FROM t`)
 			return err
 		})
 	}); err != nil {

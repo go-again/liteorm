@@ -265,7 +265,7 @@ func TestAdoptIgnoresOtherSchemaPostgres(t *testing.T) {
 	t.Cleanup(func() { _ = db.Close() })
 	reset := func() {
 		dropTables(t, db, "ad_items", "ad_old_items")
-		if _, err := db.ExecContext(ctx, "DROP SCHEMA IF EXISTS ad_other CASCADE"); err != nil {
+		if _, err := db.Exec(ctx, "DROP SCHEMA IF EXISTS ad_other CASCADE"); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -276,7 +276,7 @@ func TestAdoptIgnoresOtherSchemaPostgres(t *testing.T) {
 		"CREATE TABLE ad_other.ad_old_items (id BIGINT PRIMARY KEY, name TEXT)",
 		"INSERT INTO ad_other.ad_old_items VALUES (1, 'elsewhere')",
 	} {
-		if _, err := db.ExecContext(ctx, q); err != nil {
+		if _, err := db.Exec(ctx, q); err != nil {
 			t.Fatal(err)
 		}
 	}

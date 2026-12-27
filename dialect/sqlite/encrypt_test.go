@@ -26,10 +26,10 @@ func TestOpenEncrypted_RoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.ExecContext(ctx, `CREATE TABLE secrets (id INTEGER PRIMARY KEY, msg TEXT)`); err != nil {
+	if _, err := db.Exec(ctx, `CREATE TABLE secrets (id INTEGER PRIMARY KEY, msg TEXT)`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.ExecContext(ctx, `INSERT INTO secrets (msg) VALUES (?)`, "the eagle lands at dawn"); err != nil {
+	if _, err := db.Exec(ctx, `INSERT INTO secrets (msg) VALUES (?)`, "the eagle lands at dawn"); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Close(); err != nil {
@@ -83,10 +83,10 @@ func TestOpenEncryptedConfig_AESXTS(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.ExecContext(ctx, `CREATE TABLE t (id INTEGER PRIMARY KEY, msg TEXT)`); err != nil {
+	if _, err := db.Exec(ctx, `CREATE TABLE t (id INTEGER PRIMARY KEY, msg TEXT)`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.ExecContext(ctx, `INSERT INTO t (msg) VALUES (?)`, "classified"); err != nil {
+	if _, err := db.Exec(ctx, `INSERT INTO t (msg) VALUES (?)`, "classified"); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Close(); err != nil {
@@ -120,7 +120,7 @@ func TestOpenEncryptedConfig_AESXTS(t *testing.T) {
 }
 
 func one(ctx context.Context, db *liteorm.DB, dst *string, q string) error {
-	rows, err := db.QueryContext(ctx, q)
+	rows, err := db.Query(ctx, q)
 	if err != nil {
 		return err
 	}

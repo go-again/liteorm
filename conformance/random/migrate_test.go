@@ -265,7 +265,7 @@ func (m *migration) runScript(ctx context.Context, script string, review bool) e
 		// A line can hold several statements, which count together or not at all, as in the
 		// transaction that the migration runner gives a step where the server allows it.
 		if err := liteorm.Transaction(ctx, m.db, func(tx *liteorm.BoundTx) error {
-			_, err := tx.ExecContext(ctx, stmt)
+			_, err := tx.Exec(ctx, stmt)
 			return err
 		}); err != nil {
 			return fmt.Errorf("%s: %w", stmt, err)
@@ -393,7 +393,7 @@ func (m *migration) step(ctx context.Context, sh shape, st migrateStep, created 
 		m.code = append(m.code, "\t// from GenerateMigration["+sh.name()+"]")
 		for line := range strings.SplitSeq(up, "\n") {
 			if stmt, ok := statementOf(line, mode == byReviewed); ok {
-				m.code = append(m.code, fmt.Sprintf("\tdb.ExecContext(ctx, %s)", quoteGo(stmt)))
+				m.code = append(m.code, fmt.Sprintf("\tdb.Exec(ctx, %s)", quoteGo(stmt)))
 			}
 		}
 		err = m.runScript(ctx, up, mode == byReviewed)
@@ -496,8 +496,8 @@ func (m *migration) startOver(ctx context.Context, sh shape, st migrateStep) err
 	if err := m.check(ctx, nil); err != nil {
 		return fmt.Errorf("after a migration to %s that failed: %w", sh.name(), err)
 	}
-	m.code = append(m.code, "\tdb.ExecContext(ctx, \"DELETE FROM rnd_shapes\")")
-	if _, err := m.db.ExecContext(ctx, "DELETE FROM rnd_shapes"); err != nil {
+	m.code = append(m.code, "\tdb.Exec(ctx, \"DELETE FROM rnd_shapes\")")
+	if _, err := m.db.Exec(ctx, "DELETE FROM rnd_shapes"); err != nil {
 		return err
 	}
 	clear(m.rows)
@@ -650,7 +650,7 @@ func (m *migration) insert(ctx context.Context, sh shape, r row) error {
 
 func (m *migration) run(ctx context.Context, steps []migrateStep) error {
 	m.live, m.rows, m.uniques, m.code = map[string]*liveColumn{}, map[int64]map[string]val{}, nil, nil
-	if _, err := m.db.ExecContext(ctx, "DROP TABLE IF EXISTS rnd_shapes"); err != nil {
+	if _, err := m.db.Exec(ctx, "DROP TABLE IF EXISTS rnd_shapes"); err != nil {
 		return err
 	}
 	for i, st := range steps {

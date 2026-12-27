@@ -35,7 +35,7 @@ func TestRowLockContentionAllBackends(t *testing.T) {
 			execAll(t, b.db, "DROP TABLE IF EXISTS row_lock_jobs",
 				"CREATE TABLE row_lock_jobs (id INTEGER NOT NULL PRIMARY KEY, grp INTEGER NOT NULL)",
 				"INSERT INTO row_lock_jobs (id, grp) VALUES (1, 0), (2, 0), (3, 0)")
-			t.Cleanup(func() { _, _ = b.db.ExecContext(ctx, "DROP TABLE IF EXISTS row_lock_jobs") })
+			t.Cleanup(func() { _, _ = b.db.Exec(ctx, "DROP TABLE IF EXISTS row_lock_jobs") })
 			id := query.Col[int64]("id")
 			begin := func(t *testing.T) *liteorm.BoundTx {
 				t.Helper()
@@ -84,7 +84,7 @@ func TestRowLockContentionAllBackends(t *testing.T) {
 					t.Fatalf("a second ForUpdate returned %+v while the row was locked", r)
 				case <-time.After(300 * time.Millisecond):
 				}
-				if _, err := holder.ExecContext(ctx, "UPDATE row_lock_jobs SET grp = 7 WHERE id = 1"); err != nil {
+				if _, err := holder.Exec(ctx, "UPDATE row_lock_jobs SET grp = 7 WHERE id = 1"); err != nil {
 					t.Fatal(err)
 				}
 				if err := holder.Commit(ctx); err != nil {
@@ -131,7 +131,7 @@ func TestRowLockContentionAllBackends(t *testing.T) {
 				}
 				write, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
 				defer cancel()
-				if _, err := begin(t).ExecContext(write, "UPDATE row_lock_jobs SET grp = 9 WHERE id = 1"); err == nil {
+				if _, err := begin(t).Exec(write, "UPDATE row_lock_jobs SET grp = 9 WHERE id = 1"); err == nil {
 					t.Error("a share-locked row was updated by another transaction")
 				}
 			})
@@ -232,7 +232,7 @@ func existsLocks(t *testing.T, db *liteorm.DB, begin func(*testing.T) *liteorm.B
 			}
 			write, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
 			defer cancel()
-			if _, err := begin(t).ExecContext(write, "UPDATE row_lock_jobs SET grp = grp + 1 WHERE id = 1"); err == nil {
+			if _, err := begin(t).Exec(write, "UPDATE row_lock_jobs SET grp = grp + 1 WHERE id = 1"); err == nil {
 				t.Error("the row Exists found was updated by another transaction")
 			}
 			if err := holder.Commit(ctx); err != nil {
@@ -257,7 +257,7 @@ func existsLocks(t *testing.T, db *liteorm.DB, begin func(*testing.T) *liteorm.B
 		}
 		write, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
 		defer cancel()
-		if _, err := begin(t).ExecContext(write, "UPDATE row_lock_jobs SET grp = 9 WHERE id = 1"); err == nil {
+		if _, err := begin(t).Exec(write, "UPDATE row_lock_jobs SET grp = 9 WHERE id = 1"); err == nil {
 			t.Error("a share-locked row was updated by another transaction")
 		}
 	})
@@ -292,7 +292,7 @@ func canceledUpdateGone(t *testing.T, db *liteorm.DB) {
 	}
 	for end := time.Now().Add(10 * time.Second); ; time.Sleep(5 * time.Millisecond) {
 		var n int
-		if err := db.QueryRowContext(context.Background(), "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND state <> 'idle' AND query LIKE 'UPDATE row_lock_jobs%'").Scan(&n); err != nil {
+		if err := db.QueryRow(context.Background(), "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND state <> 'idle' AND query LIKE 'UPDATE row_lock_jobs%'").Scan(&n); err != nil {
 			t.Fatal(err)
 		}
 		if n == 0 {

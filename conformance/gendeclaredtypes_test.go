@@ -17,7 +17,7 @@ func TestMSSQLGeneratedModelDeclaresTypes(t *testing.T) {
 	db := openMSSQL(t)
 	execAll(t, db, "DROP TABLE IF EXISTS gen_types",
 		"CREATE TABLE gen_types (code VARCHAR(20) NOT NULL PRIMARY KEY, at DATETIME NOT NULL, small SMALLDATETIME NULL, fixed CHAR(6) NOT NULL, body VARCHAR(MAX) NULL, [unique] VARCHAR(5) NOT NULL, at2 DATETIME2 NOT NULL, day DATE NOT NULL, clock TIME(3) NULL, sent DATETIMEOFFSET NOT NULL, wide NVARCHAR(20) NOT NULL, old TEXT NULL, n INT NOT NULL)")
-	t.Cleanup(func() { _, _ = db.ExecContext(ctx, "DROP TABLE IF EXISTS gen_types") })
+	t.Cleanup(func() { _, _ = db.Exec(ctx, "DROP TABLE IF EXISTS gen_types") })
 	models, err := gen.FromDB(ctx, db, "gen_types")
 	if err != nil {
 		t.Fatal(err)

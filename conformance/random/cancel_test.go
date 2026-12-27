@@ -200,7 +200,7 @@ func (r *runner) settle(ctx context.Context) error {
 	}
 	for range 500 {
 		var n int
-		err := r.db.QueryRowContext(uncounted(ctx), "SELECT COUNT(*) FROM pg_stat_activity WHERE datname = current_database() AND backend_type = 'client backend' AND pid <> pg_backend_pid() AND state <> 'idle'").Scan(&n)
+		err := r.db.QueryRow(uncounted(ctx), "SELECT COUNT(*) FROM pg_stat_activity WHERE datname = current_database() AND backend_type = 'client backend' AND pid <> pg_backend_pid() AND state <> 'idle'").Scan(&n)
 		if err != nil || n == 0 {
 			return err
 		}

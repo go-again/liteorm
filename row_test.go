@@ -47,7 +47,7 @@ type rowsConn struct {
 	err  error
 }
 
-func (c *rowsConn) QueryContext(context.Context, string, ...any) (Rows, error) {
+func (c *rowsConn) Query(context.Context, string, ...any) (Rows, error) {
 	if c.err != nil {
 		return nil, c.err
 	}
@@ -60,13 +60,13 @@ type rowsTx struct {
 	c *rowsConn
 }
 
-func (t rowsTx) QueryContext(ctx context.Context, q string, args ...any) (Rows, error) {
-	return t.c.QueryContext(ctx, q, args...)
+func (t rowsTx) Query(ctx context.Context, q string, args ...any) (Rows, error) {
+	return t.c.Query(ctx, q, args...)
 }
 
-// TestQueryRowContext covers Row on a DB and on a transaction: the value, each
+// TestQueryRow covers Row on a DB and on a transaction: the value, each
 // deferred error, the rows closed, and one observer event per call.
-func TestQueryRowContext(t *testing.T) {
+func TestQueryRow(t *testing.T) {
 	ctx := context.Background()
 	boom := errors.New("boom")
 	var n int64
@@ -94,13 +94,13 @@ func TestQueryRowContext(t *testing.T) {
 				var seen []string
 				o := &recObserver{name: "o", seen: &seen}
 				db := New(&rowsConn{rows: &rows, err: c.err}, sqlgen.SQLite, WithObserver(o))
-				query := db.QueryRowContext
+				query := db.QueryRow
 				if inTx {
 					tx, err := db.Begin(ctx)
 					if err != nil {
 						t.Fatal(err)
 					}
-					query = tx.QueryRowContext
+					query = tx.QueryRow
 				}
 				n = 0
 				row := query(ctx, "SELECT n", 1)

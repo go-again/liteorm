@@ -42,7 +42,7 @@ func utCreate(t *testing.T, sess liteorm.Session) {
 		"CREATE DOMAIN ut_blob AS bytea",
 		"CREATE TABLE ut_rows (id BIGINT PRIMARY KEY, word citext, doc ut_doc, name ut_short, blob ut_blob)",
 	} {
-		if _, err := sess.ExecContext(t.Context(), q); err != nil {
+		if _, err := sess.Exec(t.Context(), q); err != nil {
 			t.Fatalf("%s: %v", q, err)
 		}
 	}
@@ -51,7 +51,7 @@ func utCreate(t *testing.T, sess liteorm.Session) {
 func utDrop(t *testing.T, db *liteorm.DB) {
 	t.Helper()
 	for _, q := range []string{"DROP TABLE IF EXISTS ut_rows", "DROP DOMAIN IF EXISTS ut_short", "DROP DOMAIN IF EXISTS ut_doc", "DROP DOMAIN IF EXISTS ut_blob"} {
-		if _, err := db.ExecContext(context.WithoutCancel(t.Context()), q); err != nil {
+		if _, err := db.Exec(context.WithoutCancel(t.Context()), q); err != nil {
 			t.Fatalf("%s: %v", q, err)
 		}
 	}
@@ -76,21 +76,21 @@ func TestBytesOfUserTypes(t *testing.T) {
 					{[]byte("ab"), "ab", true}, {[]byte(`\x6162`), `\x6162`, true}, {json.RawMessage(`{"a":1}`), `{"a":1}`, true}, {utBytes{"é"}, "é", true},
 					{new([]byte("p")), "p", true}, {"text", "text", true}, {utName("named"), "named", true}, {int64(5), "5", false}, {true, "t", false}, {2.5, "2.5", false},
 				} {
-					if _, err := db.ExecContext(ctx, "DELETE FROM ut_rows"); err != nil {
+					if _, err := db.Exec(ctx, "DELETE FROM ut_rows"); err != nil {
 						t.Fatal(err)
 					}
-					if _, err := db.ExecContext(ctx, "INSERT INTO ut_rows (id, "+col+") VALUES (1, $1)", c.arg); err != nil {
+					if _, err := db.Exec(ctx, "INSERT INTO ut_rows (id, "+col+") VALUES (1, $1)", c.arg); err != nil {
 						t.Errorf("%s of %T: %v", col, c.arg, err)
 						continue
 					}
 					var got string
 					var raw []byte
 					var back any
-					if err := db.QueryRowContext(ctx, fmt.Sprintf("SELECT %[1]s, %[1]s, %[1]s FROM ut_rows", col)).Scan(&got, &raw, &back); err != nil || got != c.want || string(raw) != c.want || back != c.want {
+					if err := db.QueryRow(ctx, fmt.Sprintf("SELECT %[1]s, %[1]s, %[1]s FROM ut_rows", col)).Scan(&got, &raw, &back); err != nil || got != c.want || string(raw) != c.want || back != c.want {
 						t.Errorf("%s of %T %v = %q, %q, %v, %v; want %q", col, c.arg, c.arg, got, raw, back, err, c.want)
 					}
 					if n := 0; c.found {
-						if err := db.QueryRowContext(ctx, "SELECT count(*) FROM ut_rows WHERE "+col+" = $1", c.arg).Scan(&n); err != nil || n != 1 {
+						if err := db.QueryRow(ctx, "SELECT count(*) FROM ut_rows WHERE "+col+" = $1", c.arg).Scan(&n); err != nil || n != 1 {
 							t.Errorf("%s = %T finds %d rows, %v; want 1", col, c.arg, n, err)
 						}
 					}
@@ -100,10 +100,10 @@ func TestBytesOfUserTypes(t *testing.T) {
 			var null *string
 			var n int
 			var blob []byte
-			if _, err := db.ExecContext(ctx, "UPDATE ut_rows SET doc = $1, word = $2, blob = $3", []byte(nil), "42", []byte{0, 255}); err != nil {
+			if _, err := db.Exec(ctx, "UPDATE ut_rows SET doc = $1, word = $2, blob = $3", []byte(nil), "42", []byte{0, 255}); err != nil {
 				t.Fatal(err)
 			}
-			if err := db.QueryRowContext(ctx, "SELECT doc, word, blob FROM ut_rows").Scan(&null, &n, &blob); err != nil || null != nil || n != 42 || !slices.Equal(blob, []byte{0, 255}) {
+			if err := db.QueryRow(ctx, "SELECT doc, word, blob FROM ut_rows").Scan(&null, &n, &blob); err != nil || null != nil || n != 42 || !slices.Equal(blob, []byte{0, 255}) {
 				t.Errorf("read %v, %v, %v, %v; want NULL, 42 and the bytes 0 and 255", null, n, blob, err)
 			}
 		})
@@ -155,7 +155,7 @@ func TestUserTypeCreatedLater(t *testing.T) {
 					t.Fatal(err)
 				}
 				var bad int
-				if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM ut_rows WHERE word <> 'w' OR doc <> 'd'").Scan(&bad); err != nil || bad != 0 {
+				if err := tx.QueryRow(ctx, "SELECT count(*) FROM ut_rows WHERE word <> 'w' OR doc <> 'd'").Scan(&bad); err != nil || bad != 0 {
 					t.Errorf("connection %d: %d wrong rows, %v", id, bad, err)
 				}
 			}
@@ -197,7 +197,7 @@ func TestUserTypesKeepHooks(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := db.ExecContext(ctx, "CREATE EXTENSION IF NOT EXISTS citext"); err != nil {
+		if _, err := db.Exec(ctx, "CREATE EXTENSION IF NOT EXISTS citext"); err != nil {
 			t.Fatal(err)
 		}
 		pool, _ := postgres.Pool(db)

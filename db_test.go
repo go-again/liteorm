@@ -14,25 +14,25 @@ type fakeConn struct {
 	begun  int
 }
 
-func (f *fakeConn) QueryContext(context.Context, string, ...any) (Rows, error)  { return nil, nil }
-func (f *fakeConn) ExecContext(context.Context, string, ...any) (Result, error) { return nil, nil }
-func (f *fakeConn) Begin(ctx context.Context) (Tx, error)                       { return f.BeginTx(ctx, TxOptions{}) }
-func (f *fakeConn) BeginTx(context.Context, TxOptions) (Tx, error)              { f.begun++; return fakeTx{}, nil }
-func (f *fakeConn) Close() error                                                { f.closed = true; return nil }
+func (f *fakeConn) Query(context.Context, string, ...any) (Rows, error)  { return nil, nil }
+func (f *fakeConn) Exec(context.Context, string, ...any) (Result, error) { return nil, nil }
+func (f *fakeConn) Begin(ctx context.Context) (Tx, error)                { return f.BeginTx(ctx, TxOptions{}) }
+func (f *fakeConn) BeginTx(context.Context, TxOptions) (Tx, error)       { f.begun++; return fakeTx{}, nil }
+func (f *fakeConn) Close() error                                         { f.closed = true; return nil }
 
 type fakeTx struct{}
 
-func (fakeTx) QueryContext(context.Context, string, ...any) (Rows, error)  { return nil, nil }
-func (fakeTx) ExecContext(context.Context, string, ...any) (Result, error) { return nil, nil }
-func (fakeTx) Begin(context.Context) (Tx, error)                           { return fakeTx{}, nil }
-func (fakeTx) Commit(context.Context) error                                { return nil }
-func (fakeTx) Rollback(context.Context) error                              { return nil }
+func (fakeTx) Query(context.Context, string, ...any) (Rows, error)  { return nil, nil }
+func (fakeTx) Exec(context.Context, string, ...any) (Result, error) { return nil, nil }
+func (fakeTx) Begin(context.Context) (Tx, error)                    { return fakeTx{}, nil }
+func (fakeTx) Commit(context.Context) error                         { return nil }
+func (fakeTx) Rollback(context.Context) error                       { return nil }
 
 // noTxConn is a Querier that is NOT a Beginner.
 type noTxConn struct{}
 
-func (noTxConn) QueryContext(context.Context, string, ...any) (Rows, error)  { return nil, nil }
-func (noTxConn) ExecContext(context.Context, string, ...any) (Result, error) { return nil, nil }
+func (noTxConn) Query(context.Context, string, ...any) (Rows, error)  { return nil, nil }
+func (noTxConn) Exec(context.Context, string, ...any) (Result, error) { return nil, nil }
 
 func TestDBTransactionsAndClose(t *testing.T) {
 	ctx := context.Background()

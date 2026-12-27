@@ -324,7 +324,7 @@ A constraint that exists is matched by its columns, not by its name: none is ren
 keys, err := orm.IntrospectForeignKeys(ctx, db)
 for _, fk := range keys["orders"] {
 	if fk.FromColumn == "customer_id" {
-		_, err = db.ExecContext(ctx, `ALTER TABLE orders DROP CONSTRAINT `+fk.Name)
+		_, err = db.Exec(ctx, `ALTER TABLE orders DROP CONSTRAINT `+fk.Name)
 	}
 }
 ```

@@ -135,7 +135,7 @@ func TestTagSchemaMSSQL(t *testing.T) {
 func tagSchemaScenarios(t *testing.T, db *liteorm.DB) {
 	ctx := context.Background()
 	for _, tbl := range tagSchemaTables {
-		if _, err := db.ExecContext(ctx, "DROP TABLE IF EXISTS "+tbl); err != nil {
+		if _, err := db.Exec(ctx, "DROP TABLE IF EXISTS "+tbl); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -175,7 +175,7 @@ func noMigrateColumns(t *testing.T, db *liteorm.DB) {
 	// The columns are managed outside AutoMigrate; once they exist the field
 	// reads and writes them, and neither AutoMigrate nor Diff touches them.
 	for _, c := range []string{"legacy", "extra"} {
-		if _, err := db.ExecContext(ctx, "ALTER TABLE ts_nomig ADD "+c+" VARCHAR(100)"); err != nil {
+		if _, err := db.Exec(ctx, "ALTER TABLE ts_nomig ADD "+c+" VARCHAR(100)"); err != nil {
 			t.Fatal(err)
 		}
 	}

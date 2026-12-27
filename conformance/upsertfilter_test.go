@@ -421,10 +421,10 @@ func ufLocked(t *testing.T, b liveDB, key string) bool {
 		conformance.BackendMSSQL:    {"SET LOCK_TIMEOUT 200", "SET LOCK_TIMEOUT -1"},
 	}[b.id]
 	err := b.db.RunPinned(ctx, func(p *liteorm.DB) error {
-		if _, err := p.ExecContext(ctx, timeouts[0]); err != nil {
+		if _, err := p.Exec(ctx, timeouts[0]); err != nil {
 			t.Fatal(err)
 		}
-		defer func() { _, _ = p.ExecContext(ctx, timeouts[1]) }()
+		defer func() { _, _ = p.Exec(ctx, timeouts[1]) }()
 		return query.NewRepo[ufKey](p).Delete(ctx, key)
 	})
 	if err != nil && !errors.Is(err, liteorm.ErrLockTimeout) {

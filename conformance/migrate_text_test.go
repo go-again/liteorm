@@ -64,7 +64,7 @@ func TestMigrateScriptText(t *testing.T) {
 			clean := func() {
 				dropTables(t, b.db, "script_t", "script_mig")
 				if my || ms {
-					_, _ = b.db.ExecContext(ctx, "DROP PROCEDURE IF EXISTS script_p")
+					_, _ = b.db.Exec(ctx, "DROP PROCEDURE IF EXISTS script_p")
 				}
 			}
 			defer clean()

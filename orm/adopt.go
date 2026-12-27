@@ -199,14 +199,14 @@ func adoptLocked(ctx context.Context, b interface {
 	// immediate SQLITE_BUSY.
 	var lockedTables *tableSet // nil: the whole database is locked
 	if l, ok := d.(dialect.DatabaseLocker); ok {
-		if _, err := tx.ExecContext(ctx, l.LockDatabaseSQL()); err != nil {
+		if _, err := tx.Exec(ctx, l.LockDatabaseSQL()); err != nil {
 			return nil, fmt.Errorf("orm: adopt previous tables: take the write lock: %w", err)
 		}
 	} else {
 		l := d.(dialect.TableLocker)
 		lockedTables = &tableSet{names: lockOrder(plans), fold: foldsTableNames(d)}
 		for _, t := range lockedTables.names {
-			if _, err := tx.ExecContext(ctx, l.LockTableSQL(t, dialect.LockBlockAll)); err != nil {
+			if _, err := tx.Exec(ctx, l.LockTableSQL(t, dialect.LockBlockAll)); err != nil {
 				// Typically the table vanished: another process adopted it while this
 				// one waited. Planning again tells.
 				return &adoptLockError{table: t, err: err}, nil
@@ -506,7 +506,7 @@ func execAdoptions(ctx context.Context, sess liteorm.Session, plans []*adoption)
 	}
 	dropped := tableSet{fold: fold}
 	for _, t := range dropOrder(pending, refs, fold) {
-		if _, err := sess.ExecContext(ctx, "DROP TABLE "+string(d.QuoteIdent(nil, t))); err != nil {
+		if _, err := sess.Exec(ctx, "DROP TABLE "+string(d.QuoteIdent(nil, t))); err != nil {
 			var still []string
 			for _, r := range refs(t) {
 				if !dropped.has(r) {
@@ -521,7 +521,7 @@ func execAdoptions(ctx context.Context, sess liteorm.Session, plans []*adoption)
 		dropped.names = append(dropped.names, t)
 	}
 	for _, a := range plans {
-		if _, err := sess.ExecContext(ctx, d.(dialect.TableRenamer).RenameTableSQL(a.from, a.to)); err != nil {
+		if _, err := sess.Exec(ctx, d.(dialect.TableRenamer).RenameTableSQL(a.from, a.to)); err != nil {
 			return fmt.Errorf("orm: adopt previous tables: rename %q to %q: %w", a.from, a.to, err)
 		}
 	}
@@ -576,7 +576,7 @@ func schemaTables(ctx context.Context, sess liteorm.Session) ([]string, error) {
 	if !ok {
 		return IntrospectTables(ctx, sess)
 	}
-	rows, err := sess.QueryContext(ctx, sl.SchemaTablesQuery())
+	rows, err := sess.Query(ctx, sl.SchemaTablesQuery())
 	if err != nil {
 		return nil, err
 	}
@@ -623,7 +623,7 @@ func hasRows(ctx context.Context, sess liteorm.Session, table string, where []sq
 	if err != nil {
 		return false, err
 	}
-	rows, err := sess.QueryContext(ctx, q, args...)
+	rows, err := sess.Query(ctx, q, args...)
 	if err != nil {
 		return false, err
 	}

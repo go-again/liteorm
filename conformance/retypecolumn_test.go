@@ -133,7 +133,7 @@ func rtColumns(t *testing.T, db *liteorm.DB, id conformance.BackendID) map[strin
 	if id == conformance.BackendMariaDB {
 		id = conformance.BackendMySQL
 	}
-	rows, err := db.QueryContext(context.Background(), rtCatalog[id])
+	rows, err := db.Query(context.Background(), rtCatalog[id])
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -172,7 +172,7 @@ func rtStatements(t *testing.T, script string) []string {
 func rtRun(t *testing.T, db *liteorm.DB, stmts []string) {
 	t.Helper()
 	for _, s := range stmts {
-		if _, err := db.ExecContext(context.Background(), s); err != nil {
+		if _, err := db.Exec(context.Background(), s); err != nil {
 			t.Errorf("%s\n%v", s, err)
 		}
 	}
@@ -183,7 +183,7 @@ func rtRun(t *testing.T, db *liteorm.DB, stmts []string) {
 func rtCheck[T any](t *testing.T, b liveDB, create string, want map[string]string) (down string) {
 	t.Helper()
 	ctx := context.Background()
-	if _, err := b.db.ExecContext(ctx, create); err != nil {
+	if _, err := b.db.Exec(ctx, create); err != nil {
 		t.Fatal(err)
 	}
 	before := rtColumns(t, b.db, b.id)
@@ -222,7 +222,7 @@ func TestRetypeColumnKeepsTheRest(t *testing.T) {
 			t.Cleanup(func() { dropTables(t, b.db, "rt_items") })
 			created := func() (def string) {
 				var name string
-				if err := b.db.QueryRowContext(ctx, "SHOW CREATE TABLE rt_items").Scan(&name, &def); err != nil {
+				if err := b.db.QueryRow(ctx, "SHOW CREATE TABLE rt_items").Scan(&name, &def); err != nil {
 					t.Fatal(err)
 				}
 				return def
@@ -230,26 +230,26 @@ func TestRetypeColumnKeepsTheRest(t *testing.T) {
 			switch b.id {
 			case conformance.BackendPostgres:
 				rtCheck[rtPostgres](t, b, rtPostgresTable, nil)
-				if _, err := b.db.ExecContext(ctx, "INSERT INTO rt_items (label) VALUES ('a')"); err != nil {
+				if _, err := b.db.Exec(ctx, "INSERT INTO rt_items (label) VALUES ('a')"); err != nil {
 					t.Error(err)
 				}
 			case conformance.BackendMSSQL:
 				rtCheck[rtMSSQL](t, b, rtMSSQLTable, map[string]string{"own": "8|0|0|0|52|Latin1_General_BIN2||"})
-				if _, err := b.db.ExecContext(ctx, "INSERT INTO rt_items (name, needed, own) VALUES ('a', 1, 'b')"); err != nil {
+				if _, err := b.db.Exec(ctx, "INSERT INTO rt_items (name, needed, own) VALUES ('a', 1, 'b')"); err != nil {
 					t.Error(err)
 				}
 			default:
-				if _, err := b.db.ExecContext(ctx, rtMySQLTable); err != nil {
+				if _, err := b.db.Exec(ctx, rtMySQLTable); err != nil {
 					t.Fatal(err)
 				}
 				def := created()
 				dropTables(t, b.db, "rt_items")
 				down := rtCheck[rtMySQL](t, b, rtMySQLTable, rtMySQLWant[b.id])
-				if _, err := b.db.ExecContext(ctx, "INSERT INTO rt_items (quoted) VALUES ('a')"); err != nil {
+				if _, err := b.db.Exec(ctx, "INSERT INTO rt_items (quoted) VALUES ('a')"); err != nil {
 					t.Error(err)
 				}
 				var name string
-				if err := b.db.QueryRowContext(ctx, "SELECT name FROM rt_items").Scan(&name); err != nil || name != "it's, (one" {
+				if err := b.db.QueryRow(ctx, "SELECT name FROM rt_items").Scan(&name); err != nil || name != "it's, (one" {
 					t.Errorf("the default of name is %q, %v", name, err)
 				}
 				rtRun(t, b.db, rtStatements(t, down))

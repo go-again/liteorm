@@ -49,16 +49,16 @@ func TestOpenConfig_Live(t *testing.T) {
 			}
 			// One connection, so the temporary table is there for every statement.
 			for _, stmt := range []string{"CREATE TEMPORARY TABLE open_config_rows (id INT, at DATETIME)", "INSERT INTO open_config_rows VALUES (1, '2026-01-02 03:04:05')"} {
-				if _, err := db.ExecContext(ctx, stmt); err != nil {
+				if _, err := db.Exec(ctx, stmt); err != nil {
 					t.Fatal(err)
 				}
 			}
-			res, err := db.ExecContext(ctx, "UPDATE open_config_rows SET id = 1")
+			res, err := db.Exec(ctx, "UPDATE open_config_rows SET id = 1")
 			if err != nil || res.RowsAffected() != 1 {
 				t.Errorf("an update that changes nothing = %v, %v; want the matched row counted", res, err)
 			}
 			var at any
-			if err := db.QueryRowContext(ctx, "SELECT at FROM open_config_rows").Scan(&at); err != nil {
+			if err := db.QueryRow(ctx, "SELECT at FROM open_config_rows").Scan(&at); err != nil {
 				t.Fatal(err)
 			}
 			if _, text := at.([]byte); text {

@@ -239,7 +239,7 @@ func indexScenarios(t *testing.T, id conformance.BackendID, db *liteorm.DB) {
 	exec := func(t *testing.T, stmts ...string) {
 		t.Helper()
 		for _, s := range stmts {
-			if _, err := db.ExecContext(ctx, s); err != nil {
+			if _, err := db.Exec(ctx, s); err != nil {
 				t.Fatalf("%s: %v", s, err)
 			}
 		}
@@ -263,7 +263,7 @@ func indexScenarios(t *testing.T, id conformance.BackendID, db *liteorm.DB) {
 	}
 	t.Cleanup(func() {
 		for _, tbl := range []string{"ixc_items", "ixc_composite"} {
-			_, _ = db.ExecContext(ctx, "DROP TABLE IF EXISTS "+q(tbl))
+			_, _ = db.Exec(ctx, "DROP TABLE IF EXISTS "+q(tbl))
 		}
 	})
 	// migrateNoop runs AutoMigrate[T] twice and returns the live indexes after

@@ -28,7 +28,7 @@ func TestIntegerAggregatesAllBackends(t *testing.T) {
 			execAll(t, b.db, "DROP TABLE IF EXISTS tally_rows",
 				"CREATE TABLE tally_rows (id INTEGER NOT NULL PRIMARY KEY, grp INT NOT NULL, big INT NOT NULL, ratio FLOAT NOT NULL)",
 				"INSERT INTO tally_rows (id, grp, big, ratio) VALUES (1, 1, 2000000000, 0.5), (2, 1, 2000000000, 1.0), (3, 2, 2000000000, 0.5), (4, 2, 2000000000, 1.0), (5, 3, 2000000000, 0.5)")
-			t.Cleanup(func() { _, _ = b.db.ExecContext(ctx, "DROP TABLE IF EXISTS tally_rows") })
+			t.Cleanup(func() { _, _ = b.db.Exec(ctx, "DROP TABLE IF EXISTS tally_rows") })
 			sel := func() *query.SelectBuilder[tallyRow] { return query.Select[tallyRow](b.db) }
 			near := func(name string, got, want float64, err error) {
 				t.Helper()
