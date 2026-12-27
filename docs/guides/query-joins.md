@@ -30,7 +30,7 @@ staff, err := query.Select[Employee](db).
 	All(ctx)
 ```
 
-The table names in `InnerJoin` and the others are plain names, so `"employees m"` is not a table with an alias but a table of that name.
+The table names in `InnerJoin` and the others are plain names, so `"employees m"` is not a table with an alias but a table of that name. When the `on` shows that an alias was meant, as `m.id = …` does, the query is an error that names `JoinAs`.
 
 `Where(frag, args...)` seen above is the raw, `AND`-joined predicate escape hatch — reach for it when a condition spans joined tables or needs SQL the typed predicates don't cover; prefer `Filter` for conditions on your own model's columns.
 

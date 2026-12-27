@@ -21,6 +21,7 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
+	"strings"
 
 	liteorm "liteorm.org"
 	"liteorm.org/dialect"
@@ -212,9 +213,9 @@ func (k JoinKind) check(on string, nargs int) (dialect.Feature, error) {
 func (k JoinKind) addsRows() bool { return k == RightJoin || k == FullJoin }
 
 // InnerJoin adds an INNER JOIN of table: the table identifier is quoted by the
-// dialect, the ON condition is raw SQL (it spans tables) and may carry "?"
-// markers bound by args. An empty ON condition is a build error. LeftJoin,
-// RightJoin and FullJoin take the same arguments.
+// dialect, so it holds no alias (see JoinAs), the ON condition is raw SQL (it
+// spans tables) and may carry "?" markers bound by args. An empty ON condition
+// is a build error. LeftJoin, RightJoin and FullJoin take the same arguments.
 func (b *SelectBuilder[T]) InnerJoin(table, on string, args ...any) *SelectBuilder[T] {
 	b.core.joinTable(InnerJoin, table, on, args)
 	return b
@@ -265,6 +266,10 @@ func (b *selectCore) crossJoin(table string) {
 }
 
 func (b *selectCore) joinTable(kind JoinKind, table, on string, args []any) {
+	if name, alias := b.aliasIn(table, on); alias != "" {
+		b.fail(fmt.Errorf("query: %s of %q: a table is joined by its name alone, and the ON condition uses %s as an alias; write JoinAs with the alias %q and the table %q", string(kind), table, alias, alias, name))
+		return
+	}
 	b.joinNamed(kind, string(b.sess.Dialect().QuoteIdent(nil, table)), on, args)
 }
 
@@ -276,6 +281,23 @@ func (b *selectCore) joinAs(kind JoinKind, alias, table, on string, args []any) 
 	d := b.sess.Dialect()
 	b.joinNamed(kind, string(d.QuoteIdent(append(d.QuoteIdent(nil, table), " AS "...), alias)), on, args)
 }
+
+// aliasIn splits table into a name and an alias when it was meant as both, as in "grants g" or
+// "grants AS g". A table's name can have a space, so only an on that qualifies a column with
+// the last word, which nothing else in the query is called, tells.
+func (b *selectCore) aliasIn(table, on string) (name, alias string) {
+	m := aliasedTable.FindStringSubmatch(table)
+	if m == nil || hasWord(on, table) || !regexp.MustCompile("(?i)(^|[^\\w$.])[\"`\\[]?"+regexp.QuoteMeta(m[2])+"[\"`\\]]?\\s*\\.").MatchString(on) {
+		return "", ""
+	}
+	if s := b.scope(); s.reads(m[2], b.sess.Dialect().Features()) || strings.EqualFold(s.source, m[2]) {
+		return "", ""
+	}
+	return m[1], m[2]
+}
+
+// aliasedTable matches a table with an alias, in its two spellings.
+var aliasedTable = regexp.MustCompile(`(?i)^\s*(\S.*?)(?:\s+AS)?\s+(\w+)\s*$`)
 
 // joinNamed joins source, a quoted table with an alias or without.
 func (b *selectCore) joinNamed(kind JoinKind, source, on string, args []any) {

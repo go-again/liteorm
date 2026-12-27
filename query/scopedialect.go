@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"unicode"
@@ -42,10 +43,36 @@ type scope struct {
 	row    string        // what the existing row of an upsert goes by, quoted
 }
 
-// reads reports whether table is a name of s.
-func (s *scope) reads(table string) bool {
-	return s.source == table || slices.ContainsFunc(s.beside, func(e sqlgen.Expr) bool { return hasWord(e.SQL, table) })
+// reads reports whether table is a name of s, whose SQL is written for a dialect with feats.
+func (s *scope) reads(table string, feats dialect.Feature) bool {
+	return s.source == table || slices.ContainsFunc(s.beside, func(e sqlgen.Expr) bool { return hasWord(outsideSubqueries(e.SQL, feats), table) })
 }
+
+// outsideSubqueries returns text without the subqueries in it, whose tables have no names
+// outside them.
+func outsideSubqueries(text string, feats dialect.Feature) string {
+	if !strings.Contains(text, "(") {
+		return text
+	}
+	var b strings.Builder
+	depth := 0 // of the parentheses since the one that opened a subquery, itself included
+	for i := 0; i < len(text); {
+		n := max(1, sqlgen.OpaqueLen(text, i, feats))
+		switch {
+		case text[i] == '(' && (depth > 0 || subqueryStart.MatchString(text[i:])):
+			depth++
+		case text[i] == ')' && depth > 0:
+			depth--
+		case depth == 0:
+			b.WriteString(text[i : i+n])
+		}
+		i += n
+	}
+	return b.String()
+}
+
+// subqueryStart matches the parenthesis that opens a subquery.
+var subqueryStart = regexp.MustCompile(`(?i)^\(\s*(SELECT|WITH|VALUES)\b`)
 
 // follow returns the name that a column of table is qualified with, and what stands for it
 // when it is one of the existing row of an upsert. A scope that has the name means it, the
@@ -55,7 +82,7 @@ func (s *scope) reads(table string) bool {
 // row with itself.
 func (s scopeDialect) follow(table string) (name, row string) {
 	for i := len(s.scopes) - 1; i >= 0; i-- {
-		if s.scopes[i].reads(table) {
+		if s.scopes[i].reads(table, s.Features()) {
 			return table, s.scopes[i].row
 		}
 	}
@@ -64,7 +91,7 @@ func (s scopeDialect) follow(table string) (name, row string) {
 		return table, ""
 	}
 	to, inner := s.scopes[at].source, s.scopes[at+1:]
-	if slices.ContainsFunc(inner, func(c scope) bool { return c.own == table || c.reads(to) }) {
+	if slices.ContainsFunc(inner, func(c scope) bool { return c.own == table || c.reads(to, s.Features()) }) {
 		return table, ""
 	}
 	return to, ""

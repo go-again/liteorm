@@ -52,7 +52,8 @@ func (b *selectCore) takeWith(sel *sqlgen.Select) {
 // From overrides the FROM source to `name` — typically a CTE defined with
 // WithCTE/WithRecursiveCTE, but it also works as a plain table-name override, as
 // UpdateBuilder.Table and DeleteBuilder.Table are for writes. The
-// selected columns are re-qualified to `name` (unless a raw Project is set).
+// selected columns are re-qualified to `name` (unless a raw Project is set). It is quoted as
+// one name, so it holds no alias.
 //
 // A typed column qualified with T's own table, Col[int64]("id").Of("events"), is one of name
 // then, in every clause and in the subqueries of a condition. It isn't where T's own table is
