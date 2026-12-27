@@ -46,6 +46,9 @@ type field struct {
 	// nullDefault: the tag has default:null, by which an insert stores NULL for a field of
 	// any type.
 	nullDefault bool
+	// computed: reads fill the field, no write names it, and the table is known to have its
+	// column, so an insert can read it back (see ComputedOf).
+	computed bool
 	// sqlType is the column type the field's tag declares, "" for none.
 	sqlType string
 	precise *dialect.ColumnTypes // the column types of a gorm precision:, or nil
@@ -174,6 +177,7 @@ func buildPlan(t reflect.Type) *plan {
 			p.refuse(checkColumnTag(sf, ci, colPrefix, opts))
 			f.notNull = (ci.PK || opts.on(OptNotNull)) && !softDeletes(sf, name, hiddenSoft)
 			f.nullDefault = IsNullDefault(opts.value(OptDefault))
+			f.computed = f.access == Access{Read: true} && (!unmigrated(opts) || opts.value(OptDefault) != "")
 			f.named = typeOption(sf) == "" && f.codec == nil && NamesColumnType(ft)
 			stored := ColumnGoType(ft)
 			f.textBytes = f.codec == nil && goclass.Of(stored) == goclass.Text && returnsBytes(ft)
@@ -231,6 +235,21 @@ func CountersOf(t reflect.Type) []string {
 		cols = append(cols, p.fields[i].db)
 	}
 	return cols
+}
+
+// ComputedOf returns the columns of the model t that the database computes, in field order:
+// those of the fields that are read and never written (orm readonly, gorm -> or <-:false).
+// A field that is also left out of migrations is one only when it has a default:, since
+// otherwise it can be a value that a query of the program computes, which the table doesn't
+// have.
+func ComputedOf(t reflect.Type) []string {
+	return planForType(t).columns(func(f *field) bool { return f.computed })
+}
+
+// unmigrated reports whether a field with the options opts is left out of migrations.
+func unmigrated(opts tagOptions) bool {
+	ignore, _ := ParseGormIgnore(opts.value(OptIgnore))
+	return opts.on(OptNoMigrate) || ignore == GormIgnoreMigration
 }
 
 // GeneratedPartOf returns the first column of the composite primary key of the model t that
@@ -1023,6 +1042,16 @@ func CopyColumns(to, from reflect.Value, cols []string) {
 		if fi, ok := p.byDB[c]; ok {
 			index := p.fields[fi].index
 			fieldByIndexAlloc(to, index).Set(fieldByIndexAlloc(from, index))
+		}
+	}
+}
+
+// Clear sets the fields of the struct rv that hold the columns cols to their zero values.
+func Clear(rv reflect.Value, cols []string) {
+	p := planForType(rv.Type())
+	for _, c := range cols {
+		if fi, ok := p.byDB[c]; ok {
+			fieldByIndexAlloc(rv, p.fields[fi].index).SetZero()
 		}
 	}
 }

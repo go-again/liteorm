@@ -16,7 +16,8 @@ posts := orm.NewRepo[Post](db)
 
 ```go
 // Create: fires Before/AfterCreate hooks, stamps auto timestamps, reads the
-// generated primary key back into v.
+// generated primary key back into v, and the columns the database computes where
+// it returns the row.
 p := Post{AuthorID: ada.ID, Title: "Generics in Go"}
 err := posts.Create(ctx, &p)
 fmt.Println(p.ID, p.CreatedAt)

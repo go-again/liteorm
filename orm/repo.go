@@ -472,6 +472,11 @@ func softDeletePredicate(d dialect.Dialect, s *Schema, scope deletedScope, alias
 // and sets the field to it. A default only the server can compute is left out of the
 // INSERT and read back, by the primary key where the INSERT returns no row.
 //
+// An insert of one row also sets the readonly fields, to what the database computed for
+// their columns, where the INSERT returns the row: not on MySQL and MariaDB. A field that is
+// left out of migrations too is one only with a default:, since the table may not have its
+// column. CreateMany does so for a T with an auto-increment key.
+//
 // Every insert stamps the autocreatetime and autoupdatetime fields that are zero with
 // the current time, and writes one that is set as it is.
 //

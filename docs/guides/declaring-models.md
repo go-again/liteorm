@@ -140,7 +140,7 @@ The check covers a first token that is a bare flag option (`pk`, `primarykey`, `
 | `softdelete`, `soft_delete` | mark the soft-delete timestamp column, a `sql.NullTime`, `*time.Time` or `sql.Null[time.Time]` field (see [soft delete](soft-delete.md)) |
 | `codec:name` | run the field through a registered [field codec](field-codecs.md); a struct, `*struct` or `[]struct` field with a codec is one column, never an association, and a slice or map field other than `[]byte` needs one to be a column, except a slice on Postgres, which is an array column |
 | `tz:NAME` | the column holds local time of the zone `NAME`, an IANA name such as `America/Chicago`; see [a column in another time zone](#a-column-in-another-time-zone) |
-| `readonly` | included in reads, excluded from INSERT/UPDATE |
+| `readonly` | included in reads, excluded from INSERT/UPDATE; an insert [reads its value back](#columns-the-database-computes) |
 | `writeonly` | written but never read: the column is left out of the SELECT list, so a read leaves the field at its zero value (the column can still be filtered on) |
 | `->`, `<-` | finer read and write [permissions](#read-and-write-permissions): `<-:create` writes the column on insert only, `<-:update` on update only |
 | **Embedded structs** ([below](#embedded-structs)) | |
@@ -187,6 +187,29 @@ A `check:` or `default:` value that contains a comma must use the gorm tag form 
 The two combine: `->:false` with `<-` is write-only. An insert includes those of `Save` and `Upsert`, and an `Upsert` conflict leaves a create-only column alone. A field that is neither read nor written is still migrated.
 
 A field that is not read is left out of the SELECT list, so a read leaves it at its zero value; it can still be filtered on, ordered by and plucked by name. Both front-ends honor these permissions: `query.Repo` writes the same columns the `orm` repository does, leaving a field that is not creatable out of `Insert`, `InsertMany` and `Upsert`, and one that is not updatable out of `Update` and an upsert's update. `query.Update`, which names its columns, [refuses one](query-writing.md#multi-row-update-and-delete) that is not updatable.
+
+### Columns the database computes
+
+Tag the field of a generated column, of a `ROWVERSION`, or of a column that a trigger fills `readonly` (or `->`). Writes leave it out, and a single-row insert sets the field to what the database computed, in the same statement:
+
+```go
+type Line struct {
+	ID    int64
+	Qty   int64
+	Price int64
+	Total int64 `orm:"total,readonly"` // GENERATED ALWAYS AS (qty * price) STORED
+}
+
+line := Line{Qty: 3, Price: 5}
+err := orm.NewRepo[Line](db).Create(ctx, &line) // line.Total is 15
+```
+
+- That is so on Postgres, SQLite and SQL Server, for `Create`, `CreateIfAbsent`, `Upsert`, and `Save` and `FirstOrCreate` when they insert, and for `Insert`, `InsertIfAbsent` and `Upsert` of the `query` front-end. A NULL sets the field to its zero value.
+- `CreateMany` does it for a model with an auto-increment key, whose rows it can tell apart.
+- **MySQL and MariaDB don't return the row**, so there the field keeps what it held. `Get` the row when you need the value. That is also the way after an `Update`, which reads nothing back on any database.
+- An `AFTER` trigger runs too late for its value to be returned.
+- With `nomigrate` (or `-:migration`) the field isn't read back, since the table may not have the column: it can stand for a value that only some of your own queries select. When the table has it, add `default:(-)`.
+- SQL Server refuses to return a computed column that calls a function without `SCHEMABINDING`, and the insert fails with its error 4186. Tag such a field `nomigrate` as well.
 
 ### Zero values and defaults
 

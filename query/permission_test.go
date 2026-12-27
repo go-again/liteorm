@@ -151,7 +151,7 @@ func TestRepoUpsertUpdatesOnlyUpdatableColumns(t *testing.T) {
 	if err := NewRepo[permRow](fs).Upsert(ctx, v, OnConflict("slug")); err != nil {
 		t.Fatal(err)
 	}
-	want := `INSERT INTO "perm_row" ("slug", "title", "born") VALUES (?, ?, ?) ON CONFLICT ("slug") DO UPDATE SET "title" = EXCLUDED."title" RETURNING "id"`
+	want := `INSERT INTO "perm_row" ("slug", "title", "born") VALUES (?, ?, ?) ON CONFLICT ("slug") DO UPDATE SET "title" = EXCLUDED."title" RETURNING "id", "views"`
 	if got := fs.queries[0]; got != want {
 		t.Errorf("upsert:\n got %s\nwant %s", got, want)
 	}

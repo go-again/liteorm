@@ -30,6 +30,9 @@ import (
 // returns no key and leaves rv's key unchanged. One that leaves it because of
 // ins.OnConflict.Where is liteorm.ErrNoRows.
 //
+// The columns that the database computes (see scan.ComputedOf) are read back with the key,
+// on a dialect that returns written rows.
+//
 // An insert that can conflict, an upsert, is tried again after a deadlock (see
 // repeatOnDeadlock).
 func InsertValue(ctx context.Context, sess liteorm.Session, ins sqlgen.Insert, rv reflect.Value) error {
@@ -252,8 +255,8 @@ func insertValue(ctx context.Context, sess liteorm.Session, ins sqlgen.Insert, r
 	}
 	reported := lastIDColumn(t, ins)
 	pk, hasPK := autoKey(d, t, &ins)
-	read := generated(ins, pk, hasPK)
-	for _, c := range also {
+	read, computed := generated(ins, pk, hasPK), scan.ComputedOf(t)
+	for _, c := range slices.Concat(computed, also) {
 		if !slices.Contains(read, c) {
 			read = append(slices.Clip(read), c)
 		}
@@ -267,7 +270,7 @@ func insertValue(ctx context.Context, sess liteorm.Session, ins sqlgen.Insert, r
 			if i > 0 || count {
 				return nil
 			}
-			return into(ins, rows, rv)
+			return into(ins, rows, rv, computed)
 		})
 		return n > 0, err
 	}
@@ -372,6 +375,9 @@ func generated(ins sqlgen.Insert, pk string, hasPK bool) []string {
 // generated integer key to tell the returned rows apart by, or that has a composite key of
 // which the database generates a part, unless it returns the rows it wrote.
 //
+// The columns that the database computes are read back too, for a model with an auto-increment
+// key and for a single row. They alone are no reason to insert row by row.
+//
 // An upsert reads nothing back: the rows it returns, fewer than vs when it skips
 // some, are in no order and don't say which element each belongs to.
 func InsertMany(ctx context.Context, sess liteorm.Session, ins sqlgen.Insert, t reflect.Type, vs []reflect.Value) error {
@@ -399,14 +405,25 @@ func InsertMany(ctx context.Context, sess liteorm.Session, ins sqlgen.Insert, t 
 		return insertEach()
 	}
 	pk, hasPK := autoKey(d, t, &ins)
-	hasPK = hasPK || pk != "" && len(ins.Unset) > 0 // the returned rows are told apart by it
+	computed := scan.ComputedOf(t)
+	hasPK = hasPK || pk != "" && len(ins.Unset)+len(computed) > 0 // the returned rows are told apart by it
 	intKey := hasPK && integerKey(t)
 	readBack := ReturnsWrittenRows(d) && ins.OnConflict == nil
 	single := len(ins.Columns) == 0 || len(ins.Unset) > 0 && !intKey && readBack
 	if single && len(vs) > 1 && len(ins.Rows) == len(vs) {
 		return insertEach()
 	}
-	if read := generated(ins, pk, hasPK); len(read) > 0 && readBack {
+	read := generated(ins, pk, hasPK)
+	if len(vs) == 1 || intKey {
+		for _, c := range computed {
+			if !slices.Contains(read, c) {
+				read = append(slices.Clip(read), c)
+			}
+		}
+	} else {
+		computed = nil
+	}
+	if len(read) > 0 && readBack {
 		if hasPK && !intKey && len(vs) > 1 {
 			return fmt.Errorf("liteorm: cannot match %d generated %q keys of a non-integer type to the rows of one INSERT into %q; insert one row at a time", len(vs), pk, ins.Table)
 		}
@@ -425,7 +442,7 @@ func InsertMany(ctx context.Context, sess liteorm.Session, ins sqlgen.Insert, t 
 				got = append(got, reflect.New(t).Elem())
 				return scan.IntoSkipNull(rows, got[i])
 			case i == 0:
-				return into(ins, rows, vs[0])
+				return into(ins, rows, vs[0], computed)
 			}
 			return nil
 		})
@@ -457,11 +474,13 @@ func InsertMany(ctx context.Context, sess liteorm.Session, ins sqlgen.Insert, t 
 	return err
 }
 
-// into scans the current row, which holds the generated columns of ins, into rv.
-func into(ins sqlgen.Insert, rows liteorm.Rows, rv reflect.Value) error {
-	if len(ins.Unset) == 0 {
+// into scans the current row, which holds the generated columns of ins and the computed
+// ones, into rv. A computed one that is NULL leaves its field zero, whatever it held.
+func into(ins sqlgen.Insert, rows liteorm.Rows, rv reflect.Value, computed []string) error {
+	if len(ins.Unset)+len(computed) == 0 {
 		return scan.Into(rows, rv)
 	}
+	scan.Clear(rv, computed)
 	return scan.IntoSkipNull(rows, rv)
 }
 

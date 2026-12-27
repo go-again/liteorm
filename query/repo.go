@@ -39,6 +39,9 @@ func NewRepo[T any](sess liteorm.Session) *Repo[T] {
 // A zero field with a default: and omitzero, or with a default: in a gorm tag, stores the
 // default, as with the Create of orm: v gets a constant one before the insert, and one that
 // the server computes after it.
+//
+// The readonly fields get what the database computed for their columns, where it returns the
+// row: not on MySQL and MariaDB (see the Create of orm).
 func (r *Repo[T]) Insert(ctx context.Context, v *T) error {
 	return r.core.insert(ctx, v)
 }

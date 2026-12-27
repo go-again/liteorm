@@ -69,7 +69,7 @@ repo := orm.NewRepo[Post](sess)
 
 | Method | Notes |
 | --- | --- |
-| `Create(ctx, *v)` | Insert; fires Before/AfterCreate; stamps autoCreate/autoUpdate times; PK read back. |
+| `Create(ctx, *v)` | Insert; fires Before/AfterCreate; stamps autoCreate/autoUpdate times; PK read back, and so are `readonly` columns the database computes (not on MySQL/MariaDB: `Get` the row there). A `readonly` field without a column in the table needs `nomigrate`, or the insert fails. |
 | `CreateWithRelations(ctx, *v)` | Insert `v` and the rows in its has-many/has-one/m2m fields; see Associations. |
 | `Get(ctx, id)` | By PK, honoring the soft-delete scope and every Where/Filter/Scopes on the view (not its OrderBy/Limit/Offset); `ErrNoRows` if missing or out of view. Composite key: one value per column, `Get(ctx, a, b)`. |
 | `GetMany(ctx, keys...)` | Batch get by a list of primary keys (one `WHERE pk IN (...)`); honors the soft-delete scope and every Where/Filter/Scopes (not OrderBy/Limit/Offset); single-PK only. No rows is an empty, non-nil slice, as with `Find` and every other list read. |

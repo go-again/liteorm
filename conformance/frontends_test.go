@@ -328,7 +328,7 @@ func TestFrontEndsStoreTheSame(t *testing.T) {
 			on:        slug,
 			rows:      []feORM{{Slug: "zero"}, {Slug: "set", Role: "admin", Quoted: "q", Active: true, Level: -1, Rate: 2, Note: "n", Plain: 1, Read: 9}, {ID: 77, Slug: "key"}},
 			again:     []feORM{{Slug: "set"}, {Slug: "new"}},
-			generated: func(v *feORM) { v.ID = 0 },
+			generated: func(v *feORM) { v.ID, v.Read = 0, 0 },
 			check: func(stored []feORM, raw []map[string]any) error {
 				i := slices.IndexFunc(stored, func(v feORM) bool { return v.Slug == "zero" })
 				want := feORM{ID: stored[i].ID, Slug: "zero", Role: "member", Quoted: "it's", Active: true, Level: 3, Rate: 1.5, Read: 6}
