@@ -121,6 +121,9 @@ func inferRelation(owner reflect.Type, sf reflect.StructField, idx []int, s *Sch
 	}
 	k, err := r.Resolve()
 	if err != nil {
+		if _, ok := reflect.PointerTo(target).MethodByName("GormValue"); ok {
+			return nil, fmt.Errorf("orm: %w; %s has a GormValue method, which LiteORM doesn't call: for a column that holds a value of the type, give it the methods Value and Scan, or the field a codec", err, r.Target.Type)
+		}
 		return nil, fmt.Errorf("orm: %w", err)
 	}
 	rel := &Relation{GoName: sf.Name, Kind: RelHasMany, Target: target, OwnerKey: k.Referenced.Column, TargetKey: k.ForeignKey.Column, Index: idx, byType: k.ByType}
