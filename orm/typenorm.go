@@ -16,7 +16,7 @@ import (
 // one, though it decides the type's name: the type a binary field has without its size, or
 // with one when it has none, is no change.
 func fieldTypeChanged(d dialect.Dialect, f *Field, live string) bool {
-	if !typeChanged(d, live, columnType(f, d)) || holdsUint32(d, f, live) {
+	if !typeChanged(d, live, columnType(f, d)) || holdsUint32(d, f, live) || numericInteger(d, f, live) {
 		return false
 	}
 	if declaredType(f, d) != "" || goclass.Of(f.dialField.GoType) != goclass.Bytes {
@@ -33,6 +33,17 @@ func fieldTypeChanged(d dialect.Dialect, f *Field, live string) bool {
 // which hold all of its values.
 func holdsUint32(d dialect.Dialect, f *Field, live string) bool {
 	return declaredType(f, d) == "" && f.dialField.GoType == "uint32" && unsigned(live) && !typeChanged(d, live, narrowType(d))
+}
+
+// numericInteger reports whether f, no key, is an integer or a boolean and live is NUMERIC on
+// a database that stores the same values in either type: SQLite, where gorm gives a boolean a
+// NUMERIC column. The key of a table is another matter, since only an INTEGER one numbers its
+// rows.
+func numericInteger(d dialect.Dialect, f *Field, live string) bool {
+	c := goclass.Of(f.dialField.GoType)
+	a, ok := d.(interface{ NumericHoldsInteger() bool })
+	return ok && a.NumericHoldsInteger() && !f.PrimaryKey && (c.Integer() || c == goclass.Bool) &&
+		strings.EqualFold(live, "numeric") && declaredType(f, d) == ""
 }
 
 // unsigned reports whether live, an integer type of the catalog, has no sign.

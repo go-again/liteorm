@@ -13,6 +13,10 @@ import (
 func (sqliteDialect) CanonicalColumnType(raw string) (string, bool) {
 	return canonicalColumnType(sqliteTypeCanon, raw)
 }
+
+// NumericHoldsInteger says that a NUMERIC column stores integers as an INTEGER one does.
+func (sqliteDialect) NumericHoldsInteger() bool { return true }
+
 func (postgresDialect) CanonicalColumnType(raw string) (string, bool) {
 	return canonicalColumnType(postgresTypeCanon, raw)
 }
