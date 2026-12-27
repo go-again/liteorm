@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	liteorm "liteorm.org"
 	"liteorm.org/internal/sqlgen"
+	"liteorm.org/internal/unsupported"
 )
 
 // Pool returns the underlying *pgxpool.Pool for a liteorm.Session opened by this
@@ -67,7 +68,8 @@ var ErrListenerClosed = errors.New("postgres: the Listener is closed")
 var errListenerBusy = errors.New("postgres: the Listener is in use by another goroutine")
 
 // Listen takes a connection out of sess's pool for good and issues LISTEN for each
-// channel. sess must be a *liteorm.DB opened by this package.
+// channel. sess must be a *liteorm.DB opened by this package; with another the error
+// matches liteorm.ErrUnsupported.
 //
 // The connection is made as every one of the pool, with its BeforeConnect and AfterConnect
 // hooks, but doesn't count for the pool anymore: the pool keeps its size, and each
@@ -81,7 +83,7 @@ var errListenerBusy = errors.New("postgres: the Listener is in use by another go
 func Listen(ctx context.Context, sess liteorm.Session, channels ...string) (*Listener, error) {
 	pool, ok := Pool(sess)
 	if !ok {
-		return nil, errors.New("postgres: Listen requires a *liteorm.DB opened by dialect/postgres")
+		return nil, unsupported.Mark(errors.New("postgres: Listen requires a *liteorm.DB opened by dialect/postgres"))
 	}
 	pc, err := pool.Acquire(ctx)
 	if err != nil {

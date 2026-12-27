@@ -126,12 +126,20 @@ func TestListenWaitsForThePool(t *testing.T) {
 	wantConnFree(t, db)
 }
 
-// TestListenFails: a channel that can't be listened to leaves no connection open.
+// TestListenFails: a channel that can't be listened to leaves no connection open, and a
+// session without a pool is refused.
 func TestListenFails(t *testing.T) {
 	db := openSingleConn(t)
 	if l, err := postgres.Listen(t.Context(), db, ""); err == nil {
 		_ = l.Close(t.Context())
 		t.Error("the empty channel was taken")
+	}
+	err := liteorm.Transaction(t.Context(), db, func(tx *liteorm.BoundTx) error {
+		_, err := postgres.Listen(t.Context(), tx, "c")
+		return err
+	})
+	if !errors.Is(err, liteorm.ErrUnsupported) {
+		t.Errorf("in a transaction: %v, want ErrUnsupported", err)
 	}
 	wantConnFree(t, db)
 }
