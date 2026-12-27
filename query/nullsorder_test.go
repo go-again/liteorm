@@ -38,6 +38,10 @@ func TestTypedOrderNulls(t *testing.T) {
 			mysqlNull + "1 ELSE 0 END, `nick` ASC", mssqlNull + "1 ELSE 0 END, [nick] ASC"},
 		"desc nulls first": {Desc(nick).NullsFirst(), `"nick" DESC NULLS FIRST`, `"nick" DESC`,
 			mysqlNull + "0 ELSE 1 END, `nick` DESC", mssqlNull + "0 ELSE 1 END, [nick] DESC"},
+		"placed, primary key": {Asc(Col[int64]("id")).NullsLast(), `"id" ASC`, `"id" ASC`, "`id` ASC", `[id] ASC`},
+		// A read with liteorm.WithNullAsZero accepts a NULL there, and one of other columns any.
+		"placed, field without a NULL": {Asc(Col[time.Time]("at")).NullsLast(), `"at" ASC NULLS LAST`, `"at" ASC`,
+			"CASE WHEN `at` IS NULL THEN 1 ELSE 0 END, `at` ASC", "CASE WHEN [at] IS NULL THEN 1 ELSE 0 END, [at] ASC"},
 		"primary key":          {Desc(Col[int64]("id")), `"id" DESC`, `"id" DESC`, "`id` DESC", `[id] DESC`},
 		"field without a NULL": {Desc(Col[time.Time]("at")), `"at" DESC`, `"at" DESC`, "`at` DESC", `[at] DESC`},
 		"own table":            {Asc(Col[string]("name").Of("people")), `"people"."name" ASC`, `"people"."name" ASC`, "`people`.`name` ASC", `[people].[name] ASC`},
@@ -77,6 +81,7 @@ type notNullable struct {
 	ID   int64
 	Nick *string    `orm:"nick,notnull"`
 	At   *time.Time `gorm:"not null"`
+	Age  int64      `orm:"age,notnull"`
 }
 
 func (notNullable) TableName() string { return "people" }
@@ -85,7 +90,7 @@ func (notNullable) TableName() string { return "people" }
 // of NULLs, unless the query's rows can have one in it.
 func TestTypedOrderNotNull(t *testing.T) {
 	db := mockSession{d: sqlgen.Postgres}
-	nick, at := Col[string]("nick"), Col[time.Time]("at")
+	nick, at, age := Col[string]("nick"), Col[time.Time]("at"), Col[int64]("age")
 	people := func() *SelectBuilder[notNullable] { return Select[notNullable](db) }
 	other := Select[nullable](db)
 	const on = "boss.id = people.id"
@@ -106,6 +111,9 @@ func TestTypedOrderNotNull(t *testing.T) {
 		"right join of query": {people().JoinSubquery(RightJoin, "boss", other, on), Desc(nick), `"people"."nick" DESC NULLS LAST`},
 		"union":               {people().Union(people()), Asc(nick), `"nick" ASC NULLS FIRST`},
 		"another table":       {people().From("archive"), Asc(nick), `"nick" ASC NULLS FIRST`},
+		"item":                {people().Project("id", "boss_age AS age"), Asc(age), `"age" ASC NULLS FIRST`},
+		"item of a raw list":  {people().Project("id, boss_age age"), Asc(age), `"age" ASC NULLS FIRST`},
+		"listed":              {people().Project("id, at"), Asc(at), `"at" ASC`},
 		"derived table":       {FromSubquery[notNullable](db, "people", other), Asc(nick), `"nick" ASC NULLS FIRST`},
 	} {
 		q, _, err := c.q.OrderBy(c.term).buildSQL()
@@ -159,5 +167,31 @@ func TestProjectedOrderNotNull(t *testing.T) {
 	_, _ = people().Project(`max(boss.nick) AS nick`).OrderBy(Asc(nick)).All(t.Context())
 	if want := `ORDER BY "nick" ASC NULLS FIRST`; !strings.HasSuffix(db.sql, want) {
 		t.Errorf("Project: %s, want %s", db.sql, want)
+	}
+}
+
+// TestPlacedNullsOfItem: where the placement is a sort key of its own, it repeats the
+// expression that the select list gives the name, which alone would mean a column.
+func TestPlacedNullsOfItem(t *testing.T) {
+	db, age := mockSession{d: sqlgen.MSSQL}, Col[int64]("age")
+	people := func() *SelectBuilder[notNullable] { return Select[notNullable](db) }
+	for name, c := range map[string]struct {
+		q    *SelectBuilder[notNullable]
+		want string
+	}{
+		"item":            {people().Project("id", "SUM(x) AS age"), "CASE WHEN (SUM(x)) IS NULL THEN 1 ELSE 0 END, [age] ASC"},
+		"quoted":          {people().Project("id", "boss_age as [age]"), "CASE WHEN (boss_age) IS NULL THEN 1 ELSE 0 END, [age] ASC"},
+		"raw list":        {people().Project("f(id, 'a, b'), COALESCE(x, y) AS age, id AS n"), "CASE WHEN (COALESCE(x, y)) IS NULL THEN 1 ELSE 0 END, [age] ASC"},
+		"another":         {people().Project("id", "x AS n"), "CASE WHEN [age] IS NULL THEN 1 ELSE 0 END, [age] ASC"},
+		"several queries": {people().Project("x AS age").Union(people().Project("y AS age")), "CASE WHEN [age] IS NULL THEN 1 ELSE 0 END, [age] ASC"},
+	} {
+		q, _, err := c.q.OrderBy(Asc(age).NullsLast()).buildSQL()
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		if _, got, _ := strings.Cut(q, " ORDER BY "); got != c.want {
+			t.Errorf("%s: ORDER BY %s, want %s", name, got, c.want)
+		}
 	}
 }

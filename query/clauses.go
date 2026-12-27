@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"unicode"
@@ -97,8 +98,10 @@ func (t OrderTerm) check() error {
 
 // renderInto renders t. mayBeNull is false when the column is known to hold no
 // NULL, which leaves nothing to say about their order: a NULLS clause would only
-// keep Postgres from reading the order from an ordinary index.
-func (t OrderTerm) renderInto(d dialect.Dialect, mayBeNull bool) string {
+// keep Postgres from reading the order from an ordinary index. item is the expression that
+// the select list gives the name of the column, if any: an expression in ORDER BY has to
+// repeat it, since the name alone means a column there.
+func (t OrderTerm) renderInto(d dialect.Dialect, mayBeNull bool, item string) string {
 	if t.raw != "" {
 		return t.raw
 	}
@@ -116,6 +119,9 @@ func (t OrderTerm) renderInto(d dialect.Dialect, mayBeNull bool) string {
 		null, other := "1", "0"
 		if first {
 			null, other = "0", "1"
+		}
+		if item != "" {
+			col = "(" + item + ")"
 		}
 		return "CASE WHEN " + col + " IS NULL THEN " + null + " ELSE " + other + " END, " + s
 	case first:
@@ -387,7 +393,7 @@ func (b *selectCore) renderClauses(sel *sqlgen.Select, fields scan.Fields, d dia
 		own = s
 	}
 	in := func(names ...string) dialect.Dialect {
-		if slices.ContainsFunc(names, b.renamed) {
+		if slices.ContainsFunc(names, func(name string) bool { return b.renamed(name, true) }) {
 			return d
 		}
 		return own
@@ -418,45 +424,95 @@ func (b *selectCore) renderClauses(sel *sqlgen.Select, fields scan.Fields, d dia
 				return err
 			}
 		}
-		sel.OrderBy = append(sel.OrderBy, t.renderInto(in(t.col.name), b.mayBeNull(t)))
+		sel.OrderBy = append(sel.OrderBy, t.renderInto(in(t.col.name), b.mayBeNull(t), b.item(t.col, d.Features())))
 	}
 	return nil
 }
 
 // mayBeNull reports whether the column of t can be NULL in b's rows. One of another source, a
 // left join's say, may always be, and so may every column where a right or full join adds
-// rows without one of b's own. A column of T's own table is as its field and its NOT NULL
-// say; rows of another table, a derived one or several queries have the fields but not the
-// constraint, and so has an item of the select list with the column's name. A term that
-// places NULLs itself knows of some, so it isn't held against the constraint either.
+// rows without one of b's own, and an item that the select list gives the name of the column.
+// A column of T's own table is as its field and its NOT NULL say; rows of another table, a
+// derived one or several queries have the fields but not the constraint. A term that places
+// NULLs itself knows of some, so only the primary key is held against it.
 func (b *selectCore) mayBeNull(t OrderTerm) bool {
 	col := t.col
 	if col.tbl != "" {
 		col = col.followed(b.scoped())
 	}
 	switch {
-	case b.outerJoined || col.tbl != "" && col.tbl != b.source():
+	case b.outerJoined || col.tbl != "" && col.tbl != b.source() || col.tbl == "" && b.renamed(col.name, false):
 		return true
-	case t.nulls != nullsLowest || b.sel.FromSubquery != nil || b.sel.Table != scan.TableNameOf(b.model) || len(b.sel.Union) > 0 || col.tbl == "" && b.renamed(col.name):
+	case t.nulls != nullsLowest:
+		return !slices.Contains(scan.PrimaryKeysOf(b.model), col.name)
+	case b.sel.FromSubquery != nil || b.sel.Table != scan.TableNameOf(b.model) || len(b.sel.Union) > 0:
 		return scan.ReadsNullOf(b.model, col.name)
 	}
 	return scan.HoldsNullOf(b.model, col.name)
 }
 
 // renamed reports whether b's select list gives an item the name, as in COUNT(*) AS name.
-// ORDER BY then means the item, and GROUP BY can. A raw item can hold several, and leave out the AS.
-func (b *selectCore) renamed(name string) bool {
+// ORDER BY then means the item, and GROUP BY can. A raw item can hold several, and leave out
+// the AS; one that ends in a name after a comma, as "id, name" does, may give nothing a new
+// name, which orListed counts in.
+func (b *selectCore) renamed(name string, orListed bool) bool {
 	is := func(sql string) bool {
 		words := strings.FieldsFunc(sql, func(r rune) bool { return r == ',' || unicode.IsSpace(r) })
 		for i := 1; i < len(words); i++ {
-			if strings.EqualFold(strings.Trim(words[i], "\"`[]"), name) && (i == len(words)-1 || strings.EqualFold(words[i-1], "AS")) {
+			if !strings.EqualFold(strings.Trim(words[i], "\"`[]"), name) {
+				continue
+			}
+			if strings.EqualFold(words[i-1], "AS") {
 				return true
+			}
+			if i == len(words)-1 {
+				before := strings.TrimSpace(sql[:strings.LastIndex(sql, words[i])])
+				return orListed || !strings.HasSuffix(before, ",")
 			}
 		}
 		return false
 	}
 	return slices.ContainsFunc(b.sel.Projection, is) ||
 		slices.ContainsFunc(b.sel.ProjectionExprs, func(e sqlgen.Expr) bool { return is(e.SQL) })
+}
+
+// aliasedItem matches an item of a select list with a name: its expression and the name.
+var aliasedItem = regexp.MustCompile(`(?is)^\s*(.*\S)\s+AS\s+(` + identRef + `)\s*$`)
+
+// item returns the expression that b's select list gives the name of c with AS. It is empty
+// without one, for one with arguments, which can't be repeated in place, and for the rows of
+// several queries, whose ORDER BY sees nothing but the names.
+func (b *selectCore) item(c colRef, feats dialect.Feature) string {
+	if c.tbl != "" || c.name == "" || len(b.sel.Union) > 0 {
+		return ""
+	}
+	list := slices.Clone(b.sel.ProjectionExprs)
+	for _, p := range b.sel.Projection {
+		list = append(list, sqlgen.Expr{SQL: p})
+	}
+	for _, e := range list {
+		depth, start := 0, 0
+		for i := 0; i <= len(e.SQL); {
+			if i == len(e.SQL) || e.SQL[i] == ',' && depth == 0 {
+				m := aliasedItem.FindStringSubmatch(e.SQL[start:i])
+				if m != nil && strings.EqualFold(strings.Trim(m[2], "\"`[]"), c.name) && len(e.Args) == 0 {
+					return m[1]
+				}
+				start = i + 1
+			}
+			if i == len(e.SQL) {
+				break
+			}
+			switch e.SQL[i] {
+			case '(':
+				depth++
+			case ')':
+				depth--
+			}
+			i += max(1, sqlgen.OpaqueLen(e.SQL, i, feats))
+		}
+	}
+	return ""
 }
 
 // Into runs b projected onto the given expressions and scans each row into R (a

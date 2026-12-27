@@ -46,7 +46,7 @@ func (w Window) render(d dialect.Dialect, mayBeNull func(OrderTerm) bool) (strin
 	if len(w.order) > 0 {
 		os := make([]string, len(w.order))
 		for i, t := range w.order {
-			os[i] = t.renderInto(d, mayBeNull(t))
+			os[i] = t.renderInto(d, mayBeNull(t), "")
 		}
 		parts = append(parts, "ORDER BY "+strings.Join(os, ", "))
 	}
