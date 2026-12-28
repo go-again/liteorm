@@ -64,16 +64,29 @@ func TestNoKeyUpdateLockAllBackends(t *testing.T) {
 				return err != nil
 			}
 
+			// try reads the rows of q in a transaction of its own that it ends at once: a pool of
+			// Postgres has as few as four connections.
+			try := func(t *testing.T, q func(sess liteorm.Session) *query.SelectBuilder[nkuParent]) ([]nkuParent, error) {
+				t.Helper()
+				tx := begin(t)
+				defer func() { _ = tx.Rollback(ctx) }()
+				return q(tx).All(ctx)
+			}
+
 			t.Run("locks", func(t *testing.T) {
 				if got, err := noKey(first(begin(t))).All(ctx); err != nil || len(got) != 1 {
 					t.Fatalf("ForNoKeyUpdate = %v, %v; want row 1", got, err)
 				}
 				for name, l := range map[string]lock{"ForNoKeyUpdate": noKey, "ForUpdate": update} {
-					if _, err := l(first(begin(t))).NoWait().All(ctx); !errors.Is(err, liteorm.ErrLockTimeout) {
+					_, err := try(t, func(sess liteorm.Session) *query.SelectBuilder[nkuParent] { return l(first(sess)).NoWait() })
+					if !errors.Is(err, liteorm.ErrLockTimeout) {
 						t.Errorf("%s of a locked row = %v, want ErrLockTimeout", name, err)
 					}
 				}
-				if got, err := query.Select[nkuParent](begin(t)).ForNoKeyUpdate().SkipLocked().All(ctx); err != nil || len(got) != 1 || got[0].ID != 2 {
+				got, err := try(t, func(sess liteorm.Session) *query.SelectBuilder[nkuParent] {
+					return query.Select[nkuParent](sess).ForNoKeyUpdate().SkipLocked()
+				})
+				if err != nil || len(got) != 1 || got[0].ID != 2 {
 					t.Errorf("ForNoKeyUpdate().SkipLocked() = %v, %v; want row 2", got, err)
 				}
 				if !blocked(t, "UPDATE nku_parents SET n = 9 WHERE id = 1") {
