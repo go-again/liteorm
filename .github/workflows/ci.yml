@@ -178,7 +178,7 @@ jobs:
   # runs once per server. Mirrors `just db-up &&
   # just test-live test-ormsuite`.
   conformance-live:
-    name: conformance (live PG / MySQL / MariaDB / MSSQL)
+    name: conformance (Postgres 16 / MySQL 9 / MariaDB 11 / SQL Server 2022)
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -252,7 +252,7 @@ jobs:
   # The conformance and orm suites on older servers: the oldest MySQL and MariaDB
   # that docs/reference/backends.md says are supported, and MySQL 8.4 (LTS).
   conformance-older:
-    name: conformance (MySQL 8.0 / MySQL 8.4 / MariaDB 10.11)
+    name: conformance, older servers (MySQL 8.0 / MySQL 8.4 / MariaDB 10.11)
     runs-on: ubuntu-latest
     services:
       mysql:
