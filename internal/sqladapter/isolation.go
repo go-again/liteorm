@@ -56,15 +56,24 @@ func beginIsolatedOn(ctx context.Context, sc *sql.Conn, cfg Config, o *sql.TxOpt
 // So t rolls back itself when ctx is done.
 func beginOwn(ctx context.Context, src TxBeginner, t *isolatedTx, o *sql.TxOptions) (liteorm.BackendTx, error) {
 	cfg := t.cfg
+	if err := ctx.Err(); err != nil { // nothing is sent, and the connection is as it was
+		if t.release {
+			_ = t.sc.Close()
+		}
+		return nil, err
+	}
 	txCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	stop := context.AfterFunc(ctx, cancel) // ctx still interrupts the begin itself
 	tx, err := src.BeginTx(txCtx, o)
 	began := stop()
 	t.ctx, t.cancel = ctx, cancel
+	// When ctx ended meanwhile the server may have begun the transaction all the same. The
+	// driver of SQL Server then returns an error and leaves it open, and what runs on the
+	// connection next would be lost with it. When the driver returns no error, database/sql
+	// rolls back under txCtx, which is done, and that driver doesn't read the answer, so that
+	// the next statement fails.
+	t.broken = !began
 	if err == nil && !began {
-		// database/sql rolls it back under txCtx, which is done. The driver of SQL Server
-		// doesn't read the answer then, and the next statement on the connection fails.
-		t.broken = true
 		_ = tx.Rollback()
 		err = context.Canceled
 	}

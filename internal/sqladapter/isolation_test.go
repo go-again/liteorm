@@ -26,6 +26,7 @@ type levelServer struct {
 	stale    int    // connections numbered up to this one are dead
 	resets   int    // times resetStmt ran
 	began    func() // called when a transaction has begun
+	beganErr error  // returned by BeginTx when a transaction has begun
 	commits  int
 }
 
@@ -72,6 +73,9 @@ func (c *levelConn) BeginTx(_ context.Context, o driver.TxOptions) (driver.Tx, e
 	c.inTx = true
 	if c.s.began != nil {
 		c.s.began()
+	}
+	if c.s.beganErr != nil {
+		return nil, c.s.beganErr
 	}
 	return c, nil
 }
@@ -245,14 +249,15 @@ func TestResetIsolation_AfterAFailedBegin(t *testing.T) {
 	wantReset(t, p)
 }
 
-// TestResetIsolation_FailedResetDropsTheConnection: the transaction's outcome
-// stands, and a connection left at its level is never reused.
 // TestContextDoneAsTheTransactionBegins: a transaction whose context ends when the server
-// has begun it is over, and its connection, on which the rollback may have failed, leaves
-// the pool.
+// has begun it is over, and its connection, on which the rollback may have failed or which
+// may still have the transaction, leaves the pool.
 func TestContextDoneAsTheTransactionBegins(t *testing.T) {
-	for _, opts := range []liteorm.TxOptions{{}, serializable} {
+	for i, opts := range []liteorm.TxOptions{{}, serializable, {}, serializable} {
 		s := &levelServer{}
+		if i >= 2 {
+			s.beganErr = context.Canceled
+		}
 		p := newLevelPool(t, s)
 		ctx, cancel := context.WithCancel(context.Background())
 		s.began = cancel
@@ -265,6 +270,30 @@ func TestContextDoneAsTheTransactionBegins(t *testing.T) {
 	}
 }
 
+// TestContextDoneBeforeTheTransaction: a transaction whose context is done already sends
+// nothing, and its connection stays as it was, a pinned one too.
+func TestContextDoneBeforeTheTransaction(t *testing.T) {
+	ctx := context.Background()
+	done, cancel := context.WithCancel(ctx)
+	cancel()
+	s := &levelServer{began: func() { t.Error("a transaction began") }}
+	p := newLevelPool(t, s)
+	if err := p.RunOnConn(ctx, func(q liteorm.Querier) error {
+		if _, err := q.(liteorm.Beginner).BeginTx(done, serializable); !errors.Is(err, context.Canceled) {
+			t.Errorf("BeginTx = %v, want the error of the context", err)
+		}
+		_, err := q.Exec(ctx, "SELECT 1")
+		return err
+	}); err != nil {
+		t.Error(err)
+	}
+	if _, _, id := state(t, p); id != 1 {
+		t.Errorf("the pool has connection %d, want the first", id)
+	}
+}
+
+// TestResetIsolation_FailedResetDropsTheConnection: the transaction's outcome
+// stands, and a connection left at its level is never reused.
 func TestResetIsolation_FailedResetDropsTheConnection(t *testing.T) {
 	ctx := context.Background()
 	s := &levelServer{resetErr: errors.New("reset refused")}
