@@ -70,8 +70,11 @@ func (a *associationCore) replace(ctx context.Context, targets []reflect.Value) 
 	// keep what the other detaches would wait for each other. What it reads can be of
 	// before the wait on Postgres, so the statements after it don't rely on it.
 	if a.rel.Kind == RelManyToMany {
-		linked, err := a.linkedKeys(ctx, rows, sqlgen.Expr{SQL: a.qi(rows.key) + " IS NOT NULL"})
-		if err != nil {
+		var linked map[any]any
+		if err := a.takeTurn(ctx, rows, func() (locked bool, err error) {
+			linked, err = a.linkedKeys(ctx, rows, sqlgen.Expr{SQL: a.qi(rows.key) + " IS NOT NULL"})
+			return len(linked) > 0, err
+		}); err != nil {
 			return nil, err
 		}
 		missing, err := a.without(targets, rows.field, linked)
@@ -83,7 +86,7 @@ func (a *associationCore) replace(ctx context.Context, targets []reflect.Value) 
 		}
 		return a.writeLinks(ctx, "Replace", missing)
 	}
-	if err := a.lockOne(ctx, rows); err != nil {
+	if err := a.takeTurn(ctx, rows, func() (bool, error) { return a.lockOne(ctx, rows) }); err != nil {
 		return nil, err
 	}
 	if err := a.unlinkOthers(ctx, rows, keys); err != nil {
@@ -220,13 +223,36 @@ func (a *associationCore) unlinkOthers(ctx context.Context, rows linkRows, keys 
 	return err
 }
 
-// lockOne locks one of rows on a dialect with row locks, the one every call finds first.
-func (a *associationCore) lockOne(ctx context.Context, rows linkRows) error {
-	if !a.sess.Dialect().Features().Has(dialect.FeatRowLocking) {
-		return nil
+// takeTurn calls lock, which locks links of the owner, until it has locked one or the owner
+// has none. On Postgres a lock that waited for links which another call then took away
+// finds nothing, although that call has linked others.
+func (a *associationCore) takeTurn(ctx context.Context, rows linkRows, lock func() (locked bool, err error)) error {
+	const tries = 10 // an old snapshot may show links that are gone, which can't be locked
+	for range tries {
+		locked, err := lock()
+		if err != nil || locked || !a.sess.Dialect().Features().Has(dialect.FeatRowLocking) {
+			return err
+		}
+		there := false
+		if err := a.each(ctx, rows.first(), func(liteorm.Rows) error { there = true; return nil }); err != nil || !there {
+			return err
+		}
 	}
-	first := sqlgen.Select{Table: rows.table, Projection: []string{"1"}, Where: []sqlgen.Expr{rows.owned}, HasLimit: true, Limit: 1}
-	return a.eachLocked(ctx, first, func(liteorm.Rows) error { return nil })
+	return nil
+}
+
+// first selects one of the rows, the one every call finds first.
+func (r linkRows) first() sqlgen.Select {
+	return sqlgen.Select{Table: r.table, Projection: []string{"1"}, Where: []sqlgen.Expr{r.owned}, HasLimit: true, Limit: 1}
+}
+
+// lockOne locks one of rows on a dialect with row locks, and reports whether there was one.
+func (a *associationCore) lockOne(ctx context.Context, rows linkRows) (locked bool, err error) {
+	if !a.sess.Dialect().Features().Has(dialect.FeatRowLocking) {
+		return false, nil
+	}
+	err = a.eachLocked(ctx, rows.first(), func(liteorm.Rows) error { locked = true; return nil })
+	return locked, err
 }
 
 // without returns the targets whose key f isn't among keys, each once. One that only the
@@ -275,7 +301,12 @@ func (a *associationCore) eachLocked(ctx context.Context, sel sqlgen.Select, fn 
 	if d.Features().Has(dialect.FeatRowLocking) {
 		sel.Lock = &sqlgen.Lock{Strength: sqlgen.LockUpdate}
 	}
-	q, args, err := sel.Build(d)
+	return a.each(ctx, sel, fn)
+}
+
+// each calls fn for each row of sel.
+func (a *associationCore) each(ctx context.Context, sel sqlgen.Select, fn func(liteorm.Rows) error) error {
+	q, args, err := sel.Build(a.sess.Dialect())
 	if err != nil {
 		return err
 	}

@@ -340,15 +340,18 @@ func TestReplaceStatements(t *testing.T) {
 		}},
 		{sqlgen.Postgres, []string{
 			`SELECT "as_tag_id" FROM "as_owner_tags" WHERE "as_owner_id" = $1 AND "as_tag_id" IS NOT NULL FOR UPDATE`,
+			`SELECT 1 FROM "as_owner_tags" WHERE "as_owner_id" = $1 LIMIT 1`, // nothing was locked
 			`DELETE FROM "as_owner_tags" WHERE "as_owner_id" = $1 AND "as_tag_id" NOT IN ($2, $3)`,
 			`INSERT INTO "as_owner_tags" ("as_owner_id", "as_tag_id") VALUES ($1, $2), ($3, $4) ON CONFLICT ("as_owner_id", "as_tag_id") DO NOTHING`,
 		}, []string{
 			`SELECT 1 FROM "as_items" WHERE "as_owner_id" = $1 LIMIT 1 FOR UPDATE`,
+			`SELECT 1 FROM "as_items" WHERE "as_owner_id" = $1 LIMIT 1`,
 			`UPDATE "as_items" SET "as_owner_id" = $1 WHERE "as_owner_id" = $2 AND "id" NOT IN ($3)`,
 			`UPDATE "as_items" SET "as_owner_id" = $1 WHERE ("as_owner_id" IS NULL OR "as_owner_id" <> $2) AND "id" IN ($3)`,
 		}, nil},
 		{sqlgen.MSSQL, []string{
 			`SELECT [as_tag_id] FROM [as_owner_tags] WITH (UPDLOCK, ROWLOCK) WHERE [as_owner_id] = @p1 AND [as_tag_id] IS NOT NULL`,
+			`SELECT 1 FROM [as_owner_tags] WHERE [as_owner_id] = @p1 ORDER BY (SELECT NULL) OFFSET 0 ROWS FETCH NEXT 1 ROWS ONLY`,
 			`DELETE FROM [as_owner_tags] WHERE [as_owner_id] = @p1 AND [as_tag_id] NOT IN (@p2, @p3)`,
 			`MERGE `, `MERGE `,
 		}, nil, nil},
