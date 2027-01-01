@@ -487,7 +487,7 @@ func planSchema(ctx context.Context, sess liteorm.Session, s *Schema, cfg migrat
 		plan.stmts = append([]string{plan.withConstraints(createTableSQL(typed, d, fks), s.Table, fks)}, creates...)
 		plan.created = s.Fields
 	} else {
-		if err := plan.syncTable(ctx, sess, s, existing, cfg); err != nil {
+		if err := plan.syncTable(ctx, sess, s, existing, fks, cfg); err != nil {
 			return plan, err
 		}
 		declared = append(declared, tableForeignKeys{table: s.Table, keys: fks})
@@ -553,12 +553,13 @@ func checkColumnTypes(s *Schema, d dialect.Dialect, existing []ColumnInfo) error
 	return nil
 }
 
-// syncTable plans the model columns the live table (existing) lacks, the model
+// syncTable plans the model columns the live table (existing) lacks, each in the type that
+// the constraint the model wants on it, one of fks, needs, the model
 // indexes it has no equivalent of and, when cfg asks for it, the replacement of
 // the live indexes the model supersedes. It refuses the whole table if one
 // column would duplicate another under its other naming, or if the server refuses to
 // change the table because of a foreign key that references it.
-func (p *schemaPlan) syncTable(ctx context.Context, sess liteorm.Session, s *Schema, existing []ColumnInfo, cfg migrateConfig) error {
+func (p *schemaPlan) syncTable(ctx context.Context, sess liteorm.Session, s *Schema, existing []ColumnInfo, fks []foreignKey, cfg migrateConfig) error {
 	d := sess.Dialect()
 	have := map[string]bool{}
 	for _, c := range existing {
@@ -574,7 +575,7 @@ func (p *schemaPlan) syncTable(ctx context.Context, sess liteorm.Session, s *Sch
 		return err
 	}
 	missing := func(f *Field) bool { return !f.NoMigrate && !have[strings.ToLower(f.Column)] }
-	typed, err := withKeyTypes(ctx, sess, s, nil, missing)
+	typed, err := withKeyTypes(ctx, sess, s, fks, missing)
 	if err != nil {
 		return err
 	}
@@ -704,11 +705,14 @@ func (p *schemaPlan) addJunctionTables(ctx context.Context, sess liteorm.Session
 			p.postponed = true
 			continue
 		}
-		owner, err := keyAsLive(ctx, sess, s.Table, s.fieldByColumn(rel.OwnerKey))
+		constrained := func(column string) bool {
+			return slices.ContainsFunc(fks, func(fk foreignKey) bool { return fk.Column == column })
+		}
+		owner, err := keyAsLive(ctx, sess, s.Table, s.fieldByColumn(rel.OwnerKey), constrained(rel.OwnerFK))
 		if err != nil {
 			return nil, err
 		}
-		target, err := keyAsLive(ctx, sess, scan.TableNameOf(rel.Target), columnsOnly(rel.Target).fieldByColumn(rel.TargetKey))
+		target, err := keyAsLive(ctx, sess, scan.TableNameOf(rel.Target), columnsOnly(rel.Target).fieldByColumn(rel.TargetKey), constrained(rel.TargetFK))
 		if err != nil {
 			return nil, err
 		}

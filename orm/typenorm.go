@@ -72,12 +72,14 @@ func narrowType(d dialect.Dialect) string { return d.ColumnType(&dialect.Field{G
 // keyAsLive returns key, a key of table, as the columns that refer to it are to declare it:
 // with the type its live column has, when that is one LiteORM gave the key's Go type in the
 // past or an unsigned form of the key's own, since a server may refuse a foreign key between
-// two different types. A key whose table doesn't exist yet, or whose column has any other
-// type, is returned as it is.
-func keyAsLive(ctx context.Context, sess liteorm.Session, table string, key *Field) (*Field, error) {
+// two different types. With constrained, which says that there is to be such a foreign key,
+// any other live type is taken too, if the model wouldn't have made it and the catalog reports
+// all of it. A key whose table doesn't exist yet, or whose column has any other type, is
+// returned as it is.
+func keyAsLive(ctx context.Context, sess liteorm.Session, table string, key *Field, constrained bool) (*Field, error) {
 	d := sess.Dialect()
 	now := fkColumnType(key, d)
-	if declaredType(key, d) != "" || key.Codec != "" {
+	if !constrained && (declaredType(key, d) != "" || key.Codec != "") {
 		return key, nil
 	}
 	cols, err := tryIntrospect(ctx, sess, table)
@@ -89,11 +91,23 @@ func keyAsLive(ctx context.Context, sess liteorm.Session, table string, key *Fie
 		return key, nil
 	}
 	live, use := cols[i].Type, ""
+	// A key that counts can have a wider type of its own than the columns that refer to it.
+	foreign := constrained && typeChanged(d, live, now) && typeChanged(d, live, columnType(key, d))
+	if _, full := d.(dialect.ColumnIntrospector); full && foreign && !wholeType(live) {
+		if cols, err = IntrospectColumns(ctx, sess, table); err != nil {
+			return nil, err
+		}
+		if i = slices.IndexFunc(cols, func(c ColumnInfo) bool { return strings.EqualFold(c.Name, key.Column) }); i >= 0 {
+			live = cols[i].Type
+		}
+	}
 	former := key.dialField
 	if former.AutoIncrement, former.GoType = false, scan.GoTypeName(key.goType); former.GoType == "uint32" {
 		former.GoType = "int32"
 	}
 	switch before := d.ColumnType(&former); {
+	case foreign && wholeType(live):
+		use = strings.ToUpper(live)
 	case unsigned(live) && (!typeChanged(d, live, now) || holdsUint32(d, key, live)):
 		use = strings.ToUpper(live)
 	case typeChanged(d, live, now) && !typeChanged(d, live, before):
@@ -104,6 +118,17 @@ func keyAsLive(ctx context.Context, sess liteorm.Session, table string, key *Fie
 	k := *key
 	k.sqlType, k.typeNamed, k.precise, k.AutoIncrement, k.dialField.AutoIncrement = use, false, nil, false, false
 	return &k, nil
+}
+
+// wholeType reports whether live, the type of a column as the catalog reports it, is all of
+// its type: a CHARACTER that comes without its length would be a column of one character.
+func wholeType(live string) bool {
+	name, _, sized := strings.Cut(strings.TrimSuffix(strings.ToLower(live), " unsigned"), "(")
+	switch name {
+	case "tinyint", "smallint", "mediumint", "int", "integer", "bigint", "uuid", "uniqueidentifier":
+		return true
+	}
+	return sized
 }
 
 // withKeyTypes returns s for the creation of columns, with each foreign key column of a
@@ -119,7 +144,7 @@ func withKeyTypes(ctx context.Context, sess liteorm.Session, s *Schema, fks []fo
 			refs = append(refs, s.foreignKey(rel))
 		}
 	}
-	for _, fk := range slices.Concat(refs, fks) {
+	for n, fk := range slices.Concat(refs, fks) {
 		i := slices.IndexFunc(s.Fields, func(f *Field) bool { return f.Column == fk.Column })
 		if i < 0 || fk.key == nil || !creates(s.Fields[i]) || s.Fields[i].AutoIncrement || declaredType(s.Fields[i], d) != "" {
 			continue
@@ -132,7 +157,7 @@ func withKeyTypes(ctx context.Context, sess liteorm.Session, s *Schema, fks []fo
 		if typeChanged(d, columnType(&f, d), fkColumnType(fk.key, d)) {
 			continue
 		}
-		live, err := keyAsLive(ctx, sess, fk.RefTable, fk.key)
+		live, err := keyAsLive(ctx, sess, fk.RefTable, fk.key, n >= len(refs))
 		if err != nil {
 			return nil, err
 		}

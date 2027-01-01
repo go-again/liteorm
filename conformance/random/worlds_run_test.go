@@ -357,6 +357,25 @@ func baseType(def string) string {
 
 var laxColumn = strings.NewReplacer(" notnull=true", " notnull=false", " notnull=1", " notnull=0", " nullable=false", " nullable=true", " NOT NULL", "", " DEFAULT NULL", "")
 
+// hasDefault tells whether the column defined by def has a default other than NULL.
+func hasDefault(def string) bool {
+	m := columnDefault.FindStringSubmatch(def)
+	return m != nil && !slices.Contains([]string{"", "none", "NULL", "(NULL)"}, m[1])
+}
+
+var columnDefault = regexp.MustCompile(`(?i)\bdefault[= ](\S*)`)
+
+// typeOfKey is the type that the column part of a table has in c if the table, as new says, has
+// a foreign key on it, and else "".
+func typeOfKey(c catalog, new map[string]string, part string) string {
+	for p := range new {
+		if m := foreignKeyPart.FindStringSubmatch(p); m != nil && "column "+m[1] == part {
+			return fullType(c[m[2]]["column "+m[3]])
+		}
+	}
+	return ""
+}
+
 // compare checks the schema that a step left against the one before it and a new one.
 func (r *worldRun) compare(st worldStep, models []people, before, after, fresh catalog, changed map[string][]orm.IndexChange) error {
 	var bad []string
@@ -371,7 +390,8 @@ func (r *worldRun) compare(st worldStep, models []people, before, after, fresh c
 			case was && had == def, wanted && want == def:
 			case was:
 				note("%s: %s was %q and is %q", t, p, had, def)
-			case wanted && strings.HasPrefix(p, "column") && before[t] != nil && laxColumn.Replace(want) == laxColumn.Replace(def):
+			case wanted && strings.HasPrefix(p, "column") && before[t] != nil && !hasDefault(want) && laxColumn.Replace(want) == laxColumn.Replace(def):
+			case wanted && strings.HasPrefix(p, "column") && typeOfKey(after, fresh[t], p) == fullType(def) && (before[t] != nil && !hasDefault(want) || required(want) == required(def)):
 			case wanted:
 				note("%s: the new %s is %q, and %q in a new table", t, p, def, want)
 			case mysql && strings.HasPrefix(p, "index"): // it comes with a foreign key
@@ -529,7 +549,8 @@ func (r *worldRun) expected(st worldStep, err error, before, fresh catalog, rows
 					}
 					return fullType(fresh[t]["column "+c])
 				}
-				if a, b := typeOf(t, m[1]), typeOf(m[2], m[3]); a != b {
+				// A new column has the type of the key.
+				if a, b := typeOf(t, m[1]), typeOf(m[2], m[3]); a != b && before[t]["column "+m[1]] != "" {
 					return fmt.Sprintf("a foreign key from %s to %s", a, b)
 				}
 				if strings.Contains(before[t]["column "+m[1]], "NOT NULL") != strings.Contains(fresh[t]["column "+m[1]], "NOT NULL") || strings.Contains(before[t]["column "+m[1]], "nullable=false") != strings.Contains(fresh[t]["column "+m[1]], "nullable=false") {

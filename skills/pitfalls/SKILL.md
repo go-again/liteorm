@@ -75,7 +75,7 @@ The gotchas that trip people up, with the fix.
 
 ## Ordering
 
-- **NULL sorts as the smallest value on every backend** for `query.Asc` / `query.Desc`, in `query.Select` and in `orm`'s `Repo.OrderBy` alike; use `.NullsFirst()` / `.NullsLast()` to choose. `query.RawOrderTerm("...")` is sent as written, so there Postgres puts NULLs last under `ASC` and the others first. A `notnull` field is taken at its word: on Postgres its term names no NULL order, so where the live column has NULLs all the same (`AutoMigrate` adds a column to an existing table without `NOT NULL`), place them yourself.
+- **NULL sorts as the smallest value on every backend** for `query.Asc` / `query.Desc`, in `query.Select` and in `orm`'s `Repo.OrderBy` alike; use `.NullsFirst()` / `.NullsLast()` to choose. `query.RawOrderTerm("...")` is sent as written, so there Postgres puts NULLs last under `ASC` and the others first. A `notnull` field is taken at its word: on Postgres its term names no NULL order, so where the live column has NULLs all the same (`AutoMigrate` adds a column without a default to an existing table as nullable), place them yourself.
 - **`LIMIT` without a total order is not stable paging.** End the `OrderBy` with the primary key.
 - **SQL Server ids in a `[]byte` or an `any` are the server's bytes**, with the first three groups reversed: never make a `uuid.UUID` of them. Read a `UNIQUEIDENTIFIER` into a `string`, `uuid.UUID` or the driver's `UniqueIdentifier`, which get the id itself (text in lower case). A relation between a `[]byte` key and a `uuid.UUID` or string key is an error, on Postgres too: give both fields one type.
 

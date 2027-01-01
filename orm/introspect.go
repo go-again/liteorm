@@ -800,7 +800,11 @@ func columnSteps(ctx context.Context, sess liteorm.Session, s *Schema, ch Change
 	for _, c := range ch.Removed {
 		live[strings.ToLower(c.Name)] = true
 	}
-	typed, err := withKeyTypes(ctx, sess, s, nil, func(f *Field) bool { return slices.Contains(ch.Added, f) })
+	fks, err := foreignKeysFor(s, migrateConfig{})
+	if err != nil {
+		return nil, err
+	}
+	typed, err := withKeyTypes(ctx, sess, s, fks, func(f *Field) bool { return slices.Contains(ch.Added, f) })
 	if err != nil {
 		return nil, err
 	}
@@ -999,8 +1003,8 @@ func inAddOrder(fields []*Field) []*Field {
 }
 
 // addColumnSQL renders the statement that adds f's column to table, with its default, which
-// the rows that exist get on every dialect, and its CHECK, which they have to meet. NOT NULL is
-// left out.
+// the rows that exist get on every dialect, and its CHECK, which they have to meet. Without a
+// default those rows have NULL, so NOT NULL is left out then.
 func addColumnSQL(table string, f *Field, d dialect.Dialect) string {
 	var b strings.Builder
 	b.WriteString("ALTER TABLE ")
@@ -1020,6 +1024,9 @@ func addColumnSQL(table string, f *Field, d dialect.Dialect) string {
 		}
 	}
 	if f.migratesDefault() {
+		if f.NotNull && !strings.EqualFold(strings.Trim(f.Default, "() \t"), "null") {
+			b.WriteString(" NOT NULL")
+		}
 		b.WriteString(" DEFAULT ")
 		b.WriteString(defaultLiteral(f, d)) // quote string defaults, matching columnDef (the CREATE TABLE path)
 		if df, ok := d.(defaultFiller); ok {

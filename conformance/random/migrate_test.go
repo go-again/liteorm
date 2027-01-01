@@ -343,7 +343,7 @@ func (m *migration) adopt(sh shape, created, reviewed bool) {
 			continue
 		}
 		l := &liveColumn{column: c, decl: decl}
-		l.notnull = created && c.notnull
+		l.notnull = c.notnull && (created || l.hasDef) // else the rows that exist have no value
 		m.live[c.name] = l
 		for _, r := range m.rows {
 			r[c.name] = nil
