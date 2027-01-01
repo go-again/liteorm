@@ -63,7 +63,7 @@ func checkMissingForeignKeys(ctx context.Context, sess liteorm.Session, targets 
 	if !cfg.missingForeignKeys {
 		return nil
 	}
-	renames, err := planAdoptions(ctx, sess, targets)
+	renames, err := planUnlocked(ctx, sess, targets)
 	if err != nil {
 		return err
 	}
@@ -71,7 +71,7 @@ func checkMissingForeignKeys(ctx context.Context, sess liteorm.Session, targets 
 	for i, t := range targets {
 		schemas[i] = t.s
 	}
-	_, err = missingForeignKeys(ctx, sess, schemas, cfg, renames)
+	_, err = unlocked(ctx, sess, func() ([]foreignKeyDrift, error) { return missingForeignKeys(ctx, sess, schemas, cfg, renames) })
 	return err
 }
 
@@ -81,7 +81,7 @@ func addMissingForeignKeys(ctx context.Context, sess liteorm.Session, schemas []
 	if !cfg.missingForeignKeys {
 		return nil
 	}
-	missing, err := missingForeignKeys(ctx, sess, schemas, cfg, nil)
+	missing, err := unlocked(ctx, sess, func() ([]foreignKeyDrift, error) { return missingForeignKeys(ctx, sess, schemas, cfg, nil) })
 	if err != nil {
 		return err
 	}

@@ -165,9 +165,10 @@ func adopt(ctx context.Context, sess liteorm.Session, targets []adoptTarget) err
 // failure is planned again once, from what the catalog says then. In a caller's
 // transaction, which the failure may have ended, it is returned as it is.
 func planUnlocked(ctx context.Context, sess liteorm.Session, targets []adoptTarget) ([]*adoption, error) {
-	plans, err := planAdoptions(ctx, sess, targets)
+	read := func() ([]*adoption, error) { return planAdoptions(ctx, sess, targets) }
+	plans, err := unlocked(ctx, sess, read)
 	if _, onDB := sess.(*liteorm.DB); err != nil && onDB {
-		return planAdoptions(ctx, sess, targets)
+		return unlocked(ctx, sess, read)
 	}
 	return plans, err
 }

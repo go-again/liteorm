@@ -33,7 +33,8 @@ func applySchema(ctx context.Context, sess liteorm.Session, s *Schema, cfg migra
 
 // applyPlan is applySchema for the changes that plan reads from the catalog.
 func applyPlan(ctx context.Context, sess liteorm.Session, planOn func(liteorm.Session) (schemaPlan, error)) (schemaPlan, error) {
-	plan, err := planOn(sess)
+	read := func() (schemaPlan, error) { return planOn(sess) }
+	plan, err := unlocked(ctx, sess, read)
 	if err != nil {
 		return plan, err
 	}
@@ -56,7 +57,7 @@ func applyPlan(ctx context.Context, sess liteorm.Session, planOn func(liteorm.Se
 			return applied, err
 		}
 		var perr error
-		if plan, perr = planOn(sess); perr != nil {
+		if plan, perr = unlocked(ctx, sess, read); perr != nil {
 			return applied, err
 		}
 		if slices.Equal(plan.stmts, applied.stmts) && (!onDB || !liteorm.IsRetryable(err)) {
@@ -65,6 +66,25 @@ func applyPlan(ctx context.Context, sess liteorm.Session, planOn func(liteorm.Se
 		select {
 		case <-ctx.Done():
 			return applied, err
+		case <-time.After(time.Duration(attempt) * 20 * time.Millisecond):
+		}
+	}
+}
+
+// unlocked returns what read reads from the catalog without the schema-change lock. Another
+// session that changes the schema can make it fail for the moment: SQL Server takes locks for
+// such a read, and may choose it as the victim of a deadlock. It is tried again then, unless
+// sess is a caller's transaction, which the failure may have ended.
+func unlocked[P any](ctx context.Context, sess liteorm.Session, read func() (P, error)) (P, error) {
+	_, onDB := sess.(*liteorm.DB)
+	for attempt := 1; ; attempt++ {
+		out, err := read()
+		if err == nil || !onDB || attempt == schemaAttempts || !liteorm.IsRetryable(err) {
+			return out, err
+		}
+		select {
+		case <-ctx.Done():
+			return out, err
 		case <-time.After(time.Duration(attempt) * 20 * time.Millisecond):
 		}
 	}
