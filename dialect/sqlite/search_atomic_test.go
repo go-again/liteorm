@@ -3,6 +3,7 @@ package sqlite_test
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -275,5 +276,96 @@ func TestSearchSidecarUpsertInBatches(t *testing.T) {
 		if err != nil || len(n) != 1 || n[0] != 1 {
 			t.Errorf("%s: %v sidecar entries with its embedding, %v; want 1", d.Slug, n, err)
 		}
+	}
+}
+
+// stopAt ends the context of a call at its n-th statement, the steps of its transaction
+// included.
+type stopAt struct {
+	left   int
+	cancel context.CancelFunc
+}
+
+func (o *stopAt) BeforeQuery(ctx context.Context, _ *liteorm.QueryEvent) context.Context {
+	if o.left--; o.left == 0 {
+		o.cancel()
+	}
+	return ctx
+}
+
+func (*stopAt) AfterQuery(context.Context, *liteorm.QueryEvent) {}
+
+// TestSearchSidecarCanceledWrite: a write whose context ends at any of its statements
+// leaves the rows, their sidecar entries and the structs as they were.
+func TestSearchSidecarCanceledWrite(t *testing.T) {
+	ctx := context.Background()
+	emb := []float32{0, 1, 0}
+	for name, write := range map[string]func(ctx context.Context, r *orm.Repo[atomicDoc], kept *atomicDoc) (created []*atomicDoc, err error){
+		"Create": func(ctx context.Context, r *orm.Repo[atomicDoc], _ *atomicDoc) ([]*atomicDoc, error) {
+			d := &atomicDoc{Slug: "a", Embedding: emb}
+			return []*atomicDoc{d}, r.Create(ctx, d)
+		},
+		"CreateMany": func(ctx context.Context, r *orm.Repo[atomicDoc], _ *atomicDoc) ([]*atomicDoc, error) {
+			ds := []*atomicDoc{{Slug: "a", Embedding: emb}, {Slug: "b", Embedding: emb}, {Slug: "c", Embedding: emb}}
+			return ds, r.CreateMany(ctx, ds, 2)
+		},
+		"UpsertMany": func(ctx context.Context, r *orm.Repo[atomicDoc], _ *atomicDoc) ([]*atomicDoc, error) {
+			ds := []*atomicDoc{{Slug: "a", Embedding: emb}, {Slug: "kept", Embedding: emb}}
+			return ds, r.UpsertMany(ctx, ds, 1, query.OnConflict("slug"))
+		},
+		"Update": func(ctx context.Context, r *orm.Repo[atomicDoc], kept *atomicDoc) ([]*atomicDoc, error) {
+			kept.Slug, kept.Embedding = "changed", emb
+			return nil, r.Update(ctx, kept)
+		},
+		"ForceDelete": func(ctx context.Context, r *orm.Repo[atomicDoc], kept *atomicDoc) ([]*atomicDoc, error) {
+			return nil, r.ForceDelete(ctx, kept)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			for at := 1; ; at++ {
+				o := &stopAt{}
+				db, err := sqlite.Open(ctx, filepath.Join(t.TempDir(), "canceled.db"), liteorm.WithObserver(o))
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = db.Close() })
+				if err := orm.AutoMigrate[atomicDoc](ctx, db); err != nil {
+					t.Fatal(err)
+				}
+				repo, kept := orm.NewRepo[atomicDoc](db), &atomicDoc{Slug: "kept", Embedding: []float32{1, 0, 0}}
+				if err := repo.Create(ctx, kept); err != nil {
+					t.Fatal(err)
+				}
+				before := atomicRows(t, db)
+				short, cancel := context.WithCancel(ctx)
+				o.left, o.cancel = at, cancel
+				created, err := write(short, repo, kept)
+				fired := o.left <= 0
+				cancel()
+				if !fired {
+					if err != nil || at < 4 {
+						t.Errorf("after %d statements: %v", at-1, err)
+					}
+					return
+				}
+				if !errors.Is(err, context.Canceled) {
+					t.Errorf("statement %d: %v", at, err)
+				}
+				if after := atomicRows(t, db); !reflect.DeepEqual(after, before) {
+					t.Errorf("statement %d: rows %+v, want %+v", at, after, before)
+				}
+				if n, err := query.Raw[int](ctx, db, "SELECT count(*) FROM atomic_docs_vec WHERE rowid = ? AND vec_distance_l2(embedding, ?) = 0", before[0].ID, vblob(1, 0, 0)); err != nil || n[0] != 1 {
+					t.Errorf("statement %d: %v entries of the old embedding, %v", at, n, err)
+				}
+				if n, err := query.Raw[int](ctx, db, "SELECT count(*) FROM atomic_docs_vec"); err != nil || n[0] != 1 {
+					t.Errorf("statement %d: %v sidecar entries, %v", at, n, err)
+				}
+				for _, d := range created {
+					if d.ID != 0 {
+						t.Errorf("statement %d: %q has the key %d", at, d.Slug, d.ID)
+					}
+				}
+			}
+		})
 	}
 }
