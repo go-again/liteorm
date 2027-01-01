@@ -21,14 +21,18 @@ func (r *repoCore) withSidecars(ctx context.Context, s *Schema, vs []reflect.Val
 	if _, onDB := r.sess.(*liteorm.DB); onDB && multi {
 		restore = snapshotKeys(s, vs)
 	}
+	written := false // a hook may panic too
+	defer func() {
+		if !written && restore != nil {
+			restore()
+		}
+	}()
 	err := atomically(ctx, r.sess, multi, func(sess liteorm.Session) error {
 		in := *r
 		in.sess = sess
 		return write(&in)
 	})
-	if err != nil && restore != nil {
-		restore()
-	}
+	written = err == nil
 	return err
 }
 

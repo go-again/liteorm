@@ -73,13 +73,17 @@ func (r *repoCore) createWithRelations(ctx context.Context, v any) error {
 	if err := g.check(); err != nil {
 		return err
 	}
+	written := false // a hook may panic too
+	defer func() {
+		if _, onDB := r.sess.(*liteorm.DB); onDB && !written {
+			g.restoreKeys()
+		}
+	}()
 	err = atomically(ctx, r.sess, true, func(sess liteorm.Session) error {
 		g.sess = sess
 		return g.insert(ctx)
 	})
-	if _, onDB := r.sess.(*liteorm.DB); err != nil && onDB {
-		g.restoreKeys()
-	}
+	written = err == nil
 	return err
 }
 

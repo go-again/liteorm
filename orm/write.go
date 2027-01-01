@@ -413,14 +413,17 @@ func (r *repoCore) restore(ctx context.Context, v any) error {
 	if err != nil {
 		return err
 	}
-	undo := func() {}
+	written := false
 	if _, onDB := r.sess.(*liteorm.DB); onDB && hookSynced(s, r.sess.Dialect()) {
-		undo = snapshotSoftDelete(s, rv) // the write below rolls back as a whole
+		undo := snapshotSoftDelete(s, rv) // the write below rolls back as a whole
+		defer func() {
+			if !written { // also when a hook panics
+				undo()
+			}
+		}()
 	}
 	err = r.withSidecars(ctx, s, nil, false, func(r *repoCore) error { return r.restoreRow(ctx, s, rv, conds) })
-	if err != nil {
-		undo()
-	}
+	written = err == nil
 	return err
 }
 

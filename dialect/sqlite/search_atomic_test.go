@@ -131,6 +131,40 @@ func TestSearchSidecarRestoreIsAtomic(t *testing.T) {
 	}
 }
 
+// panickyDoc is an atomicDoc whose AfterUpdate hook panics.
+type panickyDoc atomicDoc
+
+func (panickyDoc) TableName() string { return "atomic_docs" }
+
+func (panickyDoc) SearchIndexes() []orm.SearchIndex { return atomicDoc{}.SearchIndexes() }
+
+func (*panickyDoc) AfterUpdate(context.Context, *orm.Event[panickyDoc]) error { panic("no") }
+
+// TestSearchSidecarRestoreWithPanic: a Restore whose hook panics leaves the row, and the
+// model, deleted.
+func TestSearchSidecarRestoreWithPanic(t *testing.T) {
+	ctx := context.Background()
+	db, doc := atomicSetup(t)
+	if err := orm.AutoMigrate[atomicDoc](ctx, db); err != nil { // the sidecar again
+		t.Fatal(err)
+	}
+	if err := orm.NewRepo[atomicDoc](db).Delete(ctx, doc); err != nil {
+		t.Fatal(err)
+	}
+	panicky := panickyDoc(*doc)
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Error("Restore didn't pass the panic of the hook on")
+			}
+		}()
+		_ = orm.NewRepo[panickyDoc](db).Restore(ctx, &panicky)
+	}()
+	if rows := atomicRows(t, db); !rows[0].DeletedAt.Valid || !panicky.DeletedAt.Valid {
+		t.Errorf("after the panic: row deleted %v, model deleted %v, want both", rows[0].DeletedAt.Valid, panicky.DeletedAt.Valid)
+	}
+}
+
 // TestSearchSidecarWriteInCallersTransaction: inside a caller's transaction the
 // caller decides: the failed write's row is still there until the rollback.
 func TestSearchSidecarWriteInCallersTransaction(t *testing.T) {
