@@ -450,12 +450,12 @@ func (h *faultHunt) usable(ctx context.Context, cut bool) error {
 func (h *faultHunt) settled(ctx context.Context) error {
 	ask := map[string]string{
 		"postgres": "SELECT COUNT(*), COUNT(CASE WHEN state <> 'idle' AND pid <> pg_backend_pid() THEN 1 END) FROM pg_stat_activity WHERE datname = current_database() AND backend_type = 'client backend'",
-		"mysql":    "SELECT COUNT(*), COUNT(t.trx_id) FROM performance_schema.threads p LEFT JOIN information_schema.innodb_trx t ON p.processlist_id = t.trx_mysql_thread_id WHERE p.processlist_db = DATABASE()",
+		"mysql":    "SELECT COUNT(*), COUNT(t.thread_id) FROM performance_schema.threads p LEFT JOIN performance_schema.events_transactions_current t ON t.thread_id = p.thread_id AND t.state = 'ACTIVE' AND t.autocommit = 'NO' WHERE p.processlist_db = DATABASE()",
 		"mariadb":  "SELECT COUNT(*), COUNT(t.trx_id) FROM information_schema.processlist p LEFT JOIN information_schema.innodb_trx t ON p.id = t.trx_mysql_thread_id WHERE p.db = DATABASE()",
 		"mssql":    "SELECT COUNT(*), COALESCE(SUM(open_transaction_count), 0) FROM sys.dm_exec_sessions WHERE database_id = DB_ID() AND is_user_process = 1",
 	}
 	var conns, open, pools int
-	for range 2000 {
+	for start := time.Now(); time.Since(start) < 20*time.Second; {
 		if err := h.own.QueryRow(ctx, ask[h.tg.traits.name]).Scan(&conns, &open); err != nil {
 			return err
 		}
@@ -464,7 +464,13 @@ func (h *faultHunt) settled(ctx context.Context) error {
 		if pools = ours.OpenConnections + theirs.OpenConnections; conns <= pools && open == 0 {
 			return nil
 		}
-		time.Sleep(5 * time.Millisecond)
+		pause := 5 * time.Millisecond
+		if open > 0 && h.tg.traits.name == "mariadb" {
+			// innodb_trx is a cache for the whole server, which is filled again only when nobody
+			// has read it for 100ms. The pauses differ, as other tests may read it too.
+			pause = time.Duration(110+rand.IntN(200)) * time.Millisecond
+		}
+		time.Sleep(pause)
 	}
 	return fmt.Errorf("the server has %d connections and %d transactions, and the pools %d connections", conns, open, pools)
 }
