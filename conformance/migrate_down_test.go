@@ -48,7 +48,7 @@ func mdWant(t *testing.T, db *liteorm.DB, version uint64) {
 
 // TestRunnerPassedByAnother: another runner does the same work after this one has read the
 // ledger and before its first step begins, at whichever statement. This one then finds nothing
-// left to do.
+// left to do. In particular its DownTo undoes no step at or below its target.
 func TestRunnerPassedByAnother(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "md.db")
@@ -70,6 +70,8 @@ func TestRunnerPassedByAnother(t *testing.T) {
 					from, to uint64
 					run      func(*migrate.Migrator) (int, error)
 				}{
+					{"DownTo", 3, 2, func(m *migrate.Migrator) (int, error) { return m.DownTo(ctx, mdMigs(noTx), 2) }},
+					{"DownTo two steps", 3, 1, func(m *migrate.Migrator) (int, error) { return m.DownTo(ctx, mdMigs(noTx), 1) }},
 					{"Up", 1, 3, func(m *migrate.Migrator) (int, error) { return m.Up(ctx, mdMigs(noTx)) }},
 				} {
 					for at, last := 1, false; !last; at++ {
