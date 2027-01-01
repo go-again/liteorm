@@ -86,7 +86,11 @@ func TestLOB_CanceledAtAnyTime(t *testing.T) {
 					if rerr != nil {
 						t.Fatal(rerr)
 					}
-					if want := 2; len(rows) != want && !(op.tx && err == nil && len(rows) == 3) {
+					want := 2
+					if op.tx && err == nil {
+						want = 3
+					}
+					if len(rows) != want {
 						t.Errorf("point %d: %d rows, error %v", i, len(rows), err)
 					}
 					objects := scalarInt(t, db, "SELECT count(*) FROM ovdocs_content_objects")

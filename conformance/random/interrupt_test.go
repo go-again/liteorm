@@ -274,7 +274,7 @@ func (r *interrupter) run(ctx context.Context, in interruption, tries int, g *ge
 }
 
 func (r *interrupter) interrupt(ctx context.Context, in interruption, models []people, kind faultKind, at int, beside bool, before, final catalog, rows snapshot, renamed map[string]string) error {
-	other, err := r.target.again(ctx)
+	other, err := r.target.dial(ctx, r.target.dsn)
 	if err != nil {
 		return err
 	}
@@ -299,7 +299,7 @@ func (r *interrupter) interrupt(ctx context.Context, in interruption, models []p
 	if kind >= faultKill { // the pool notices only when it uses such a connection
 		other.Close()
 		time.Sleep(time.Millisecond)
-		if other, err = r.target.again(ctx); err != nil {
+		if other, err = r.target.dial(ctx, r.target.dsn); err != nil {
 			return err
 		}
 		defer other.Close()
@@ -507,7 +507,7 @@ func TestRandomInterruptions(t *testing.T) {
 			}
 			defer r.fresh.Close()
 			if tg.traits.name != "sqlite" {
-				if r.admin, err = tg.again(ctx); err != nil {
+				if r.admin, err = tg.dial(ctx, tg.dsn); err != nil {
 					t.Fatal(err)
 				}
 				defer r.admin.Close()
