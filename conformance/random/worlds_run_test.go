@@ -723,7 +723,9 @@ func (r *worldRun) step(ctx context.Context, st worldStep) error {
 		for from, to := range renamed {
 			before.rename(from, to)
 			r.serial[to] = r.serial[from]
-			r.made[to] = slices.Clone(r.made[from])
+			if r.acts > 0 {
+				r.made[to] = slices.Clone(r.made[from])
+			}
 		}
 	}
 	if st.mode >= worldScript {
@@ -967,7 +969,9 @@ func (r *worldRun) insert(ctx context.Context, st worldStep, live catalog, rows 
 				r.stats["insert: "+why]++
 				continue
 			}
-			r.made[t] = append(r.made[t], v.Elem())
+			if r.acts > 0 {
+				r.made[t] = append(r.made[t], v.Elem())
+			}
 			r.stats["rows"]++
 		}
 	}
