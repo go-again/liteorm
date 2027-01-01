@@ -310,6 +310,13 @@ An action that the backend lacks is an error when the table is created. MySQL an
 
 SQL Server refuses a table that two cascading ways lead to from the same row (*may cause cycles or multiple cascade paths*), such as an order with two users that both cascade, or a tree whose `parent_id` cascades. The error of `AutoMigrate` lists the relations whose constraints the statement had: leave one of them at `no action` and delete its rows yourself.
 
+MySQL and MariaDB have limits of their own, which show when the row is deleted or its key changes. The statement is an error then, and nothing changes:
+
+- `onupdate:cascade` and `onupdate:set null` don't work for a relation of a table to itself: changing a key that other rows of the table refer to is `liteorm.ErrForeignKey`, as with `no action`.
+- `no action` is looked at for each row as it goes, not at the end of the statement. Deleting a parent and its child in one statement can be refused, where the other databases accept it.
+- A cascade goes 15 levels deep at most, which a tree that refers to itself can exceed.
+- MySQL 9 refuses more: in a tree with `ondelete:cascade` whose rows other tables refer to with an action too, such as categories with their posts, deleting a row with grandchildren can fail with *Foreign key cascade delete/update exceeds max tables limit of 30* (error 6575). MySQL 8 and MariaDB don't. Delete the tree from the leaves up, or start the server with `innodb_native_foreign_keys=ON`.
+
 What the database does by itself, LiteORM doesn't see: no [hooks](hooks.md) run for the referring rows, no [observer](observability.md) hears of them, and a [search index](sqlite-search.md) that hooks keep in sync still holds them, so use one that triggers keep in sync there. A [soft delete](soft-delete.md#foreign-keys-see-no-delete) is an `UPDATE` and sets off no action.
 
 ### Declaring it on the other side
