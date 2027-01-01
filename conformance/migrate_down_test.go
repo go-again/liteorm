@@ -278,3 +278,29 @@ func TestRunnersMakeTheLedger(t *testing.T) {
 		})
 	}
 }
+
+// TestDownToBelowTheList: with early migrations taken off the list, DownTo records the version
+// it was asked for, and a program with the full list goes on from there.
+func TestDownToBelowTheList(t *testing.T) {
+	ctx := context.Background()
+	for _, b := range liveBackends(t) {
+		t.Run(string(b.id), func(t *testing.T) {
+			t.Cleanup(func() { dropTables(t, b.db, mdLedger, "md_1", "md_2", "md_3") })
+			m := mdNew(b.db)
+			for _, noTx := range []bool{false, true} {
+				mdAt(t, b.db, 3)
+				if n, err := m.DownTo(ctx, mdMigs(noTx)[1:], 1); err != nil || n != 2 {
+					t.Fatalf("noTx %v: DownTo(1) = %d, %v; want 2", noTx, n, err)
+				}
+				mdWant(t, b.db, 1)
+				if n, err := m.DownTo(ctx, mdMigs(noTx)[1:], 1); err != nil || n != 0 {
+					t.Errorf("noTx %v: DownTo(1) again = %d, %v; want 0", noTx, n, err)
+				}
+				if n, err := m.Up(ctx, mdMigs(noTx)); err != nil || n != 2 {
+					t.Errorf("noTx %v: Up with the full list = %d, %v; want 2", noTx, n, err)
+				}
+				mdWant(t, b.db, 3)
+			}
+		})
+	}
+}

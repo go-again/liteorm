@@ -104,7 +104,7 @@ n, err := m.Up(ctx, migs)             // apply all pending, in version order
 | `m.Up(ctx, migs)` | Apply every pending migration (returns count). An error when the ledger is above every version in `migs` (see the pitfall on rolling updates). |
 | `m.UpTo(ctx, migs, target)` | Apply up to and including `target`. |
 | `m.Rollback(ctx, migs)` | Roll back the most recent step, one only (returns 1, or 0 if none; errors if its down is empty). |
-| `m.DownTo(ctx, migs, target)` | Roll back everything above `target` (returns count). Safe to repeat after an error, unlike `Rollback`, which would undo one step more if the first was done all the same. |
+| `m.DownTo(ctx, migs, target)` | Roll back everything above `target` (returns count). Safe to repeat after an error, unlike `Rollback`, which would undo one step more if the first was done all the same. With early migrations taken off the list, pass the version of the last one taken off: the ledger records it, where `Rollback` of the first one left records 0. |
 | `m.Status(ctx, migs)` | `[]Status{Version, Name, Applied}`; `Applied` means the ledger version is at or above it (see the pitfall on versions below the ledger). |
 | `m.Version(ctx)` | `(version, dirty, err)`. |
 | `m.Force(ctx, version)` | Set version + clear dirty (recovery). |

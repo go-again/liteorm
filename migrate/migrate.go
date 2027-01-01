@@ -469,7 +469,7 @@ func (m *Migrator) Rollback(ctx context.Context, migs []Migration) (int, error) 
 		return 0, &DirtyError{Version: cur}
 	}
 	for cur != 0 {
-		seen, ran, err := m.stepDown(ctx, migs, cur)
+		seen, ran, err := m.stepDown(ctx, migs, cur, 0)
 		switch {
 		case err != nil:
 			return 0, err
@@ -485,8 +485,9 @@ func (m *Migrator) Rollback(ctx context.Context, migs []Migration) (int, error) 
 
 // stepDown rolls back the migration at version cur, where this runner has seen the ledger,
 // and returns the version the ledger is at then. ran is false when another runner had moved
-// it, and nothing was rolled back. migs are sorted.
-func (m *Migrator) stepDown(ctx context.Context, migs []Migration, cur uint64) (now uint64, ran bool, err error) {
+// it, and nothing was rolled back. migs are sorted. floor is the version to record when
+// migs has none below cur.
+func (m *Migrator) stepDown(ctx context.Context, migs []Migration, cur, floor uint64) (now uint64, ran bool, err error) {
 	idx := slices.IndexFunc(migs, func(x Migration) bool { return x.Version == cur })
 	if idx < 0 {
 		return cur, false, fmt.Errorf("migrate: no migration found for current version %d", cur)
@@ -498,7 +499,7 @@ func (m *Migrator) stepDown(ctx context.Context, migs []Migration, cur uint64) (
 	if err := m.checkStep(ctx, mig, dirDown); err != nil {
 		return cur, false, err
 	}
-	prev := uint64(0)
+	prev := floor
 	if idx > 0 {
 		prev = migs[idx-1].Version
 	}
@@ -539,6 +540,10 @@ func (m *Migrator) checkDown(ctx context.Context, migs []Migration, cur, target 
 // error at an irreversible step, leaving the ledger at that step. A step that can't run
 // as asked, as a no-transaction step in the caller's transaction, is refused before any
 // step runs. A dirty ledger is a [DirtyError], whatever its version.
+//
+// When it rolls back the first migration of migs, the ledger is at target then. So with early
+// migrations taken off the list, name the last of those as the target: a program that still
+// has them doesn't run them again. Rollback can't know that version and records 0.
 func (m *Migrator) DownTo(ctx context.Context, migs []Migration, target uint64) (int, error) {
 	sortMigs(migs)
 	cur, dirty, err := m.Version(ctx)
@@ -556,7 +561,7 @@ func (m *Migrator) DownTo(ctx context.Context, migs []Migration, target uint64) 
 		// Each step goes on from the version the one before it left or found. Reading the
 		// ledger again in between would take a step at or below target for one to undo,
 		// when another runner has come as far meanwhile.
-		now, ran, err := m.stepDown(ctx, migs, cur)
+		now, ran, err := m.stepDown(ctx, migs, cur, target)
 		if err != nil {
 			return rolled, err
 		}
