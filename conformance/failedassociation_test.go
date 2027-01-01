@@ -54,8 +54,10 @@ func TestFailedAssociationWrite(t *testing.T) {
 			}
 			// The first owner has x, the second has y, and z has none.
 			x, y, z := &fwPart{Name: "x", OwnerID: &first.ID}, &fwPart{Name: "y", OwnerID: &second.ID}, &fwPart{Name: "z"}
-			if err := parts.CreateMany(ctx, []*fwPart{x, y, z}, 0); err != nil {
-				t.Fatal(err)
+			for _, p := range []*fwPart{x, y, z} {
+				if err := parts.Create(ctx, p); err != nil {
+					t.Fatal(err)
+				}
 			}
 			assoc, err := orm.AssociationOf[fwOwner, fwPart](b.db, first, "Parts")
 			if err != nil {
