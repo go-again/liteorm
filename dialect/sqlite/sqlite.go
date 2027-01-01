@@ -569,6 +569,7 @@ const (
 	sqliteConstraintTrigger    = 1811
 	sqliteBusySnapshot         = 517
 
+	sqliteError    = 1
 	sqliteBusy     = 5
 	sqliteLocked   = 6
 	sqliteReadOnly = 8
@@ -610,6 +611,12 @@ func isRestrict(err error) bool {
 	return got == msg || got == "constraint failed: "+msg
 }
 
+// isAddedCheck reports whether err, a general error, is that of an ALTER TABLE which adds a
+// column whose CHECK the rows of the table break. It has no code of its own.
+func isAddedCheck(err error) bool {
+	return err != nil && strings.HasSuffix(strings.TrimSuffix(err.Error(), fmt.Sprintf(" (%d)", sqliteError)), ": CHECK constraint failed")
+}
+
 // normalizeError maps SQLite constraint/lock errors to liteorm sentinels using
 // the driver's EXTENDED result codes (gosqlite's Code() masks to the primary
 // code, so ExtendedCode() is required to tell unique/FK/not-null/check apart).
@@ -642,6 +649,9 @@ func normalizeCoded(err error, code func(ext int, msg string) int) error {
 	}
 	if ext == sqliteConstraintTrigger && isRestrict(ec) {
 		return sqlerr.Wrap(liteorm.ErrForeignKey, err)
+	}
+	if ext == sqliteError && isAddedCheck(ec) {
+		return sqlerr.Wrap(liteorm.ErrCheck, err)
 	}
 	if sentinel, ok := sentinelByExtendedCode[ext]; ok {
 		err = sqlerr.Wrap(sentinel, err)

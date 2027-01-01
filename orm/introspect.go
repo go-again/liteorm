@@ -293,7 +293,12 @@ func introspectIndexNames(ctx context.Context, sess liteorm.Session, table strin
 	if !ok {
 		return nil, unsupported.Mark(fmt.Errorf("orm: dialect %q does not support index introspection", sess.Dialect().Name()))
 	}
-	rows, err := sess.Query(ctx, intro.IndexesQuery(table))
+	return readNames(ctx, sess, intro.IndexesQuery(table))
+}
+
+// readNames returns the one column of a catalog query.
+func readNames(ctx context.Context, sess liteorm.Session, query string) ([]string, error) {
+	rows, err := sess.Query(ctx, query)
 	if err != nil {
 		return nil, err
 	}
@@ -799,14 +804,14 @@ func columnSteps(ctx context.Context, sess liteorm.Session, s *Schema, ch Change
 	if err != nil {
 		return nil, err
 	}
-	for _, f := range ch.Added {
+	for _, f := range inAddOrder(ch.Added) {
 		if v, ok := namingVariant(f, live, claimed); ok {
 			steps = append(steps, migrationStep{up: commentLine("naming collision (not added): " + namingCollisionError(s.Table, f, v).Error())})
 			continue
 		}
 		steps = append(steps, migrationStep{
 			up:   addColumnSQL(s.Table, typed.fieldByColumn(f.Column), d) + ";",
-			down: dropColumnSQL(s.Table, f.Column, f.HasDefault, d) + ";",
+			down: dropColumnSQL(s.Table, f.Column, f.HasDefault || f.Check != "", d) + ";",
 		})
 	}
 	for _, cc := range ch.Changed {
@@ -826,20 +831,17 @@ func columnSteps(ctx context.Context, sess liteorm.Session, s *Schema, ch Change
 // servers refuse to drop a column that an index has, and the others drop the index with it.
 func dropColumnSteps(ctx context.Context, sess liteorm.Session, s *Schema, ch Changes) ([]migrationStep, error) {
 	d := sess.Dialect()
-	hasDefault := map[string]bool{}
-	if _, ok := d.(defaultDropper); ok && len(ch.Removed) > 0 {
-		cols, err := columnsOf(ctx, sess, s.Table)
-		if err != nil {
-			return nil, err
-		}
-		for _, c := range cols {
-			hasDefault[c.Name] = c.Default != nil
+	var constrained []string
+	if cd, ok := d.(constraintDropper); ok && len(ch.Removed) > 0 {
+		var err error
+		if constrained, err = readNames(ctx, sess, cd.ConstrainedColumnsQuery(s.Table)); err != nil {
+			return nil, fmt.Errorf("orm: reading the constraints of %q: %w", s.Table, err)
 		}
 	}
 	var steps []migrationStep
 	for _, c := range ch.Removed {
 		steps = append(steps, migrationStep{
-			up:   commentLine(destructiveNote + dropColumnSQL(s.Table, c.Name, hasDefault[c.Name], d) + ";"),
+			up:   commentLine(destructiveNote + dropColumnSQL(s.Table, c.Name, slices.Contains(constrained, c.Name), d) + ";"),
 			down: commentLine("restore column " + c.Name + " (" + c.Type + ") manually"),
 		})
 	}
@@ -989,8 +991,16 @@ type defaultFiller interface {
 	FillDefaultSQL() string
 }
 
-// addColumnSQL renders the statement that adds f's column to table. The rows that exist get
-// the column's default, on every dialect.
+// inAddOrder returns the fields whose columns are added to a table in the order to add them:
+// those with a CHECK last, since it may name another of them.
+func inAddOrder(fields []*Field) []*Field {
+	checked := func(f *Field) bool { return f.Check != "" }
+	return append(slices.DeleteFunc(slices.Clone(fields), checked), slices.DeleteFunc(slices.Clone(fields), func(f *Field) bool { return !checked(f) })...)
+}
+
+// addColumnSQL renders the statement that adds f's column to table, with its default, which
+// the rows that exist get on every dialect, and its CHECK, which they have to meet. NOT NULL is
+// left out.
 func addColumnSQL(table string, f *Field, d dialect.Dialect) string {
 	var b strings.Builder
 	b.WriteString("ALTER TABLE ")
@@ -1017,6 +1027,11 @@ func addColumnSQL(table string, f *Field, d dialect.Dialect) string {
 			b.WriteString(df.FillDefaultSQL())
 		}
 	}
+	if f.Check != "" {
+		b.WriteString(" CHECK (")
+		b.WriteString(f.Check)
+		b.WriteByte(')')
+	}
 	if leads, ok := d.(interface{ AutoIncrementLeadsIndex() bool }); ok && f.AutoIncrement && leads.AutoIncrementLeadsIndex() {
 		b.WriteString(", ADD INDEX (") // the column has to be the first of an index from the start
 		b.Write(d.QuoteIdent(nil, f.Column))
@@ -1025,16 +1040,19 @@ func addColumnSQL(table string, f *Field, d dialect.Dialect) string {
 	return b.String()
 }
 
-// defaultDropper is implemented by a dialect that refuses to drop a column with a default.
-type defaultDropper interface {
-	// DropDefaultSQL returns the statement that drops the column's default first.
-	DropDefaultSQL(table, column string) string
+// constraintDropper is implemented by a dialect that refuses to drop a column with a default or
+// a CHECK.
+type constraintDropper interface {
+	// ConstrainedColumnsQuery lists the columns of table that have one.
+	ConstrainedColumnsQuery(table string) string
+	// DropColumnConstraintsSQL returns the statement that drops those of the column first.
+	DropColumnConstraintsSQL(table, column string) string
 }
 
-func dropColumnSQL(table, col string, hasDefault bool, d dialect.Dialect) string {
+func dropColumnSQL(table, col string, constrained bool, d dialect.Dialect) string {
 	var b strings.Builder
-	if dd, ok := d.(defaultDropper); ok && hasDefault {
-		b.WriteString(dd.DropDefaultSQL(table, col))
+	if cd, ok := d.(constraintDropper); ok && constrained {
+		b.WriteString(cd.DropColumnConstraintsSQL(table, col))
 		b.WriteString("; ")
 	}
 	b.WriteString("ALTER TABLE ")

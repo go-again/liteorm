@@ -100,14 +100,24 @@ func (d mssqlDialect) RetypeSQL(table, column, newType string, live []sql.NullSt
 		alter + " ADD CONSTRAINT " + name + " DEFAULT " + dflt + " FOR " + string(d.QuoteIdent(nil, column)), "", true
 }
 
-// DropDefaultSQL returns the statement that drops the default of column, a constraint of its
-// own without which the server refuses to drop the column. The name the server gave the
-// constraint is another in every database, so the statement looks it up.
-func (d mssqlDialect) DropDefaultSQL(table, column string) string {
+// ConstrainedColumnsQuery lists the columns of table that have a default or a CHECK of their
+// own.
+func (d mssqlDialect) ConstrainedColumnsQuery(table string) string {
+	return "SELECT COL_NAME(parent_object_id, parent_column_id) FROM sys.default_constraints WHERE parent_object_id = OBJECT_ID(" + mssqlObject(table) +
+		") UNION SELECT COL_NAME(parent_object_id, parent_column_id) FROM sys.check_constraints WHERE parent_column_id > 0 AND parent_object_id = OBJECT_ID(" + mssqlObject(table) + ")"
+}
+
+// DropColumnConstraintsSQL returns the statement that drops the default and the CHECKs of
+// column, constraints without which the server refuses to drop the column. The names the
+// server gave them are others in every database, so the statement looks them up.
+func (d mssqlDialect) DropColumnConstraintsSQL(table, column string) string {
 	drop := "ALTER TABLE " + string(d.QuoteIdent(nil, table)) + " DROP CONSTRAINT "
-	return "EXEC (" + d.QuoteStringLiteral("DECLARE @drop NVARCHAR(MAX) = (SELECT "+d.QuoteStringLiteral(drop)+
-		" + QUOTENAME(name) FROM sys.default_constraints WHERE parent_object_id = OBJECT_ID("+mssqlObject(table)+
-		") AND COL_NAME(parent_object_id, parent_column_id) = "+d.QuoteStringLiteral(column)+") EXEC (@drop)") + ")"
+	from := func(view string) string {
+		return "SELECT name FROM sys." + view + " WHERE parent_object_id = OBJECT_ID(" + mssqlObject(table) +
+			") AND COL_NAME(parent_object_id, parent_column_id) = " + d.QuoteStringLiteral(column)
+	}
+	return "EXEC (" + d.QuoteStringLiteral("DECLARE @drop NVARCHAR(MAX) = N''; SELECT @drop += "+d.QuoteStringLiteral(drop)+
+		" + QUOTENAME(name) + N'; ' FROM ("+from("default_constraints")+" UNION ALL "+from("check_constraints")+") c; EXEC (@drop)") + ")"
 }
 
 // keptCollation returns the COLLATE clause that keeps collation for a column whose type

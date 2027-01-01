@@ -580,7 +580,7 @@ func (p *schemaPlan) syncTable(ctx context.Context, sess liteorm.Session, s *Sch
 	}
 	// built is the index each statement creates, nil for one that adds a column.
 	var built []*indexSpec
-	for _, f := range typed.Fields {
+	for _, f := range inAddOrder(typed.Fields) {
 		if missing(f) {
 			if f.PrimaryKey && f.AutoIncrement && !d.Features().Has(dialect.FeatIdentity) {
 				return fmt.Errorf("orm: table %q has no column %q, the auto-increment key of the model %s, and %s can't add one to a table that exists: the rows inserted into it would have no key; rebuild the table, or, for the join table of a relation, migrate its own model before that of the relation or in the same AutoMigrateAll", s.Table, f.Column, s.Type.Name(), d.Name())
