@@ -455,6 +455,10 @@ func (m *Migrator) refuseNewer(version uint64, migs []Migration) error {
 // stays at it. So is a ledger version that migs lacks, whatever the options: only the
 // program that has the migration knows how to undo it. To roll back several steps, use
 // DownTo.
+//
+// When the connection breaks or ctx ends as the step is completed, it can be done although
+// the call returns an error. Calling Rollback again would undo one step more then; DownTo
+// can be repeated.
 func (m *Migrator) Rollback(ctx context.Context, migs []Migration) (int, error) {
 	sortMigs(migs)
 	cur, dirty, err := m.Version(ctx)

@@ -393,7 +393,7 @@ if errors.As(err, &de) {
 }
 ```
 
-`Force` sets the version and clears the dirty flag without running any SQL — it records "the database is at version N". Point it at `de.Version` if you finished the migration's work by hand, or at the previous version if you undid it. To check the ledger without changing anything, `m.Version(ctx)` returns the current version and dirty flag, and `m.Status(ctx, migs)` reports which migrations the ledger has reached (see [versions below the ledger](#versions-below-the-ledger)).
+`Force` sets the version and clears the dirty flag without running any SQL — it records "the database is at version N". Point it at `de.Version` if you finished the migration's work by hand, or at the previous version if you undid it. A down step that fails leaves the ledger dirty at the version it was undoing, so the same holds there: `de.Version` if everything its up script made is there, the previous version if you finished the down script. To check the ledger without changing anything, `m.Version(ctx)` returns the current version and dirty flag, and `m.Status(ctx, migs)` reports which migrations the ledger has reached (see [versions below the ledger](#versions-below-the-ledger)).
 
 A ledger whose `dirty` column holds something that isn't a boolean (`NULL`, or text a tool or a person wrote there) stops the run with an error quoting the value, since reading it as clean could run migrations on a half-changed schema. `Force` repairs it the same way.
 
