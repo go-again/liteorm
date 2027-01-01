@@ -236,7 +236,7 @@ func kindOfIndex(primary, unique bool) string {
 	return "index"
 }
 
-var foreignKeyClause = regexp.MustCompile("(?i)FOREIGN KEY \\((.*?)\\) REFERENCES (.*?) ?\\((.*?)\\)(.*)")
+var foreignKeyClause = regexp.MustCompile(`(?i)FOREIGN KEY \((.*?)\) REFERENCES (.*?) ?\((.*?)\)(.*)`)
 
 var unquote = strings.NewReplacer("`", "", `"`, "")
 

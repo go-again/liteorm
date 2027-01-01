@@ -263,7 +263,6 @@ type worldRun struct {
 	serial    map[string]int // the last value given to each table
 	keys      map[string][]string
 	versions  uint64
-	log       []string
 }
 
 func (r *worldRun) models(st worldStep) []people {
@@ -1077,7 +1076,7 @@ func (r *worldRun) shrink(ctx context.Context, world int, steps []worldStep, fai
 			} {
 				cand := slices.Clone(steps)
 				simpler(&cand[i])
-				if cand[i] != steps[i] && !(steps[i].mode == worldAll && cand[i].mode == worldScript) {
+				if cand[i] != steps[i] && (steps[i].mode != worldAll || cand[i].mode != worldScript) {
 					again = try(cand) || again
 				}
 			}
