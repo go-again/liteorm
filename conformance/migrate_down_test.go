@@ -2,6 +2,7 @@ package conformance_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -99,6 +100,32 @@ func TestRunnerPassedByAnother(t *testing.T) {
 							return
 						}
 					}
+				}
+			}
+		})
+	}
+}
+
+// TestDownToOnDirtyLedger: DownTo refuses a dirty ledger as the others do, also when the
+// ledger is at its target or below.
+func TestDownToOnDirtyLedger(t *testing.T) {
+	ctx := context.Background()
+	for _, b := range liveBackends(t) {
+		t.Run(string(b.id), func(t *testing.T) {
+			t.Cleanup(func() { dropTables(t, b.db, mdLedger, "md_1", "md_2", "md_3") })
+			mdAt(t, b.db, 2)
+			migs := mdMigs(true)
+			migs[1].Down = "DROP TABLE md_2; DROP TABLE md_none"
+			m := mdNew(b.db)
+			n, err := m.DownTo(ctx, migs, 1)
+			if err == nil || n != 0 || !strings.Contains(err.Error(), `migration 2 "md2" (down)`) {
+				t.Errorf("DownTo with a statement that fails = %d, %v", n, err)
+			}
+			wantVersion(t, m, 2, true)
+			for target := range uint64(4) {
+				n, err := m.DownTo(ctx, migs, target)
+				if de, ok := errors.AsType[*migrate.DirtyError](err); !ok || de.Version != 2 || n != 0 {
+					t.Errorf("DownTo %d on a dirty ledger = %d, %v, want a *DirtyError at 2", target, n, err)
 				}
 			}
 		})

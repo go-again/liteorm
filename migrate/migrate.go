@@ -468,14 +468,15 @@ func (m *Migrator) stepDown(ctx context.Context, migs []Migration, cur uint64) (
 // DownTo rolls back every migration with version greater than target, newest
 // first, and returns how many steps this call rolled back; a step another runner
 // rolled back concurrently is skipped and not counted. It stops with an
-// error at an irreversible step, leaving the ledger at that step.
+// error at an irreversible step, leaving the ledger at that step. A dirty ledger is a
+// [DirtyError], whatever its version.
 func (m *Migrator) DownTo(ctx context.Context, migs []Migration, target uint64) (int, error) {
 	sortMigs(migs)
 	cur, dirty, err := m.Version(ctx)
 	if err != nil {
 		return 0, err
 	}
-	if dirty && cur > target {
+	if dirty {
 		return 0, &DirtyError{Version: cur}
 	}
 	rolled := 0
