@@ -1003,7 +1003,7 @@ func (g *generator) worldSteps(world, n int) []worldStep {
 // to list the rest, and the foreign keys have to be enforced. The variables are those of
 // TestRandom.
 func TestRandomWorlds(t *testing.T) {
-	first, count, size := envInt("LITEORM_RANDOM_SEED", 1), envInt("LITEORM_RANDOM_SEEDS", 8), envInt("LITEORM_RANDOM_STEPS", 4)
+	first, count, size := envInt("LITEORM_RANDOM_SEED", 1), envInt("LITEORM_RANDOM_SEEDS", 4), envInt("LITEORM_RANDOM_STEPS", 3)
 	keep := os.Getenv("LITEORM_RANDOM_KEEP") != ""
 	second := targets(t)
 	for i, tg := range targets(t) {

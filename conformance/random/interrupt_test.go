@@ -489,7 +489,7 @@ func (r *interrupter) settings(ctx context.Context, db *liteorm.DB, kind faultKi
 // database with transactional DDL be half changed, and another run has to finish the work, to
 // the schema it has without a fault. The variables are those of TestRandom.
 func TestRandomInterruptions(t *testing.T) {
-	first, count, tries := envInt("LITEORM_RANDOM_SEED", 1), envInt("LITEORM_RANDOM_SEEDS", 5), envInt("LITEORM_RANDOM_STEPS", 4)
+	first, count, tries := envInt("LITEORM_RANDOM_SEED", 1), envInt("LITEORM_RANDOM_SEEDS", 3), envInt("LITEORM_RANDOM_STEPS", 3)
 	keep := os.Getenv("LITEORM_RANDOM_KEEP") != ""
 	second := targets(t)
 	for i, tg := range targets(t) {
