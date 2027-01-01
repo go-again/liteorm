@@ -115,10 +115,13 @@ func (d *typeDecls) portRelationIn(h holder, st *ast.StructType, field *ast.Fiel
 	}
 
 	want, ok, err := gorm.AsGorm()
-	if !ok || err != nil {
+	if err != nil {
+		return relationPort{note: err.Error()}
+	}
+	if !ok {
 		// GORM refuses the field, or the key is in a struct embedded from elsewhere. Name
 		// the has-one or has-many key orm wouldn't find there.
-		if col := scan.GormNaming.Column(model + "ID"); err == nil && gorm.ForeignKey == "" && col != scan.NativeNaming.Column(model)+"_id" {
+		if col := scan.GormNaming.Column(model + "ID"); gorm.ForeignKey == "" && col != scan.NativeNaming.Column(model)+"_id" {
 			return relationPort{options: []string{string(scan.OptFK) + ":" + col}}
 		}
 		return relationPort{}

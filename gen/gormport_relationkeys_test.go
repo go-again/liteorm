@@ -188,3 +188,32 @@ type HRTeam struct {
 		}
 	}
 }
+
+// TestPortSourceRelationToCompositeKey: a relation through one column to a type with a
+// composite key, which gorm joins on the id alone, is named in a note.
+func TestPortSourceRelationToCompositeKey(t *testing.T) {
+	const src = `package m
+
+type User struct {
+	TenantID int64 ` + "`gorm:\"primaryKey\"`" + `
+	ID       int64 ` + "`gorm:\"primaryKey\"`" + `
+}
+
+type Post struct {
+	ID       int64
+	AuthorID int64
+	Author   *User ` + "`gorm:\"foreignKey:AuthorID\"`" + `
+}
+`
+	_, notes, err := PortSource([]byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = "Post.Author (User): type User has a composite primary key, of which AuthorID holds a part; name the column to refer to in `references:`"
+	for _, n := range notes {
+		if n.Message == want {
+			return
+		}
+	}
+	t.Errorf("notes %v, want %s", notes, want)
+}

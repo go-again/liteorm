@@ -81,11 +81,13 @@ For a composite-key model, reach these batch shapes with an explicit [`query.Sel
 
 ## Composite keys and associations
 
-Relations join on a **single** key column, so a composite key can't be the owner side of a relation:
+Relations join on a **single** column on each side, so none can join on a whole composite key. LiteORM never picks a part of one by itself:
 
-- A has-many, has-one, many-to-many, or polymorphic relation field on a composite-key model is a schema error: resolving the model fails with an error naming the field, and every orm call on the model returns that error. Keep such a field out of the schema with `orm:"-"`, and fetch the related rows with an explicit [`query.Select`](query.md) on the same session.
-- A many-to-many whose target has a composite key is an error for the same reason, and so is a belongs-to pointing at a composite-key target unless `references:` names a single target column.
+- A has-many, has-one, many-to-many or polymorphic relation field on a composite-key model is a schema error, and so is a many-to-many or a belongs-to whose target has a composite key: resolving the model fails with an error naming the field, and every orm call on the model returns that error. That holds for `gorm` tags too, where gorm would join `foreignKey:UserID` on the column `id` alone. Keep such a field out of the schema with `orm:"-"`, and fetch the related rows with an explicit [`query.Select`](query.md) on the same session.
+- **Name the column, and the relation joins on it:** `references:<col>` (in a many-to-many `fk:<col>` for the owner's and `references:<col>` for the target's). Any column will do, also one that isn't part of the key. Name one that identifies the row on its own, such as a unique `email`, or an `id` that is never the same for two tenants. Where two rows share the value, both are taken for the same owner: both get all the related rows, a belongs-to loads either of them, and `AssociationOf` counts and changes the rows of both.
+- The related model may have a composite key, as the lines of an order do. `Load`, `Preload`, `CreateWithRelations` and `AssociationOf(...).Count` work on them. `Attach`, `Detach` and `Replace` of a has-many or has-one are an error, because they address the rows by a single key: set the foreign key and `Update` the row. `Clear` is refused by the database when the foreign key is a part of the key, which can't be NULL.
 - A belongs-to **from** a composite-key model works: keep the pointing column single (e.g. `TenantID` referencing `Tenant.ID`) and let it drive the relation. A composite key doesn't block ordinary single-column foreign keys on the struct.
+- A [foreign key constraint](indexes-constraints.md#foreign-keys-are-opt-in) to one part of a composite key is an error, unless that column has a unique index of its own.
 
 See [associations](associations.md) for how `orm.Load` and the `orm.AssociationOf` handle work.
 

@@ -65,25 +65,14 @@ func (s side) lookup(name string) *Field {
 	return s.m.column(s.in, prefix+scan.GormNaming.Column(name))
 }
 
-// key returns the column a named foreign key refers to when the tag doesn't say: the
-// primary key, or the id column among those of a composite one. It is nil for none.
-func (s side) key() *Field {
-	if len(s.pks) == 1 {
-		return &s.pks[0]
-	}
-	if i := slices.IndexFunc(s.pks, func(f Field) bool { return f.Column == "id" }); i >= 0 {
-		return &s.pks[i]
-	}
-	return nil
-}
-
 // AsGorm resolves the relation as GORM does; ok is false when GORM refuses the model. GORM
 // looks for a has-one before a belongs-to, except for a type related to itself.
 //
 // A guess holds when the foreign key it looks for exists: the column the tag names, or one
 // named after base and the key it refers to (CompanyCode for the key Code), or base and
 // ID. The referenced key is the one the tag names, which has to exist too, else the primary
-// key.
+// key. Where that is a composite one, GORM takes its id column and so finds the rows of every
+// key with that id; here the tag has to name the column.
 func (r *Relation) AsGorm() (k Keys, ok bool, err error) {
 	order := []guess{guessHas, guessBelongsTo, guessEmbeddedBelongsTo, guessEmbeddedHas}
 	switch {
@@ -141,16 +130,22 @@ func (r *Relation) match(primary, foreign side, base string) (fk, ref *Field, er
 			return nil, nil, nil
 		}
 	}
-	if r.ForeignKey != "" {
-		if ref == nil {
-			ref = primary.key()
-		}
-		if fk = foreign.lookup(r.ForeignKey); fk == nil || ref == nil {
-			return nil, nil, nil
-		}
-		return fk, ref, nil
+	composite := func(fk *Field) error {
+		return r.errf(r.Target.Type, "type %s has a composite primary key, of which %s holds a part; name the column to refer to in `references:`", primary.m.Label, fk.GoName)
 	}
 	pks := primary.pks
+	if r.ForeignKey != "" {
+		fk = foreign.lookup(r.ForeignKey)
+		switch {
+		case fk == nil || ref == nil && len(pks) == 0:
+			return nil, nil, nil
+		case ref != nil:
+			return fk, ref, nil
+		case len(pks) > 1:
+			return nil, nil, composite(fk)
+		}
+		return fk, &pks[0], nil
+	}
 	if ref != nil {
 		pks = []Field{*ref}
 	}
@@ -161,7 +156,7 @@ func (r *Relation) match(primary, foreign side, base string) (fk, ref *Field, er
 		}
 		if fk = foreign.find(names); fk != nil {
 			if len(pks) > 1 {
-				return nil, nil, r.errf(r.Target.Type, "type %s has a composite primary key, of which %s holds a part; name the column to refer to in `references:`", primary.m.Label, fk.GoName)
+				return nil, nil, composite(fk)
 			}
 			return fk, &pks[i], nil
 		}

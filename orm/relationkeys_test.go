@@ -330,7 +330,37 @@ type rkTwoReferences struct {
 	RkPerson   *rkPerson `gorm:"foreignKey:RkPersonID,ID;references:ID,Code"`
 }
 
-// A key that could be another relation's, or two equal ones, is refused.
+// rkMember has a key of two columns, of which the other models hold one.
+type rkMember struct {
+	TenantID int64     `gorm:"primaryKey"`
+	ID       int64     `gorm:"primaryKey"`
+	Visits   []rkVisit `gorm:"foreignKey:MemberID"`
+}
+
+type rkVisit struct {
+	ID       int64
+	MemberID int64
+}
+
+type rkMemberCard struct {
+	ID       int64
+	MemberID int64
+	Member   *rkPair `gorm:"foreignKey:MemberID"`
+}
+
+type rkPair struct {
+	TenantID int64 `gorm:"primaryKey"`
+	ID       int64 `gorm:"primaryKey"`
+}
+
+type rkPairOwner struct {
+	TenantID int64     `orm:"tenant_id,pk"`
+	ID       int64     `orm:"id,pk"`
+	Visits   []rkVisit `orm:"fk:member_id"`
+}
+
+// A key that could be another relation's, or two equal ones, is refused, and so is one that
+// holds a part of a composite key.
 func TestRelationKeysRefused(t *testing.T) {
 	for _, tc := range []struct {
 		model any
@@ -344,6 +374,9 @@ func TestRelationKeysRefused(t *testing.T) {
 		{rkSameName{}, `both keys of the join table "rk_same" are named "rk_same_name_id"`},
 		{rkNoReference{}, `the referenced column "Nme" is not a column of rkPerson`},
 		{rkTwoReferences{}, `names more than one column`},
+		{rkMember{}, "orm: rkMember.Visits (rkVisit): type orm_test.rkMember has a composite primary key, of which MemberID holds a part; name the column to refer to in `references:`"},
+		{rkMemberCard{}, "orm: rkMemberCard.Member (rkPair): type orm_test.rkPair has a composite primary key, of which MemberID holds a part"},
+		{rkPairOwner{}, "orm: rkPairOwner.Visits (has-many rkVisit): type orm_test.rkPairOwner has a composite primary key; a single-column one is required"},
 	} {
 		if got := relationKeys(reflect.TypeOf(tc.model), ""); !strings.Contains(got, tc.want) {
 			t.Errorf("%T: %s\nwant %s", tc.model, cmp.Or(got, "no error"), tc.want)
