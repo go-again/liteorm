@@ -32,8 +32,8 @@ func (k faultKind) String() string {
 	return []string{"its context ends before", "its context ends during", "its context ends after", "fails at", "its session ends before", "its session ends during"}[k]
 }
 
-// faults is an observer that interrupts what runs with its context.
-type faults struct {
+// breaker is an observer that interrupts what runs with its context.
+type breaker struct {
 	mu     sync.Mutex
 	kind   faultKind
 	left   int // statements until it strikes, 0 for never
@@ -43,17 +43,17 @@ type faults struct {
 	kill   func()
 }
 
-type faultsKey struct{}
+type breakerKey struct{}
 
 // arm returns the context of an operation to interrupt at its n-th statement.
-func (f *faults) arm(ctx context.Context, kind faultKind, n int) context.Context {
+func (f *breaker) arm(ctx context.Context, kind faultKind, n int) context.Context {
 	f.kind, f.left, f.count, f.struck = kind, n, 0, ""
 	ctx, f.cancel = context.WithCancel(ctx)
-	return context.WithValue(ctx, faultsKey{}, true)
+	return context.WithValue(ctx, breakerKey{}, true)
 }
 
-func (f *faults) BeforeQuery(ctx context.Context, ev *liteorm.QueryEvent) context.Context {
-	if ctx.Value(faultsKey{}) == nil {
+func (f *breaker) BeforeQuery(ctx context.Context, ev *liteorm.QueryEvent) context.Context {
+	if ctx.Value(breakerKey{}) == nil {
 		return ctx
 	}
 	f.mu.Lock()
@@ -80,8 +80,8 @@ func (f *faults) BeforeQuery(ctx context.Context, ev *liteorm.QueryEvent) contex
 	return ctx
 }
 
-func (f *faults) AfterQuery(ctx context.Context, _ *liteorm.QueryEvent) {
-	if ctx.Value(faultsKey{}) != nil && f.kind == faultCanceled {
+func (f *breaker) AfterQuery(ctx context.Context, _ *liteorm.QueryEvent) {
+	if ctx.Value(breakerKey{}) != nil && f.kind == faultCanceled {
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		if f.left == 0 && f.struck != "" {
@@ -90,8 +90,8 @@ func (f *faults) AfterQuery(ctx context.Context, _ *liteorm.QueryEvent) {
 	}
 }
 
-// endSessions ends the other sessions of the database, as an administrator does.
-func endSessions(ctx context.Context, admin *liteorm.DB, tr *traits) error {
+// endOtherSessions ends the other sessions of the database, as an administrator does.
+func endOtherSessions(ctx context.Context, admin *liteorm.DB, tr *traits) error {
 	return admin.RunPinned(ctx, func(db *liteorm.DB) error {
 		if tr.name == "postgres" {
 			_, err := db.Exec(ctx, "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid()")
@@ -130,7 +130,7 @@ func (in interruption) String() string {
 
 type interrupter struct {
 	*worldRun
-	faults *faults
+	faults *breaker
 	target *target
 	admin  *liteorm.DB
 	migs   []migrate.Migration // of the runner
@@ -495,7 +495,7 @@ func TestRandomInterruptions(t *testing.T) {
 	for i, tg := range targets(t) {
 		t.Run(tg.traits.name, func(t *testing.T) {
 			ctx := context.Background()
-			f := &faults{}
+			f := &breaker{}
 			r := &interrupter{worldRun: &worldRun{tr: &tg.traits, ddl: &ddlObserver{}, stats: map[string]int{}}, faults: f, target: tg}
 			var err error
 			if r.db, err = tg.open(ctx, time.Now, liteorm.WithObserver(f)); err != nil {
@@ -512,7 +512,7 @@ func TestRandomInterruptions(t *testing.T) {
 				}
 				defer r.admin.Close()
 				f.kill = func() {
-					if err := endSessions(ctx, r.admin, r.tr); err != nil {
+					if err := endOtherSessions(ctx, r.admin, r.tr); err != nil {
 						t.Error(err)
 					}
 				}
