@@ -315,7 +315,11 @@ MySQL and MariaDB have limits of their own, which show when the row is deleted o
 - `onupdate:cascade` and `onupdate:set null` don't work for a relation of a table to itself: changing a key that other rows of the table refer to is `liteorm.ErrForeignKey`, as with `no action`.
 - `no action` is looked at for each row as it goes, not at the end of the statement. Deleting a parent and its child in one statement can be refused, where the other databases accept it.
 - A cascade goes 15 levels deep at most, which a tree that refers to itself can exceed.
-- MySQL 9 refuses more: in a tree with `ondelete:cascade` whose rows other tables refer to with an action too, such as categories with their posts, deleting a row with grandchildren can fail with *Foreign key cascade delete/update exceeds max tables limit of 30* (error 6575). MySQL 8 and MariaDB don't. Delete the tree from the leaves up, or start the server with `innodb_native_foreign_keys=ON`.
+
+MySQL 9 runs the actions in a new way that has two faults, seen in 9.7. MySQL 8 and MariaDB don't have them, nor does MySQL 9 when the server is started with `innodb_native_foreign_keys=ON`, which is off by default. **Set it if you use `ondelete:` in such a schema:**
+
+- **It can leave rows that refer to nothing, without an error.** That takes a table with two foreign keys to the same other table, of which the first has `ondelete:cascade`, and a third table that refers to it with an action: posts with an author and a reviewer, and comments on the posts. Deleting a user deletes the posts they wrote, and can then leave out the action for the posts they reviewed.
+- In a tree with `ondelete:cascade` whose rows other tables refer to with an action, such as categories with their posts, deleting a row with grandchildren can fail with *Foreign key cascade delete/update exceeds max tables limit of 30* (error 6575).
 
 What the database does by itself, LiteORM doesn't see: no [hooks](hooks.md) run for the referring rows, no [observer](observability.md) hears of them, and a [search index](sqlite-search.md) that hooks keep in sync still holds them, so use one that triggers keep in sync there. A [soft delete](soft-delete.md#foreign-keys-see-no-delete) is an `UPDATE` and sets off no action.
 
