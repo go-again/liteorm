@@ -253,6 +253,8 @@ db, err := sqlite.OpenConfig(ctx, gosqlite.Config{
 }, liteorm.WithLogger(logger))
 ```
 
+When the server restarts, or a firewall drops connections that are idle, the pool still holds the ones it had. The MySQL driver checks a connection before it uses it again, and pgx does so for one that was idle for a second. SQL Server's driver doesn't check: there the first statement on each such connection fails, with an error such as `EOF`, and the pool opens a new one for the next. LiteORM doesn't send the statement again, since nothing says whether the server ran it. Set `MaxIdleTime` below the time after which your network drops idle connections.
+
 ## Opening from a driver configuration
 
 Some settings don't fit in a DSN: a CA certificate embedded in the program, an access token or a password that is fetched for each connection, a custom dialer. `postgres.OpenConfig`, `mysql.OpenConfig` and `mssql.OpenConnector` take the driver's own configuration for these, and `mssql.OpenConfig` takes a small one of LiteORM's. `Open` parses its DSN and does the same, so everything this page says about `Open` holds for them too, `WithPool` and the settings LiteORM forces on (`clientFoundRows` and `parseTime` on MySQL) included. A configuration you pass is copied, never changed.
