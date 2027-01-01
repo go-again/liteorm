@@ -204,11 +204,30 @@ func OpenConfig(ctx context.Context, cfg gosqlite.Config, opts ...liteorm.Option
 	if isPrivateMemory(cfg) {
 		return openMemory(ctx, cfg, opts...)
 	}
-	g, err := gosqlite.Open(ctx, cfg) // closes cfg.VFSCloser itself on failure
+	g, err := openWhenFree(ctx, cfg, func() (*gosqlite.DB, error) {
+		return gosqlite.Open(ctx, cfg) // closes cfg.VFSCloser itself on failure
+	})
 	if err != nil {
 		return nil, err
 	}
 	return liteorm.New(newConn(g, zoneOf(cfg.URIParams)), sqlgen.SQLite, opts...), nil
+}
+
+// openWhenFree calls open, which opens cfg, and again for as long as the busy timeout while
+// the file is locked. SQLite itself doesn't wait for the lock with which a connection
+// switches the file to WAL, so the programs that open a new file at once would fail but one.
+func openWhenFree(ctx context.Context, cfg gosqlite.Config, open func() (*gosqlite.DB, error)) (*gosqlite.DB, error) {
+	for end := time.Now().Add(busyTimeout(cfg)); ; {
+		db, err := open()
+		if err == nil || cfg.VFSCloser != nil || !errors.Is(normalizeError(err), liteorm.ErrLockTimeout) || time.Now().After(end) {
+			return db, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, fmt.Errorf("%w: %w", ctx.Err(), err)
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
 }
 
 // closeVFS closes cfg.VFSCloser, if any, for an open that fails before
@@ -323,7 +342,7 @@ func OpenEncrypted(ctx context.Context, path string, key []byte, opts ...liteorm
 // returned handle owns cfg.VFSCloser otherwise and closes it after the cipher
 // VFS.
 func OpenEncryptedConfig(ctx context.Context, cfg gosqlite.Config, copts crypto.Options, opts ...liteorm.Option) (*liteorm.DB, error) {
-	g, err := crypto.Open(ctx, withDefaultTxLock(cfg), copts)
+	g, err := openWhenFree(ctx, cfg, func() (*gosqlite.DB, error) { return crypto.Open(ctx, withDefaultTxLock(cfg), copts) })
 	if err != nil {
 		return nil, err
 	}

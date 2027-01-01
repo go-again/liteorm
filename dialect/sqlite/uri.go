@@ -7,7 +7,9 @@ import (
 	"net/url"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
+	"time"
 
 	gosqlite "gosqlite.org"
 	"liteorm.org/dialect/sqlite/internal/plainpath"
@@ -189,4 +191,22 @@ func pathURI(path string) string {
 		escaped = "//" + escaped // else what follows the slashes would be an authority
 	}
 	return uriScheme + escaped
+}
+
+// busyTimeout returns the busy timeout that cfg sets, in its pragmas or as a URI parameter,
+// or 0.
+func busyTimeout(cfg gosqlite.Config) time.Duration {
+	values := slices.Concat(cfg.URIParams[gosqlite.FlagBusyTimeout], cfg.URIParams[gosqlite.FlagTimeout])
+	for _, p := range cfg.URIParams[gosqlite.FlagPragma] {
+		if pragmaName(p) == gosqlite.PragmaBusyTimeout {
+			values = append(values, strings.Trim(p[strings.IndexAny(p, "(=")+1:], " )"))
+		}
+	}
+	timeout := cfg.Pragmas.BusyTimeout
+	for _, v := range values {
+		if ms, err := strconv.Atoi(v); err == nil {
+			timeout = time.Duration(ms) * time.Millisecond
+		}
+	}
+	return timeout
 }
