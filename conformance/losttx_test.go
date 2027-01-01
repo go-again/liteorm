@@ -128,7 +128,7 @@ func TestTransactionLost(t *testing.T) {
 }
 
 // TestTransactionKept: a savepoint that can't be ended says nothing about the transaction
-// around it, which goes on.
+// around it, which goes on, and the savepoint can be rolled back later.
 func TestTransactionKept(t *testing.T) {
 	ctx := context.Background()
 	for _, b := range liveBackends(t) {
@@ -151,11 +151,13 @@ func TestTransactionKept(t *testing.T) {
 				}
 				ended, cancel := context.WithCancel(ctx)
 				cancel()
-				if err := sp.Rollback(ended); err == nil || errors.Is(err, liteorm.ErrTransactionLost) {
-					t.Errorf("Rollback with a context that has ended: %v", err)
+				if b.id != conformance.BackendMSSQL { // where a savepoint isn't released
+					if err := sp.Commit(ended); !errors.Is(err, context.Canceled) || errors.Is(err, liteorm.ErrTransactionLost) {
+						t.Errorf("Commit with a context that has ended: %v", err)
+					}
 				}
-				if b.id == conformance.BackendPostgres {
-					return nil // the savepoint is over, and its work stays
+				if err := sp.Rollback(ended); !errors.Is(err, context.Canceled) || errors.Is(err, liteorm.ErrTransactionLost) {
+					t.Errorf("Rollback with a context that has ended: %v", err)
 				}
 				if err := sp.Rollback(ctx); err != nil {
 					t.Errorf("Rollback again: %v", err)
@@ -166,9 +168,6 @@ func TestTransactionKept(t *testing.T) {
 				t.Fatal(err)
 			}
 			want := []string{"after", "before"}
-			if b.id == conformance.BackendPostgres {
-				want = []string{"before", "nested"}
-			}
 			if got := lostNames(t, b.db); !slices.Equal(got, want) {
 				t.Errorf("stored %v, want %v", got, want)
 			}

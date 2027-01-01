@@ -79,6 +79,17 @@ func (s *Stack) Failed(err error) {
 	s.failed = err
 }
 
+// Aborted returns err with the error of the last statement that failed since a savepoint
+// last ended.
+func (s *Stack) Aborted(err error) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.failed != nil {
+		return fmt.Errorf("%w: %w", err, s.failed)
+	}
+	return err
+}
+
 // Doubt records err as the error of a statement after which nobody knows whether the
 // transaction is still there.
 func (s *Stack) Doubt(err error) {

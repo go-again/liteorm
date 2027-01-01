@@ -16,6 +16,8 @@ For exhaustive API detail, see the reference at [pkg.go.dev/liteorm.org](https:/
 
 A `Commit` with a context that has ended also returns its error, on every backend, and nothing is stored. Once the `COMMIT` is on its way, the end of the context no longer stops it: the call waits for the server and returns its answer, so a deadline doesn't limit how long the `COMMIT` itself takes.
 
+When the connection breaks while the `COMMIT` runs, nobody can tell whether the work is stored: `Commit` and `liteorm.Transaction` then return the driver's error of a lost connection, such as `unexpected EOF` or `invalid connection`, which matches none of LiteORM's errors. LiteORM doesn't repeat anything by itself, and `TransactionRetry` doesn't run its function again, since the work might be done twice. A program that must know stores a row with an id of its own in the transaction, and looks for it afterward. The same holds for a single write outside a transaction.
+
 ```go
 tx, err := db.Begin(ctx)
 if err != nil {
@@ -159,7 +161,7 @@ Calling `.Begin(ctx)` on a transaction opens a nested transaction implemented as
 
 Savepoints form a stack, and strict nesting (begin, finish, begin the next) is the usual shape. If you hold two at once, opened from the same handle or one inside the other, ending the older one ends the newer one too, as SQL defines it: rolling back the older undoes the work of both, and committing it keeps the work of both. A savepoint handle that has ended, by its own `Commit` or `Rollback` or with an older one, returns an error matching `sql.ErrTxDone` from every method and sends nothing to the database, so a late statement never runs in the enclosing transaction by mistake, and `defer sp.Rollback(ctx)` is as harmless after a `Commit` as it is on a transaction.
 
-This lets you make part of a unit of work optional without abandoning the whole thing. On Postgres it is also the only way to go on after a failed statement, since any error aborts the enclosing transaction or savepoint until it is rolled back; see [after a failed statement](../reference/backends.md#transactions). A nested `Commit` or `Rollback` runs a statement on the context you pass, so with a canceled context it fails and leaves the savepoint's work in the outer transaction; roll back the outer transaction in that case.
+This lets you make part of a unit of work optional without abandoning the whole thing. On Postgres it is also the only way to go on after a failed statement, since any error aborts the enclosing transaction or savepoint until it is rolled back; see [after a failed statement](../reference/backends.md#transactions). A nested `Commit` or `Rollback` whose context has already ended returns the context's error and leaves the savepoint open, except for the `Commit` on SQL Server, which has nothing to send: roll it back with another context, or roll back the outer transaction. On Postgres a nested `Commit` after a failed statement is an error too, and the savepoint can still be rolled back. `liteorm.Transaction` does this rollback for you, so an error it returns for a nested transaction always means that nothing of it is left in the outer one.
 
 ```go
 tx, err := db.Begin(ctx)

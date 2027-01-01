@@ -750,16 +750,19 @@ func (t *txAdapter) Begin(ctx context.Context) (liteorm.BackendTx, error) {
 }
 
 // Commit commits the transaction. When ctx has ended, or the context the transaction began
-// with, nothing is stored. When one ends once
-// the COMMIT is on its way, the call waits for the server's answer all the same: the server
-// would most likely store the work, and the error would say that it didn't. A savepoint is
-// released on ctx.
+// with, nothing is stored. When one ends once the COMMIT is on its way, the call waits for the
+// server's answer all the same: the server would most likely store the work, and the error
+// would say that it didn't. So it is with a savepoint, which stays open when it can't be
+// released, to be rolled back.
 func (t *txAdapter) Commit(ctx context.Context) error {
 	if t.n != 0 {
 		if err := cmp.Or(t.check(), t.open.Check()); err != nil {
 			return err
 		}
-		return withContextError(ctx, t.end(ctx, t.tx.Commit))
+		if t.aborted() { // the server would refuse, and pgx forget the savepoint
+			return t.saves.Aborted(errAborted)
+		}
+		return t.endSavepoint(ctx, t.tx.Commit)
 	}
 	sent := false
 	err := t.end(ctx, func(ctx context.Context) error {
@@ -784,9 +787,32 @@ func (t *txAdapter) Commit(ctx context.Context) error {
 func (t *txAdapter) Rollback(ctx context.Context) error {
 	if t.n != 0 && t.check() == nil {
 		t.open.Close()
+		return t.endSavepoint(ctx, t.tx.Rollback)
 	}
 	return t.end(ctx, t.tx.Rollback)
 }
+
+// endSavepoint runs finish, the Commit or Rollback of a savepoint that is open. When ctx has
+// ended, the savepoint stays open. pgx, which closes it whether or not it sends the
+// statement, doesn't see ctx end after that.
+func (t *txAdapter) endSavepoint(ctx context.Context, finish func(context.Context) error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return t.end(context.WithoutCancel(ctx), finish)
+}
+
+// aborted reports whether a statement of the transaction failed, so that the server refuses
+// all but a rollback.
+func (t *txAdapter) aborted() bool {
+	if t.bound != nil {
+		return t.bound.aborted()
+	}
+	return failedTransaction(t.conn())
+}
+
+// errAborted is the error of a Commit of a savepoint in which a statement failed.
+var errAborted = errors.New("postgres: a statement in the savepoint failed, so it can only be rolled back")
 
 // end runs finish, the Commit or Rollback of t.tx. pgx closes a savepoint even
 // when its statement fails, so the savepoint ends either way. A savepoint that fails to
@@ -830,6 +856,9 @@ func (t *txAdapter) lost(ctx context.Context, conn *pgx.Conn, err error) error {
 	}
 	return t.saves.Lose(liteorm.ErrTransactionLost, err)
 }
+
+// failedTransaction reports whether the transaction on conn takes a rollback only.
+func failedTransaction(conn *pgx.Conn) bool { return conn.PgConn().TxStatus() == 'E' }
 
 // noTransaction reports whether no transaction is open on conn, or conn is closed.
 func noTransaction(conn *pgx.Conn) bool {

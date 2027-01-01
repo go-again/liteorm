@@ -168,6 +168,13 @@ func (b *binding) gone() bool {
 	return b.refusal() != nil || b.owner == nobody && noTransaction(b.conn)
 }
 
+// aborted reports whether the transaction takes a rollback only, because a statement failed.
+func (b *binding) aborted() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.refusal() == nil && b.owner == nobody && failedTransaction(b.conn)
+}
+
 // enter takes the connection for a call with ctx, and returns the context to make it with.
 // leave gives the connection back.
 func (b *binding) enter(ctx context.Context) (context.Context, error) {
