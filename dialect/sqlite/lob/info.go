@@ -2,6 +2,7 @@ package lob
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"reflect"
 
@@ -82,13 +83,19 @@ func Clone[T any](ctx context.Context, sess liteorm.Session, dst, src *T, field 
 	}
 	rv := reflect.ValueOf(dst).Elem()
 	fv := rv.FieldByIndex(b.lf.GoIndex)
-	if old := fv.Int(); old != 0 {
-		_ = st.Delete(ctx, old) // best-effort: don't orphan dst's prior content
-	}
 	if err := persistID[T](ctx, sess, rv, b, newID); err != nil {
-		_ = st.Delete(ctx, newID)
-		return fmt.Errorf("lob: persist clone id: %w", err)
+		err = fmt.Errorf("lob: persist clone id: %w", err)
+		if derr := detached(ctx, func(ctx context.Context) error { return st.Delete(ctx, newID) }); derr != nil {
+			err = errors.Join(err, fmt.Errorf("lob: free object: %w", derr))
+		}
+		return err
 	}
+	// Only now, so that no failure leaves the row with the id of a freed object.
+	old := fv.Int()
 	fv.SetInt(newID)
+	if old != 0 {
+		// Best effort: the clone is there, and only the old content stays behind.
+		_ = detached(ctx, func(ctx context.Context) error { return st.Delete(ctx, old) })
+	}
 	return nil
 }

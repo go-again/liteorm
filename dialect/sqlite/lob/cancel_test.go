@@ -10,6 +10,7 @@ import (
 	liteorm "liteorm.org"
 	"liteorm.org/dialect/sqlite/lob"
 	"liteorm.org/orm"
+	"liteorm.org/query"
 )
 
 // TestLOB_CanceledAtAnyTime: whenever the context of a write ends, each row has its content
@@ -21,16 +22,19 @@ func TestLOB_CanceledAtAnyTime(t *testing.T) {
 	const points = 40
 	for name, op := range map[string]struct {
 		tx  bool
-		run func(ctx context.Context, db *liteorm.DB, d *ovdoc) error
+		run func(ctx context.Context, db *liteorm.DB, d, other *ovdoc) error
 	}{
-		"WriteFrom": {run: func(ctx context.Context, db *liteorm.DB, d *ovdoc) error {
+		"WriteFrom": {run: func(ctx context.Context, db *liteorm.DB, d, _ *ovdoc) error {
 			_, err := lob.WriteFrom(ctx, db, d, "Content", bytes.NewReader(content))
 			return err
 		}},
-		"Drop": {run: func(ctx context.Context, db *liteorm.DB, d *ovdoc) error {
+		"Drop": {run: func(ctx context.Context, db *liteorm.DB, d, _ *ovdoc) error {
 			return lob.Drop(ctx, db, d, "Content")
 		}},
-		"InTx": {tx: true, run: func(ctx context.Context, db *liteorm.DB, d *ovdoc) error {
+		"Clone": {run: func(ctx context.Context, db *liteorm.DB, d, other *ovdoc) error {
+			return lob.Clone(ctx, db, d, other, "Content")
+		}},
+		"InTx": {tx: true, run: func(ctx context.Context, db *liteorm.DB, d, _ *ovdoc) error {
 			return lob.InTx(ctx, db, func(tx *lob.Tx) error {
 				if _, err := lob.WriteFromTx(ctx, tx, d, "Content", bytes.NewReader(content)); err != nil {
 					return err
@@ -49,8 +53,11 @@ func TestLOB_CanceledAtAnyTime(t *testing.T) {
 						t.Fatal(err)
 					}
 					repo := orm.NewRepo[ovdoc](db)
-					d := &ovdoc{}
-					if err := repo.Create(ctx, d); err != nil {
+					d, other := &ovdoc{}, &ovdoc{}
+					if err := errors.Join(repo.Create(ctx, d), repo.Create(ctx, other)); err != nil {
+						t.Fatal(err)
+					}
+					if _, err := lob.WriteFrom(ctx, db, other, "Content", bytes.NewReader([]byte("other"))); err != nil {
 						t.Fatal(err)
 					}
 					if written || name == "Drop" {
@@ -64,7 +71,7 @@ func TestLOB_CanceledAtAnyTime(t *testing.T) {
 						short, cancel = context.WithTimeout(ctx, took*time.Duration(i)*3/(2*points))
 					}
 					begin := time.Now()
-					err := op.run(short, db, d)
+					err := op.run(short, db, d, other)
 					if took == 0 {
 						took = time.Since(begin)
 					}
@@ -75,18 +82,21 @@ func TestLOB_CanceledAtAnyTime(t *testing.T) {
 							t.Errorf("point %d: %v", i, err)
 						}
 					}
-					rows, rerr := repo.Find(ctx)
+					rows, rerr := repo.OrderBy(query.Asc(query.Col[int64]("id"))).Find(ctx)
 					if rerr != nil {
 						t.Fatal(rerr)
 					}
-					if want := 1; len(rows) != want && !(op.tx && err == nil && len(rows) == 2) {
+					if want := 2; len(rows) != want && !(op.tx && err == nil && len(rows) == 3) {
 						t.Errorf("point %d: %d rows, error %v", i, len(rows), err)
 					}
 					objects := scalarInt(t, db, "SELECT count(*) FROM ovdocs_content_objects")
 					held := int64(0)
-					if rows[0].Content.Allocated() {
-						held = 1
-						if _, err := lob.Stat(ctx, db, &rows[0], "Content"); err != nil {
+					for j := range rows {
+						if !rows[j].Content.Allocated() {
+							continue
+						}
+						held++
+						if _, err := lob.Stat(ctx, db, &rows[j], "Content"); err != nil {
 							t.Errorf("point %d: the row's content: %v", i, err)
 						}
 					}
