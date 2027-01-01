@@ -489,7 +489,16 @@ func planSchema(ctx context.Context, sess liteorm.Session, s *Schema, cfg migrat
 			return plan, err
 		}
 		fks = slices.DeleteFunc(fks, func(fk foreignKey) bool { return cfg.addableLater(d, fk) })
+		// The unique index that a constraint on the table's own column needs comes after the table.
+		var onIndex []foreignKey
+		if addsConstraints(d) {
+			onIndex = slices.DeleteFunc(slices.Clone(fks), func(fk foreignKey) bool { return !s.refersToOwnIndex(fk) })
+			fks = slices.DeleteFunc(fks, s.refersToOwnIndex)
+		}
 		plan.stmts = append([]string{plan.withConstraints(createTableSQL(typed, d, fks), s.Table, fks)}, creates...)
+		for _, fk := range onIndex {
+			plan.addForeignKey(d, foreignKeyDrift{table: s.Table, want: fk})
+		}
 		plan.created = s.Fields
 	} else {
 		if err := plan.syncTable(ctx, sess, s, existing, fks, cfg); err != nil {

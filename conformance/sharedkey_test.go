@@ -181,3 +181,41 @@ func TestLinkToMissingSharedKey(t *testing.T) {
 		})
 	}
 }
+
+// skPlace refers to a row of its own table by a unique column beside the key.
+type skPlace struct {
+	ID     int64    `orm:"id,pk"`
+	Code   string   `orm:"code,size:40,notnull,unique"`
+	UpCode *string  `orm:"up_code,size:40"`
+	Up     *skPlace `orm:"fk:up_code,references:code,constraint:fk"`
+}
+
+func (skPlace) TableName() string { return "sk_places" }
+
+// TestForeignKeyToOwnUniqueColumn: a constraint on a unique column of the same table is there
+// after the first migration, which has to make the index before it.
+func TestForeignKeyToOwnUniqueColumn(t *testing.T) {
+	ctx := context.Background()
+	for _, b := range liveBackends(t) {
+		t.Run(string(b.id), func(t *testing.T) {
+			db := b.db
+			dropTables(t, db, "sk_places")
+			t.Cleanup(func() { dropTables(t, db, "sk_places") })
+			for run := range 2 {
+				if err := orm.AutoMigrate[skPlace](ctx, db); err != nil {
+					t.Fatalf("run %d: %v", run+1, err)
+				}
+			}
+			places, top, none := orm.NewRepo[skPlace](db), "top", "none"
+			if err := places.Create(ctx, &skPlace{Code: top}); err != nil {
+				t.Fatal(err)
+			}
+			if err := places.Create(ctx, &skPlace{Code: "sub", UpCode: &top}); err != nil {
+				t.Error(err)
+			}
+			if err := places.Create(ctx, &skPlace{Code: "lost", UpCode: &none}); !errors.Is(err, liteorm.ErrForeignKey) {
+				t.Errorf("a place under none: %v", err)
+			}
+		})
+	}
+}

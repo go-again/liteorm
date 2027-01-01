@@ -427,6 +427,12 @@ func checkReferencedKeys(ctx context.Context, sess liteorm.Session, table string
 	return nil
 }
 
+// refersToOwnIndex reports whether fk, a constraint on the table of s, refers to a column of
+// the same table other than its primary key.
+func (s *Schema) refersToOwnIndex(fk foreignKey) bool {
+	return fk.RefTable == s.Table && (len(s.PKs) != 1 || s.PKs[0].Column != fk.RefColumn)
+}
+
 // uniqueAlone reports whether the model gives the column col a unique index of its own over
 // every row on d, and if not, why, for an error.
 func (s *Schema) uniqueAlone(d dialect.Dialect, col string) (unique bool, why string, err error) {
