@@ -78,6 +78,14 @@ func addWorld(w, version int, links string, models ...people) bool {
 	return true
 }
 
+// versionsOf are the versions of a world, which may be an action world.
+func versionsOf(world int) [][]people {
+	if v, ok := actionWorlds[world]; ok {
+		return v
+	}
+	return worlds[world]
+}
+
 // relation is a relation of a model as its tag says it.
 type relationTag struct {
 	field  reflect.StructField
@@ -102,9 +110,37 @@ func relationsOf(t reflect.Type) []relationTag {
 		if strings.HasPrefix(tag, "fk:") || strings.HasPrefix(tag, "m2m:") || strings.HasPrefix(tag, "polymorphic:") {
 			_, opts := optionsOf(tag)
 			out = append(out, relationTag{field: f, target: f.Type.Elem(), opts: opts})
+		} else if tag := f.Tag.Get("gorm"); tag != "" {
+			out = append(out, relationTag{field: f, target: f.Type.Elem(), opts: gormOptions(tag)})
 		}
 	}
 	return out
+}
+
+// gormOptions are the options of a relation's gorm tag as an orm tag names them.
+func gormOptions(tag string) map[string]string {
+	opts := map[string]string{}
+	for o := range strings.SplitSeq(tag, ";") {
+		k, v, _ := strings.Cut(o, ":")
+		switch k {
+		case "foreignKey":
+			opts["fk"] = snakeOf(v)
+		case "references":
+			opts["references"] = snakeOf(v)
+		case "many2many":
+			opts["m2m"] = v
+		case "joinForeignKey":
+			opts["joinfk"] = snakeOf(v)
+		case "joinReferences":
+			opts["joinref"] = snakeOf(v)
+		case "constraint":
+			for a := range strings.SplitSeq(v, ",") {
+				k, v, _ := strings.Cut(a, ":")
+				opts[strings.ToLower(k)] = v
+			}
+		}
+	}
+	return opts
 }
 
 func tableOf(t reflect.Type) string {
@@ -169,13 +205,9 @@ func wantForeignKeys(models []people, all bool) catalog {
 				add(r.opts["m2m"], r.opts["joinref"], tableOf(r.target), keyColumns(r.target)[0], r, false)
 			default:
 				if _, own := columnsOf(t)[r.opts["fk"]]; own && r.field.Type.Kind() == reflect.Pointer {
-					refCol := keyColumns(r.target)[0]
-					if c := r.opts["references"]; c != "" {
-						refCol = c
-					}
-					add(tableOf(t), r.opts["fk"], tableOf(r.target), refCol, r, true)
+					add(tableOf(t), r.opts["fk"], tableOf(r.target), cmp.Or(r.opts["references"], keyColumns(r.target)[0]), r, true)
 				} else {
-					add(tableOf(r.target), r.opts["fk"], tableOf(t), keyColumns(t)[0], r, false)
+					add(tableOf(r.target), r.opts["fk"], tableOf(t), cmp.Or(r.opts["references"], keyColumns(t)[0]), r, false)
 				}
 			}
 		}
@@ -263,10 +295,12 @@ type worldRun struct {
 	serial    map[string]int // the last value given to each table
 	keys      map[string][]string
 	versions  uint64
+	made      map[string][]reflect.Value // the rows of each table, as the models that wrote them
+	acts      int                        // how many deletes and changes of keys follow each step
 }
 
 func (r *worldRun) models(st worldStep) []people {
-	models := slices.Clone(worlds[r.world][st.version])
+	models := slices.Clone(versionsOf(r.world)[st.version])
 	if st.shuffle != 0 {
 		g := newGenerator(st.shuffle)
 		g.Shuffle(len(models), func(i, j int) { models[i], models[j] = models[j], models[i] })
@@ -689,6 +723,7 @@ func (r *worldRun) step(ctx context.Context, st worldStep) error {
 		for from, to := range renamed {
 			before.rename(from, to)
 			r.serial[to] = r.serial[from]
+			r.made[to] = slices.Clone(r.made[from])
 		}
 	}
 	if st.mode >= worldScript {
@@ -774,7 +809,10 @@ func (r *worldRun) step(ctx context.Context, st worldStep) error {
 	if err := r.insert(ctx, st, after, now); err != nil {
 		return err
 	}
-	return r.probe(ctx, models, after)
+	if err := r.probe(ctx, models, after); err != nil || r.acts == 0 {
+		return err
+	}
+	return r.actions(ctx, st, r.acts)
 }
 
 // startOver goes on after a step that the rows made impossible: they are all there, and
@@ -823,13 +861,14 @@ func (r *worldRun) startOver(ctx context.Context, st worldStep, rows snapshot, r
 	}); err != nil {
 		return err
 	}
+	clear(r.made)
 	return r.step(ctx, st)
 }
 
 // insert writes rows through the models of a step.
 func (r *worldRun) insert(ctx context.Context, st worldStep, live catalog, rows snapshot) error {
 	g := newGenerator(st.seed)
-	models := worlds[r.world][st.version] // those a row refers to first
+	models := versionsOf(r.world)[st.version] // those a row refers to first
 	for range st.rows {
 		for _, m := range models {
 			t := m.table()
@@ -925,6 +964,7 @@ func (r *worldRun) insert(ctx context.Context, st worldStep, live catalog, rows 
 				r.stats["insert: "+why]++
 				continue
 			}
+			r.made[t] = append(r.made[t], v.Elem())
 			r.stats["rows"]++
 		}
 	}
@@ -998,6 +1038,7 @@ func (r *worldRun) run(ctx context.Context, world int, steps []worldStep) error 
 		return err
 	}
 	r.world, r.serial, r.keys, r.versions = world, map[string]int{}, map[string][]string{}, 0
+	r.made = map[string][]reflect.Value{}
 	for i, st := range steps {
 		if err := r.step(ctx, st); err != nil {
 			return fmt.Errorf("step %d, %v: %w", i+1, st, err)
@@ -1009,7 +1050,7 @@ func (r *worldRun) run(ctx context.Context, world int, steps []worldStep) error 
 func (g *generator) worldSteps(world, n int) []worldStep {
 	out := make([]worldStep, n)
 	for i := range out {
-		out[i] = worldStep{version: g.IntN(len(worlds[world])), mode: worldMode(g.weighted(45, 15, 15, 25)), keys: g.chance(40), missing: g.chance(40), replaces: g.chance(40), rows: 2, seed: g.Uint64()}
+		out[i] = worldStep{version: g.IntN(len(versionsOf(world))), mode: worldMode(g.weighted(45, 15, 15, 25)), keys: g.chance(40), missing: g.chance(40), replaces: g.chance(40), rows: 2, seed: g.Uint64()}
 		if g.chance(30) {
 			out[i].shuffle = g.Uint64() | 1
 		}
