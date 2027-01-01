@@ -25,6 +25,7 @@ func tableQueries(d dialect.Dialect, table string) map[string]string {
 	if c, ok := d.(dialect.ReferencedIndexIntrospector); ok {
 		out["ReferencedIndexesQuery"] = c.ReferencedIndexesQuery(table)
 	}
+	out["DeclaredTypesQuery"] = d.(typeDescriber).DeclaredTypesQuery(table)
 	return out
 }
 

@@ -77,14 +77,15 @@ func TestGeneratedModelOfComputedColumn(t *testing.T) {
 		t.Run(string(b.id), func(t *testing.T) {
 			dropTables(t, b.db, "ccp_sums")
 			t.Cleanup(func() { dropTables(t, b.db, "ccp_sums") })
-			stamp, wantStamp := "", ""
+			stamp, wantStamp, bigint := "", "", ""
 			switch b.db.Dialect().Name() {
 			case "mssql":
 				mustExec(t, b.db, "CREATE TABLE ccp_sums (id BIGINT IDENTITY PRIMARY KEY, a BIGINT NOT NULL, twice AS a * 2, [index] AS a + 1 PERSISTED, stamp ROWVERSION)")
-				stamp, wantStamp = "stamp", "`orm:\"stamp,readonly\"`"
+				stamp, wantStamp = "stamp", "`orm:\"stamp,type:rowversion,readonly\"`"
 			case "postgres":
 				mustExec(t, b.db, `CREATE TABLE ccp_sums (id BIGSERIAL PRIMARY KEY, a BIGINT NOT NULL, twice BIGINT GENERATED ALWAYS AS (a * 2) STORED, "index" BIGINT GENERATED ALWAYS AS (a + 1) STORED)`)
 			case "sqlite":
+				bigint = ",type:bigint" // an int64 field is an INTEGER
 				mustExec(t, b.db, `CREATE TABLE ccp_sums (id INTEGER PRIMARY KEY, a BIGINT NOT NULL, twice BIGINT GENERATED ALWAYS AS (a * 2), "index" BIGINT AS (a + 1) STORED)`)
 			default:
 				mustExec(t, b.db, "CREATE TABLE ccp_sums (id BIGINT AUTO_INCREMENT PRIMARY KEY, a BIGINT NOT NULL, twice BIGINT GENERATED ALWAYS AS (a * 2) VIRTUAL, `index` BIGINT GENERATED ALWAYS AS (a + 1) STORED)")
@@ -98,7 +99,11 @@ func TestGeneratedModelOfComputedColumn(t *testing.T) {
 				t.Fatal(err)
 			}
 			src := strings.Join(strings.Fields(buf.String()), " ")
-			for _, want := range []string{"ID int64 `db:\"id,pk\"`", "A int64 `db:\"a\"`", "Twice *int64 `orm:\"twice,readonly\"`", "Index *int64 `orm:\"column:index,readonly\"`", stamp, wantStamp} {
+			wantA := "A int64 `db:\"a\"`"
+			if bigint != "" {
+				wantA = "A int64 `orm:\"a" + bigint + "\"`"
+			}
+			for _, want := range []string{"ID int64 `db:\"id,pk\"`", wantA, "Twice *int64 `orm:\"twice" + bigint + ",readonly\"`", "Index *int64 `orm:\"column:index" + bigint + ",readonly\"`", stamp, wantStamp} {
 				if !strings.Contains(strings.ToLower(src), strings.ToLower(want)) {
 					t.Errorf("the generated model has no %s:\n%s", want, buf.String())
 				}

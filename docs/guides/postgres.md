@@ -164,7 +164,7 @@ Use these predicates anywhere a filter is accepted in the query front-end.
 
 ## Arrays, ranges, intervals and network addresses
 
-A `string` or `*string` field holds a value of the built-in array, range, multirange, interval and network-address types as the text Postgres prints for it: `{a,"b c"}` for a `text[]`, `[1,10)` for an `int4range`, `1 day 02:00:00` for an `interval`, `10.0.0.1` for an `inet` and `10.0.0.0/8` for a `cidr`. Writing goes the same way: the string is Postgres's input syntax for the type, in inserts, updates and filters. [`gen.FromDB`](codegen.md) generates such fields.
+A `string` or `*string` field holds a value of the built-in array, range, multirange, interval and network-address types as the text Postgres prints for it: `{a,"b c"}` for a `text[]`, `[1,10)` for an `int4range`, `1 day 02:00:00` for an `interval`, `10.0.0.1` for an `inet` and `10.0.0.0/8` for a `cidr`. Writing goes the same way: the string is Postgres's input syntax for the type, in inserts, updates and filters. [`gen.FromDB`](codegen.md) generates such fields, with the column's type in the tag (`type:text[]`).
 
 ```go
 type Booking struct {

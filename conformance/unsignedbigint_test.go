@@ -355,7 +355,7 @@ func TestGeneratedUnsignedBigInt(t *testing.T) {
 				t.Fatal(err)
 			}
 			src := strings.Join(strings.Fields(buf.String()), " ")
-			for _, want := range []string{"ID uint64 `orm:\"id,pk,type:bigint unsigned\"`", "N *uint64 `orm:\"n,type:bigint unsigned\"`", "I int64 `db:\"i\"`", "Z uint64 `orm:\"z,type:bigint unsigned\"`", "S int64 `db:\"s\"`"} {
+			for _, want := range []string{"ID uint64 `orm:\"id,pk,type:bigint unsigned\"`", "N *uint64 `orm:\"n,type:bigint unsigned\"`", "I int64 `orm:\"i,type:int unsigned\"`", "Z uint64 `orm:\"z,type:bigint(20) unsigned zerofill\"`", "S int64 `db:\"s\"`"} {
 				if !strings.Contains(src, want) {
 					t.Errorf("the model has no %s:\n%s", want, buf.String())
 				}

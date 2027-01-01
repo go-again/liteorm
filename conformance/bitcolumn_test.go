@@ -41,7 +41,7 @@ func TestBitColumn(t *testing.T) {
 			if err := gen.WriteModels(&src, "models", models...); err != nil {
 				t.Fatal(err)
 			}
-			for _, want := range []string{"[]byte `orm:\"flags,type:bit(12)\"`", "[]byte `orm:\"wide,type:bit(64)\"`", "`db:\"is_on\"`"} {
+			for _, want := range []string{"[]byte `orm:\"flags,type:bit(12)\"`", "[]byte `orm:\"wide,type:bit(64)\"`", "*bool `orm:\"is_on,type:bit(1)\"`"} {
 				if !strings.Contains(strings.Join(strings.Fields(src.String()), " "), want) {
 					t.Errorf("the model has no %s:\n%s", want, src.String())
 				}

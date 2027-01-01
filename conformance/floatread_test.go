@@ -137,8 +137,8 @@ func TestGeneratedFloat(t *testing.T) {
 	type row struct {
 		ID int64   `orm:"id,pk,noauto"`
 		A  float64 `orm:"a,type:float"`
-		B  float64 `orm:"b,type:float"`
-		C  float64 `orm:"c,type:float"`
+		B  float64 `db:"b" gorm:"type:float(7,2)"`
+		C  float64 `orm:"c,type:float unsigned"`
 		D  float64 `db:"d"`
 	}
 	eachMySQLServer(t, func(t *testing.T, dsn string) {

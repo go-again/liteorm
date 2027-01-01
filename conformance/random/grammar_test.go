@@ -154,19 +154,28 @@ type gDeleted struct {
 
 func (gDeleted) TableName() string { return "g_things" }
 
+type grammarCase struct {
+	name  string
+	model people
+}
+
+var grammarCases = []grammarCase{
+	{"where", peopleOf[gWhere]()}, {"where null", peopleOf[gWhereNull]()}, {"numbers", peopleOf[gNumbers]()}, {"times", peopleOf[gTimes]()},
+	{"expressions", peopleOf[gExpr]()}, {"texts", peopleOf[gTexts]()}, {"checks", peopleOf[gChecks]()}, {"orders", peopleOf[gOrders]()}, {"prefix", peopleOf[gPrefix]()},
+	{"quoted", peopleOf[gQuoted]()}, {"long", peopleOf[gLong]()}, {"deleted", peopleOf[gDeleted]()},
+}
+
+// refusedBy tells of SQL Server, which has no OR in the predicate of an index, and indexes no
+// text without a limit.
+func (c grammarCase) refusedBy(tr *traits) bool {
+	return tr.name == "mssql" && (c.name == "where" || c.name == "prefix")
+}
+
 // TestGrammar adds to a table with a row what one kind of option asks for: the table is then
 // what a new one is, by the catalog of the database, Diff is empty, nothing is left to run,
 // and a generated script, up, down and up, comes to the same.
 func TestGrammar(t *testing.T) {
 	ctx := context.Background()
-	cases := []struct {
-		name  string
-		model people
-	}{
-		{"where", peopleOf[gWhere]()}, {"where null", peopleOf[gWhereNull]()}, {"numbers", peopleOf[gNumbers]()}, {"times", peopleOf[gTimes]()},
-		{"expressions", peopleOf[gExpr]()}, {"texts", peopleOf[gTexts]()}, {"checks", peopleOf[gChecks]()}, {"orders", peopleOf[gOrders]()}, {"prefix", peopleOf[gPrefix]()},
-		{"quoted", peopleOf[gQuoted]()}, {"long", peopleOf[gLong]()}, {"deleted", peopleOf[gDeleted]()},
-	}
 	plain := peopleOf[gPlain]()
 	for _, tg := range targets(t) {
 		ddl := &ddlObserver{}
@@ -175,10 +184,10 @@ func TestGrammar(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer db.Close()
-		for _, c := range cases {
+		for _, c := range grammarCases {
 			t.Run(tg.traits.name+"/"+c.name, func(t *testing.T) {
-				if tg.traits.name == "mssql" && (c.name == "where" || c.name == "prefix") {
-					t.Skip("SQL Server has no OR in the predicate of an index, and indexes no text without a limit")
+				if c.refusedBy(&tg.traits) {
+					t.Skip("the server refuses the index")
 				}
 				look := func() catalog {
 					t.Helper()

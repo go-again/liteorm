@@ -10,8 +10,8 @@ import (
 )
 
 // TestMSSQLGeneratedModelDeclaresTypes: the model generated from a table
-// declares the time and single-byte text types of its columns, with their
-// lengths.
+// declares the types of its columns, with their lengths, but for those that
+// its Go types give.
 func TestMSSQLGeneratedModelDeclaresTypes(t *testing.T) {
 	ctx := context.Background()
 	db := openMSSQL(t)
@@ -30,7 +30,7 @@ func TestMSSQLGeneratedModelDeclaresTypes(t *testing.T) {
 	for _, want := range []string{
 		"Code string `orm:\"code,pk,type:varchar(20)\"`", "At time.Time `orm:\"at,type:datetime\"`", "Small *time.Time `orm:\"small,type:smalldatetime\"`",
 		"Fixed string `orm:\"fixed,type:char(6)\"`", "Body *string `orm:\"body,type:varchar(max)\"`", "Unique string `orm:\"column:unique,type:varchar(5)\"`",
-		"At2 time.Time `db:\"at2\"`", "Day time.Time `orm:\"day,type:date\"`", "Clock *time.Time `orm:\"clock,type:time\"`", "Sent time.Time `orm:\"sent,type:datetimeoffset\"`", "Wide string `db:\"wide\"`", "Old *string `db:\"old\"`", "N int64 `db:\"n\"`",
+		"At2 time.Time `db:\"at2\"`", "Day time.Time `orm:\"day,type:date\"`", "Clock *time.Time `orm:\"clock,type:time(3)\"`", "Sent time.Time `orm:\"sent,type:datetimeoffset\"`", "Wide string `orm:\"wide,type:nvarchar(20)\"`", "Old *string `orm:\"old,type:text\"`", "N int64 `orm:\"n,type:int\"`",
 	} {
 		if !strings.Contains(src, want) {
 			t.Errorf("the generated model has no %s:\n%s", want, buf.String())

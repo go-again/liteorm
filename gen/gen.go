@@ -9,7 +9,8 @@
 //
 //   - FromDB + WriteModels — introspect a live database (via
 //     orm.IntrospectColumnTypes) and emit the model struct, its TableName method and
-//     the <Model>Columns variable for tables that have no Go type yet.
+//     the <Model>Columns variable for tables that have no Go type yet. The tags hold
+//     the types of the columns and the indexes of the table.
 //
 //   - ParseQueries + WriteQueries — read sqlc-style annotated SQL
 //     (-- name: X :cmd) and emit typed Go functions over the liteorm runtime;
@@ -34,6 +35,7 @@ import (
 	"reflect"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	liteorm "liteorm.org"
@@ -64,35 +66,58 @@ type Model struct {
 	imports map[string]string
 	// keys are the primary-key columns, recorded by FromDB.
 	keys map[string]bool
-	// sqlTypes holds the SQL type of each column whose field declares it (see
-	// declaredType), recorded by FromDB.
+	// sqlTypes holds the SQL type of each column whose field declares it, recorded by FromDB
+	// (see describe, and declaredType for a dialect that doesn't tell the whole types).
 	sqlTypes map[string]string
 	// computed are the columns whose value the database computes, recorded by FromDB.
 	computed map[string]bool
+	// indexes are those of the table, and notNull the columns an index of which needs to
+	// know that they hold no NULL, recorded by FromDB (see describe).
+	indexes []index
+	notNull map[string]bool
+	// typeNotes and indexNotes say of what the tags can't declare why, and problem why they
+	// declare none of it, recorded by FromDB.
+	typeNotes, indexNotes []note
+	problem               string
 }
 
-// tag returns the struct tag of f's field in the model struct: a db tag with
-// its column, and pk for a primary-key column. A field that declares its SQL
-// type, or that no write may name, has an orm tag, as a db tag takes neither option.
+// tag returns the struct tag of f's field in the model struct: a db tag with its column, and
+// pk for a primary-key column. A field that says more, such as its SQL type or an index, has
+// an orm tag, as a db tag takes no such option. Where an orm tag can't hold it either (see
+// needsGorm), the field has the db tag, and a gorm tag beside it for the rest.
 func (m Model) tag(f Field) string {
-	key, opts := scan.TagDB, f.Column
+	name, gorm := f.Column, m.needsGorm(f)
 	if m.keys[f.Column] {
-		opts += ",pk"
+		name += ",pk"
 	}
+	kind, notNull, readOnly := scan.TagORM, "notnull", "readonly"
+	if gorm {
+		kind, notNull, readOnly = scan.TagGorm, "not null", "->"
+	}
+	var opts []string
 	if t := m.sqlTypes[f.Column]; t != "" {
-		key = scan.TagORM
-		opts += ",type:" + t
+		opts = append(opts, "type:"+t)
+	}
+	if m.notNull[f.Column] {
+		opts = append(opts, notNull)
 	}
 	if m.computed[f.Column] {
-		key = scan.TagORM
-		opts += ",readonly"
+		opts = append(opts, readOnly)
 	}
-	if key == scan.TagORM {
-		if scan.IsFlagOption(f.Column) || strings.Contains(f.Column, ":") {
-			opts = "column:" + opts // the first token would read as an option
+	opts = append(opts, m.indexOptions(f, kind)...)
+	switch {
+	case len(opts) == 0:
+		return fmt.Sprintf("%s:%q", scan.TagDB, name)
+	case gorm:
+		for i := range opts {
+			opts[i] = strings.ReplaceAll(opts[i], ";", `\;`)
 		}
+		return fmt.Sprintf("%s:%q %s:%q", scan.TagDB, name, kind, strings.Join(opts, ";"))
 	}
-	return fmt.Sprintf("%s:%q", key, opts)
+	if scan.IsFlagOption(f.Column) || strings.Contains(f.Column, ":") {
+		name = "column:" + name // the first token would read as an option
+	}
+	return fmt.Sprintf("%s:%q", kind, name+","+strings.Join(opts, ","))
 }
 
 // declaredType returns the type a field on a column of the reported SQL type
@@ -323,13 +348,25 @@ func typeExpr(t reflect.Type, m *Model) (string, bool) {
 // A column that the database computes from others (GENERATED ALWAYS AS, a computed column
 // of SQL Server), or a ROWVERSION, is tagged readonly, since a write that names it fails.
 //
-// On SQL Server the field of a DATETIME, SMALLDATETIME, VARCHAR or CHAR column
-// declares that type (orm:"at,type:datetime", orm:"code,pk,type:varchar(20)"),
-// so its values are bound as the column's type and compare equal to what is
-// stored. On MySQL and MariaDB that of a BIGINT UNSIGNED column does, so that it
-// takes every number the column holds, that of a BIT(12) column, so that its bytes are
-// compared as the bits they are, and that of a FLOAT column, so that the number read from it
-// compares equal to it, and on MySQL that of a JSON column, so that it is compared with JSON.
+// The tags also hold the column types and the indexes of the table, so that orm.Diff of the
+// model and the table is empty on that database, and orm.AutoMigrate makes columns of these
+// types and these indexes in a new one of the same kind. A field declares its type where
+// LiteORM would make another column for its Go type, and only there (orm:"qty,type:int").
+// The type is one of the database the table is on and ties the model to it: take the types
+// out of a copy of the model that is for another database as well. It also decides how
+// values are bound, so that they compare equal to what the column holds: on SQL Server for
+// the time types and the single-byte text types, on MySQL and MariaDB for BIGINT UNSIGNED,
+// BIT(n), FLOAT and, on MySQL, JSON, on SQLite for DATE. What an orm tag has no room for, a
+// predicate or a type with a comma, is in a gorm tag beside the db tag.
+//
+// An index or a type that no tag can describe has none, and WriteModels names it in the
+// comment of the struct, with the reason: an index over an expression, of another kind or
+// with a collation, for example, or on Postgres one that keeps the NULLs of its column last,
+// as the server does by itself and the index of a model doesn't. orm.Diff lists these
+// indexes as removed.
+//
+// Defaults, NOT NULL, checks, foreign keys and collations are left out, apart from a notnull
+// that an index needs.
 func FromDB(ctx context.Context, sess liteorm.Session, tables ...string) ([]Model, error) {
 	out := make([]Model, 0, len(tables))
 	var modelNames Idents
@@ -378,6 +415,13 @@ func FromDB(ctx context.Context, sess liteorm.Session, tables ...string) ([]Mode
 				m.sqlTypes[c.Name] = t
 			}
 			m.Fields = append(m.Fields, Field{GoName: fieldNames.Unique(GoName(c.Name)), Column: c.Name, GoType: goType})
+		}
+		nullable := map[string]bool{}
+		for _, c := range info {
+			nullable[c.Name] = !c.NotNull
+		}
+		if err := m.describe(ctx, sess, nullable); err != nil {
+			return nil, err
 		}
 		out = append(out, m)
 	}
@@ -446,8 +490,9 @@ func WriteColumns(w io.Writer, pkg string, models ...Model) error {
 // It checks the fields as WriteColumns does, and a field named TableName,
 // which would clash with the method, is an error too (FromDB names such a
 // column TableName2). Each field carries a db tag with its column, and pk for
-// a primary-key column FromDB found; one whose SQL type FromDB declares carries
-// an orm tag, which has the type too.
+// a primary-key column FromDB found; one with a type, an index or another option
+// that FromDB recorded carries an orm tag, or a gorm tag beside the db tag (see FromDB).
+// The comment of the struct names what the tags leave out.
 //
 // A column whose name a db tag can't carry (one with a comma, a backtick or
 // surrounding spaces, or named "-") is an error.
@@ -530,10 +575,18 @@ func localizeTypes(m Model, pkg string) Model {
 }
 
 func emitStruct(b *strings.Builder, m Model) {
-	fmt.Fprintf(b, "// %s maps table %q.\n", m.GoName, m.Table)
-	fmt.Fprintf(b, "type %s struct {\n", m.GoName)
+	fmt.Fprintf(b, "// %s maps table %q.", m.GoName, m.Table)
+	if notes := m.notes(); len(notes) > 0 {
+		b.WriteString(" The tags can't say:\n//   - " + strings.Join(notes, "\n//   - "))
+	}
+	fmt.Fprintf(b, "\ntype %s struct {\n", m.GoName)
 	for _, f := range m.Fields {
-		fmt.Fprintf(b, "\t%s %s `%s`\n", f.GoName, f.GoType, m.tag(f))
+		tag := m.tag(f)
+		literal := "`" + tag + "`"
+		if strings.ContainsAny(tag, "`\r") {
+			literal = strconv.Quote(tag)
+		}
+		fmt.Fprintf(b, "\t%s %s %s\n", f.GoName, f.GoType, literal)
 	}
 	b.WriteString("}\n\n")
 	fmt.Fprintf(b, "func (%s) %s() string { return %q }\n\n", m.GoName, modelTableNameMethod, m.Table)
