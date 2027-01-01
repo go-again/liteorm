@@ -509,10 +509,10 @@ func seedCrowd(ctx context.Context, db *liteorm.DB) (*faultSeed, error) {
 func endSessions(ctx context.Context, tg *target, db *liteorm.DB, r *rand.Rand) (ended int, err error) {
 	list := map[string]string{
 		"postgres": "SELECT pid FROM pg_stat_activity WHERE datname = current_database() AND backend_type = 'client backend' AND pid <> pg_backend_pid()",
-		"mysql":    "SELECT id FROM information_schema.processlist WHERE db = DATABASE() AND id <> CONNECTION_ID()",
+		"mysql":    "SELECT processlist_id FROM performance_schema.threads WHERE processlist_db = DATABASE() AND processlist_id <> CONNECTION_ID()",
+		"mariadb":  "SELECT id FROM information_schema.processlist WHERE db = DATABASE() AND id <> CONNECTION_ID()",
 		"mssql":    "SELECT session_id FROM sys.dm_exec_sessions WHERE database_id = DB_ID() AND is_user_process = 1 AND session_id <> @@SPID",
 	}
-	list["mariadb"] = list["mysql"]
 	kill := map[string]string{"postgres": "SELECT pg_terminate_backend(%d)", "mysql": "KILL %d", "mariadb": "KILL %d", "mssql": "KILL %d"}
 	for ctx.Err() == nil {
 		time.Sleep(time.Duration(2+r.IntN(15)) * time.Millisecond)

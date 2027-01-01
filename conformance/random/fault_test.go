@@ -450,10 +450,10 @@ func (h *faultHunt) usable(ctx context.Context, cut bool) error {
 func (h *faultHunt) settled(ctx context.Context) error {
 	ask := map[string]string{
 		"postgres": "SELECT COUNT(*), COUNT(CASE WHEN state <> 'idle' AND pid <> pg_backend_pid() THEN 1 END) FROM pg_stat_activity WHERE datname = current_database() AND backend_type = 'client backend'",
-		"mysql":    "SELECT COUNT(*), COUNT(t.trx_id) FROM information_schema.processlist p LEFT JOIN information_schema.innodb_trx t ON p.id = t.trx_mysql_thread_id WHERE p.db = DATABASE()",
+		"mysql":    "SELECT COUNT(*), COUNT(t.trx_id) FROM performance_schema.threads p LEFT JOIN information_schema.innodb_trx t ON p.processlist_id = t.trx_mysql_thread_id WHERE p.processlist_db = DATABASE()",
+		"mariadb":  "SELECT COUNT(*), COUNT(t.trx_id) FROM information_schema.processlist p LEFT JOIN information_schema.innodb_trx t ON p.id = t.trx_mysql_thread_id WHERE p.db = DATABASE()",
 		"mssql":    "SELECT COUNT(*), COALESCE(SUM(open_transaction_count), 0) FROM sys.dm_exec_sessions WHERE database_id = DB_ID() AND is_user_process = 1",
 	}
-	ask["mariadb"] = ask["mysql"]
 	var conns, open, pools int
 	for range 2000 {
 		if err := h.own.QueryRow(ctx, ask[h.tg.traits.name]).Scan(&conns, &open); err != nil {

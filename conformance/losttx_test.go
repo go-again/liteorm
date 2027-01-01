@@ -356,7 +356,7 @@ func TestTransactionLostAmongRows(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			for range 20 { // the driver may be too late to notice
+			for i := range 40 { // the driver may be too late to notice
 				err := liteorm.Transaction(ctx, b.db, func(tx *liteorm.Tx) error {
 					short, cancel := context.WithCancel(ctx)
 					defer cancel()
@@ -366,7 +366,13 @@ func TestTransactionLostAmongRows(t *testing.T) {
 							return err
 						}
 						cancel()
-						return errors.Join(short.Err(), rows.Close())
+						if i%2 == 0 {
+							return errors.Join(short.Err(), rows.Close())
+						}
+						for rows.Next() {
+						}
+						_ = rows.Close()
+						return nil // Transaction finds that the context has ended
 					}); !errors.Is(err, context.Canceled) {
 						t.Errorf("the nested transaction: %v", err)
 					}

@@ -555,7 +555,6 @@ type rowsAdapter struct {
 	stmt      *sql.Stmt        // the statement of rows, when exactReads prepared it
 	saves     *savepoint.Stack // the transaction the rows are of, which wants their error
 	ctx       context.Context  // the context of the query, in a transaction
-	read      bool             // Next returned false
 	norm      NormalizeFunc
 	readTime  func(string) func(time.Time) time.Time // Config.ReadTime
 	readText  func(string) func([]byte) string       // Config.ReadText
@@ -575,7 +574,6 @@ func (r *rowsAdapter) Next() bool {
 	if r.stmt != nil {
 		_ = r.closeRows()
 	}
-	r.read = true
 	r.open.Done()
 	return false
 }
@@ -597,8 +595,8 @@ func (r *rowsAdapter) Columns() ([]string, error) {
 
 func (r *rowsAdapter) Close() error {
 	defer r.open.Done()
-	if r.saves != nil && !r.read {
-		r.saves.Failed(r.ctx.Err()) // a driver may close the connection when it ends among rows
+	if r.saves != nil {
+		r.saves.Failed(r.ctx.Err()) // a driver may close the connection for it, also once it has sent the rows
 	}
 	return r.closeRows()
 }
