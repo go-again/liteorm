@@ -297,7 +297,7 @@ func (m *Migrator) Version(ctx context.Context) (version uint64, dirty bool, err
 	if err := m.ensureLedger(ctx); err != nil {
 		return 0, false, err
 	}
-	v, flag, found, err := m.readLedger(ctx, m.sess)
+	v, flag, found, err := m.findLedger(ctx, m.sess)
 	if err != nil || !found {
 		return 0, false, err
 	}
@@ -323,6 +323,49 @@ func (m *Migrator) readLedger(ctx context.Context, sess liteorm.Session) (versio
 		return uint64(v), dirty, true, rows.Err()
 	}
 	return 0, nil, false, rows.Err()
+}
+
+// ledgerTries is how often the ledger row is looked for in a table that should have one. On
+// SQL Server a statement that waited for another runner can pass over the row when that
+// runner has moved it to a lower version, in a ledger table whose primary key is the
+// version, as golang-migrate makes it. Each try waits for one step of the other at most.
+const ledgerTries = 100
+
+// findLedger is readLedger for a table that should have a row: it looks again when it finds
+// none.
+func (m *Migrator) findLedger(ctx context.Context, sess liteorm.Session) (version uint64, dirty any, found bool, err error) {
+	for range ledgerTries {
+		if version, dirty, found, err = m.readLedger(ctx, sess); found || err != nil {
+			break
+		}
+	}
+	return version, dirty, found, err
+}
+
+// lockLedger marks the ledger row dirty in the transaction of a step, which locks it, and
+// returns its version. A ledger that was dirty before is a [DirtyError].
+func (m *Migrator) lockLedger(ctx context.Context, tx *liteorm.Tx) (uint64, error) {
+	for range ledgerTries {
+		marked, err := m.markDirty(ctx, tx)
+		if err != nil {
+			return 0, err
+		}
+		v, flag, found, err := m.findLedger(ctx, tx)
+		if err != nil {
+			return 0, err
+		}
+		if !found {
+			return 0, fmt.Errorf("ledger table %q has no row", m.table)
+		}
+		if marked {
+			return v, nil
+		}
+		if dirty, err := toBool(flag); dirty || err != nil { // a flag that is no boolean isn't clean
+			return 0, &DirtyError{Version: v}
+		}
+		// It is clean: the update passed over the row.
+	}
+	return 0, fmt.Errorf("the row of ledger table %q can't be marked", m.table)
 }
 
 // Up applies every pending migration in version order: each one numbered
@@ -565,21 +608,11 @@ func (m *Migrator) runStep(ctx context.Context, from, to uint64, body string, no
 		// the version its predecessor committed. Reading first instead makes SQLite
 		// try to upgrade a read snapshot to a write lock while another runner holds
 		// it, which fails at once with SQLITE_BUSY rather than waiting.
-		marked, err := m.markDirty(ctx, tx)
+		v, err := m.lockLedger(ctx, tx)
 		if err != nil {
 			return err
-		}
-		v, _, found, err := m.readLedger(ctx, tx)
-		if err != nil {
-			return err
-		}
-		if !found {
-			return fmt.Errorf("ledger table %q has no row", m.table)
 		}
 		seen = v
-		if !marked { // the committed ledger was already dirty
-			return &DirtyError{Version: v}
-		}
 		if v != from {
 			return errSkipStep
 		}
@@ -913,7 +946,7 @@ func (m *Migrator) runDirect(ctx context.Context, from, to uint64, body string) 
 // ago, for a step that another runner has moved it past. A ledger that is dirty is a
 // [DirtyError].
 func (m *Migrator) movedTo(ctx context.Context, sess liteorm.Session, from uint64) (uint64, error) {
-	v, flag, found, err := m.readLedger(ctx, sess)
+	v, flag, found, err := m.findLedger(ctx, sess)
 	if err != nil {
 		return 0, err
 	}
@@ -939,7 +972,7 @@ func canPin(db *liteorm.DB) bool {
 }
 
 // markDirty sets the dirty flag on a clean ledger row and reports whether it
-// did: false means the row was already dirty (or missing).
+// did: false means the row was already dirty, missing, or passed over (see ledgerTries).
 func (m *Migrator) markDirty(ctx context.Context, sess liteorm.Session) (bool, error) {
 	n, err := m.updateLedger(ctx, sess, []sqlgen.SetClause{{Column: ledgerDirty, Arg: true}}, m.ledgerIs(ledgerDirty, false))
 	return n > 0, err

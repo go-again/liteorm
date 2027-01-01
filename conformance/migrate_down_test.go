@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	liteorm "liteorm.org"
+	"liteorm.org/dialect"
 	"liteorm.org/migrate"
 )
 
@@ -164,6 +166,80 @@ func TestDownToRefusesFirst(t *testing.T) {
 				t.Errorf("DownTo with an irreversible step = %d, %v", n, err)
 			}
 			mdWant(t, b.db, 2)
+		})
+	}
+}
+
+// TestRunnersOnKeyedLedger: several runners take turns on a ledger table whose primary key is
+// the version, as golang-migrate makes it, up and down. Each step runs once, nobody takes the
+// ledger for a dirty or an empty one, and who only reads it meanwhile sees the versions in
+// their order.
+func TestRunnersOnKeyedLedger(t *testing.T) {
+	const runners, rounds = 3, 15
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "md.db")
+	var handles [][]liveDB
+	for range runners {
+		handles = append(handles, liveBackendsWith(t, path))
+	}
+	for i, b := range handles[0] {
+		if !b.db.Dialect().Features().Has(dialect.FeatTransactionalDDL) {
+			continue // there the steps don't take turns
+		}
+		t.Run(string(b.id), func(t *testing.T) {
+			drop := func() { dropTables(t, b.db, mdLedger, "md_1", "md_2", "md_3") }
+			t.Cleanup(drop)
+			for range rounds {
+				drop()
+				execAll(t, b.db, "CREATE TABLE "+mdLedger+" (version BIGINT NOT NULL PRIMARY KEY, dirty "+map[bool]string{true: "BIT", false: "BOOLEAN"}[b.id == "mssql"]+" NOT NULL)")
+				for _, down := range []bool{false, true} {
+					counts, errs := make([]int, runners), make([]error, runners)
+					stop := make(chan struct{})
+					var wg, reader sync.WaitGroup
+					reader.Go(func() {
+						for last, first := uint64(0), true; ; first = false {
+							select {
+							case <-stop:
+								return
+							default:
+							}
+							v, dirty, err := mdNew(b.db).Version(ctx)
+							if err != nil || dirty || !first && v != last && (v < last) != down {
+								t.Errorf("down %v: the version is %d, %v, %v after %d", down, v, dirty, err, last)
+								return
+							}
+							last = v
+						}
+					})
+					for n := range runners {
+						wg.Go(func() {
+							m := mdNew(handles[n][i].db)
+							if down {
+								counts[n], errs[n] = m.DownTo(ctx, mdMigs(false), 0)
+							} else {
+								counts[n], errs[n] = m.Up(ctx, mdMigs(false))
+							}
+						})
+					}
+					wg.Wait()
+					close(stop)
+					reader.Wait()
+					total := 0
+					for n, err := range errs {
+						total += counts[n]
+						if err != nil {
+							t.Errorf("down %v, runner %d: %v", down, n, err)
+						}
+					}
+					if total != 3 {
+						t.Errorf("down %v: %d steps, want 3: %v", down, total, counts)
+					}
+					mdWant(t, b.db, map[bool]uint64{true: 0, false: 3}[down])
+					if t.Failed() {
+						return
+					}
+				}
+			}
 		})
 	}
 }
