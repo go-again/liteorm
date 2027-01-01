@@ -243,3 +243,38 @@ func TestRunnersOnKeyedLedger(t *testing.T) {
 		})
 	}
 }
+
+// TestRunnersMakeTheLedger: runners that start together on a database without a ledger make
+// one table with one row, and none of them fails.
+func TestRunnersMakeTheLedger(t *testing.T) {
+	const runners, rounds = 4, 20
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "md.db")
+	var handles [][]liveDB
+	for range runners {
+		handles = append(handles, liveBackendsWith(t, path))
+	}
+	for i, b := range handles[0] {
+		t.Run(string(b.id), func(t *testing.T) {
+			t.Cleanup(func() { dropTables(t, b.db, mdLedger) })
+			for round := range rounds {
+				dropTables(t, b.db, mdLedger)
+				start := make(chan struct{})
+				var wg sync.WaitGroup
+				for n := range runners {
+					wg.Go(func() {
+						<-start
+						if v, dirty, err := mdNew(handles[n][i].db).Version(ctx); v != 0 || dirty || err != nil {
+							t.Errorf("round %d, runner %d: %d, %v, %v", round, n, v, dirty, err)
+						}
+					})
+				}
+				close(start)
+				wg.Wait()
+				if n := countRows(t, b.db, mdLedger); n != 1 {
+					t.Errorf("round %d: the ledger has %d rows", round, n)
+				}
+			}
+		})
+	}
+}

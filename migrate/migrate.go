@@ -1034,9 +1034,17 @@ func (m *Migrator) ensureLedger(ctx context.Context) error {
 		}
 	}
 	db, ok := m.sess.(*liteorm.DB)
-	if ok && m.sess.Dialect().Features().Has(dialect.FeatTransactionalDDL) {
+	if ok && !exists && !m.sess.Dialect().Features().Has(dialect.FeatTransactionalDDL) {
+		// The table can't be rolled back, so it comes first, and the row is in a
+		// transaction that is run again after a deadlock with another runner's.
+		err = m.createLedgerTable(ctx, m.sess)
+		exists = true
+	}
+	switch {
+	case err != nil:
+	case ok:
 		err = liteorm.TransactionRetry(ctx, db, m.retry, func(tx *liteorm.Tx) error { return m.createLedger(ctx, tx, !exists) })
-	} else {
+	default:
 		err = m.createLedger(ctx, m.sess, !exists)
 	}
 	if err == nil {
@@ -1046,6 +1054,20 @@ func (m *Migrator) ensureLedger(ctx context.Context) error {
 	if _, _, found, rerr := m.readLedger(ctx, m.sess); rerr == nil && found {
 		return nil
 	}
+	return err
+}
+
+// createLedgerTable runs the ledger DDL.
+func (m *Migrator) createLedgerTable(ctx context.Context, sess liteorm.Session) error {
+	d := sess.Dialect()
+	versionType := d.ColumnType(&dialect.Field{GoType: "int64"})
+	boolType := d.ColumnType(&dialect.Field{GoType: "bool"})
+	ddl := "CREATE TABLE "
+	if sqlgen.SchemaRules(d).CreateTableIfNotExists {
+		ddl += "IF NOT EXISTS "
+	}
+	ddl += m.qi(m.table) + " (" + ledgerVersion + " " + versionType + " NOT NULL, " + ledgerDirty + " " + boolType + " NOT NULL)"
+	_, err := sess.Exec(ctx, ddl)
 	return err
 }
 
@@ -1065,14 +1087,7 @@ func (m *Migrator) createLedger(ctx context.Context, sess liteorm.Session, creat
 		}
 	}
 	if create {
-		versionType := d.ColumnType(&dialect.Field{GoType: "int64"})
-		boolType := d.ColumnType(&dialect.Field{GoType: "bool"})
-		ddl := "CREATE TABLE "
-		if sqlgen.SchemaRules(d).CreateTableIfNotExists {
-			ddl += "IF NOT EXISTS "
-		}
-		ddl += m.qi(m.table) + " (" + ledgerVersion + " " + versionType + " NOT NULL, " + ledgerDirty + " " + boolType + " NOT NULL)"
-		if _, err := sess.Exec(ctx, ddl); err != nil {
+		if err := m.createLedgerTable(ctx, sess); err != nil {
 			return err
 		}
 	}
