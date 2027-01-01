@@ -76,8 +76,10 @@ type Model struct {
 	indexes []index
 	notNull map[string]bool
 	noAuto  bool
-	// defaults are the defaults of the columns, which the tags leave out, recorded by FromDB.
-	defaults []note
+	// defaults are the defaults of the columns as the option default: has them, and
+	// defaultNotes those that the tags leave out, recorded by FromDB.
+	defaults     map[string]string
+	defaultNotes []note
 	// typeNotes and indexNotes say of what the tags can't declare why, and problem why they
 	// declare none of it, recorded by FromDB.
 	typeNotes, indexNotes []note
@@ -109,6 +111,11 @@ func (m Model) tag(f Field) string {
 	}
 	if m.computed[f.Column] {
 		opts = append(opts, readOnly)
+	}
+	if def, ok := m.defaults[f.Column]; ok {
+		if opts = append(opts, "default:"+def); gorm {
+			opts = append(opts, string(scan.OptOmitZero)+":false") // else an insert stores it for a zero value
+		}
 	}
 	opts = append(opts, m.indexOptions(f, kind)...)
 	switch {
@@ -371,8 +378,10 @@ func typeExpr(t reflect.Type, m *Model) (string, bool) {
 // comment of the struct, with the reason: an index over an expression, of another kind or
 // with a collation, for example. orm.Diff lists these indexes as removed.
 //
-// The comment also names the defaults of the columns, as the database writes them, which isn't
-// always the form a tag takes. Checks, foreign keys and collations are left out altogether.
+// A default that is a plain number, a boolean or a text is in the tag as well
+// (orm:"stock,default:1"). It is for the DDL alone: an insert stores a zero value as it is.
+// The comment names every other default, such as an expression, a time or a text with a comma,
+// as the database writes it. Checks, foreign keys and collations are left out altogether.
 func FromDB(ctx context.Context, sess liteorm.Session, tables ...string) ([]Model, error) {
 	out := make([]Model, 0, len(tables))
 	var modelNames Idents
@@ -581,11 +590,11 @@ func emitStruct(b *strings.Builder, m Model) {
 	if notes := m.notes(); len(notes) > 0 {
 		b.WriteString(" The tags can't say:\n//   - " + strings.Join(notes, "\n//   - "))
 	}
-	if defaults := m.defaultNotes(); len(defaults) > 0 {
+	if defaults := m.otherDefaults(); len(defaults) > 0 {
 		if len(m.notes()) > 0 {
 			b.WriteString("\n//\n//")
 		}
-		b.WriteString(" The tags leave out the defaults of the columns:\n//   - " + strings.Join(defaults, "\n//   - "))
+		b.WriteString(" The tags leave out the defaults of these columns:\n//   - " + strings.Join(defaults, "\n//   - "))
 	}
 	fmt.Fprintf(b, "\ntype %s struct {\n", m.GoName)
 	for _, f := range m.Fields {

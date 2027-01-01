@@ -10,10 +10,10 @@ import (
 )
 
 // TestGeneratedModelKeys: a model that gen.FromDB makes of a table takes an integer key for the
-// database's to number only where it does, and names the defaults of the columns.
+// database's to number only where it does, and has the default of any other one.
 func TestGeneratedModelKeys(t *testing.T) {
 	type table struct {
-		sql, def string // def is what the comment has of the key's default
+		sql, def string // def is what the comment has of the key's default, or the tag with noauto
 		noAuto   bool
 	}
 	tables := map[string][]table{
@@ -23,7 +23,7 @@ func TestGeneratedModelKeys(t *testing.T) {
 		},
 		"postgres": {
 			{sql: "(id BIGSERIAL PRIMARY KEY, n INT)"}, {sql: "(id INT GENERATED ALWAYS AS IDENTITY PRIMARY KEY, n INT)"}, {sql: "(id BIGINT PRIMARY KEY DEFAULT (random() * 1000000)::bigint, n INT)", def: "random()"},
-			{sql: "(id BIGINT PRIMARY KEY, n INT)", noAuto: true}, {sql: "(id BIGINT PRIMARY KEY DEFAULT 0, n INT)", def: "0", noAuto: true}, {sql: "(id BIGINT PRIMARY KEY DEFAULT '-1'::bigint, n INT)", def: "'-1'::", noAuto: true},
+			{sql: "(id BIGINT PRIMARY KEY, n INT)", noAuto: true}, {sql: "(id BIGINT PRIMARY KEY DEFAULT 0, n INT)", def: "0", noAuto: true}, {sql: "(id BIGINT PRIMARY KEY DEFAULT '-1'::bigint, n INT)", def: "-1", noAuto: true},
 		},
 		"mysql": {
 			{sql: "(id BIGINT AUTO_INCREMENT PRIMARY KEY, n INT)"}, {sql: "(id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY, n INT)"},
@@ -31,7 +31,7 @@ func TestGeneratedModelKeys(t *testing.T) {
 		},
 		"mssql": {
 			{sql: "(id BIGINT IDENTITY PRIMARY KEY, n INT)"}, {sql: "(id BIGINT PRIMARY KEY DEFAULT (NEXT VALUE FOR gmk_ids), n INT)", def: "NEXT VALUE FOR"},
-			{sql: "(id BIGINT PRIMARY KEY, n INT)", noAuto: true}, {sql: "(id INT PRIMARY KEY DEFAULT 0, n INT)", def: "((0))", noAuto: true},
+			{sql: "(id BIGINT PRIMARY KEY, n INT)", noAuto: true}, {sql: "(id INT PRIMARY KEY DEFAULT 0, n INT)", def: "0", noAuto: true},
 		},
 	}
 	ctx := context.Background()
@@ -59,11 +59,15 @@ func TestGeneratedModelKeys(t *testing.T) {
 				if err := gen.WriteModels(&src, "models", models...); err != nil {
 					t.Fatal(err)
 				}
-				if got := strings.Contains(src.String(), "id,pk,noauto"); got != tb.noAuto {
-					t.Errorf("%s: noauto %v, want %v:\n%s", tb.sql, got, tb.noAuto, src.String())
+				_, tag, noAuto := strings.Cut(src.String(), "id,pk,noauto")
+				if noAuto != tb.noAuto {
+					t.Errorf("%s: noauto %v, want %v:\n%s", tb.sql, noAuto, tb.noAuto, src.String())
 				}
-				if _, def, _ := strings.Cut(src.String(), "//   - id: "); !strings.HasPrefix(strings.TrimLeft(strings.ToLower(def), "("), strings.TrimLeft(strings.ToLower(tb.def), "(")) || (def == "") != (tb.def == "") {
-					t.Errorf("%s: the comment has no default %q:\n%s", tb.sql, tb.def, src.String())
+				_, tag, _ = strings.Cut(strings.Split(tag, "`")[0], "default:")
+				tag, _, _ = strings.Cut(strings.Trim(tag, `"`), ",")
+				_, def, _ := strings.Cut(src.String(), "//   - id: ")
+				if noAuto && (tag != tb.def || def != "") || !noAuto && ((def == "") != (tb.def == "") || !strings.Contains(strings.Split(def, "\n")[0], tb.def)) {
+					t.Errorf("%s: the model has not the default %q:\n%s", tb.sql, tb.def, src.String())
 				}
 			}
 		})

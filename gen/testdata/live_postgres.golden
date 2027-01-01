@@ -16,7 +16,7 @@ import (
 //   - index lowered: it has an expression in its key: lower(name)\n\x01
 //   - index ux_pair: its name differs from UX_Pair in letter case alone
 //
-// The tags leave out the defaults of the columns:
+// The tags leave out the defaults of these columns:
 //   - due: now()
 type Item struct {
 	ID    int64      `orm:"id,pk,type:serial"`
@@ -25,7 +25,7 @@ type Item struct {
 	At    time.Time  `orm:"at,type:timestamptz(3),notnull,uniqueindex:UX_Pair"`
 	Raw   []byte     `orm:"raw,notnull,index:ix_raw,index:ix_nulls:3"`
 	Mood  string     `db:"mood" gorm:"type:\"Mood\";not null;index:length=3"`
-	Type  string     "db:\"type\" gorm:\"not null;index:ix_pair,priority:1;index:odd\\\\, na`me:x\\\\;y;index:ix_some,priority:2,nullsfirst\""
+	Type  string     "db:\"type\" gorm:\"not null;default:a\\\\;b;omitzero:false;index:ix_pair,priority:1;index:odd\\\\, na`me:x\\\\;y;index:ix_some,priority:2,nullsfirst\""
 	Note  *string    `orm:"note,index:ix_nulls:1:nullslast,index:ix_own:1"`
 	Due   *time.Time `db:"due" gorm:"index:ix_nulls,priority:2,sort:desc,nullsfirst;index:ix_own,priority:2,sort:desc;index:ix_some,priority:1,sort:desc,nullsfirst,where:note IS NULL"`
 }

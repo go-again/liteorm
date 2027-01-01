@@ -17,7 +17,8 @@ import (
 )
 
 // liveColumn is a column of a table in a test: its name, the Go type of its field, the type
-// that the database has for it, " numbered" and " DEFAULT …" after it, and the one that LiteORM
+// that the database has for it, " numbered" and " DEFAULT …" after it (" DEFAULT value …" where the
+// catalog has the value of the constant), and the one that LiteORM
 // gives the field without a tag.
 type liveColumn struct{ name, goType, live, plain string }
 
@@ -26,21 +27,21 @@ type liveColumn struct{ name, goType, live, plain string }
 func liveModel(d dialect.Dialect, columns []liveColumn, live ...livetable.Index) Model {
 	m := Model{GoName: "Item", Table: "items", keys: map[string]bool{columns[0].name: true}}
 	var names Idents
-	info, types := map[string]orm.ColumnInfo{}, map[string]liveType{}
+	info, types, defaults := map[string]orm.ColumnInfo{}, map[string]liveType{}, map[string]liveDefault{}
 	fit := livetable.Fit{Columns: map[string]livetable.Column{}}
 	for i, c := range columns {
 		typ, def, hasDefault := strings.Cut(c.live, " DEFAULT ")
 		typ, generates := strings.CutSuffix(typ, " numbered")
 		column := orm.ColumnInfo{NotNull: !strings.HasPrefix(c.goType, "*")}
-		if hasDefault {
-			column.Default = &def
+		if value, isValue := strings.CutPrefix(def, "value "); hasDefault {
+			defaults[c.name] = liveDefault{value, isValue}
 		}
 		m.Fields = append(m.Fields, Field{GoName: names.Unique(GoName(c.name)), Column: c.name, GoType: c.goType})
 		info[c.name] = column
 		types[c.name] = liveType{d.(describer).SpellType(typ), generates}
 		fit.Columns[c.name] = livetable.Column{Type: c.plain, AutoIncrement: i == 0 && c.goType == "int64" && generates}
 	}
-	m.addColumns(types, info)
+	m.addColumns(d, types, info, defaults)
 	m.addIndexes(d, live, info)
 	m.addTypes(d, types, fit)
 	return m
@@ -74,7 +75,7 @@ func TestLiveModelGolden(t *testing.T) {
 	}{
 		{sqlgen.SQLite, []liveColumn{
 			{"id", "int64", "INTEGER numbered", "INTEGER"}, {"name", "string", "VARCHAR(20) DEFAULT 'a, `b`'", "TEXT"}, {"price", "*float64", "DECIMAL( 10, 2 )", "REAL"}, {"note", "*string", "TEXT", "TEXT"},
-			{"any", "*string", "", "TEXT"}, {"odd", "*string", `my"type`, "TEXT"}, {"generic", "*string", "string", "TEXT"},
+			{"any", "*string", "", "TEXT"}, {"odd", "*string", `my"type DEFAULT 'x'`, "TEXT"}, {"generic", "*string", "string", "TEXT"},
 		}, []livetable.Index{
 			with(liveIndex("sqlite_autoindex_items_1", true, "name", "price"), constraint), liveIndex("ux_items_name", true, "name"),
 			with(liveIndex("sqlite_autoindex_items_2", true, "name"), constraint), with(liveIndex("some", false, "note desc"), where("price > 0 AND note <> 'a;b,c'")),
@@ -82,7 +83,7 @@ func TestLiveModelGolden(t *testing.T) {
 		}},
 		{sqlgen.Postgres, []liveColumn{
 			{"id", "int64", "integer numbered", "BIGSERIAL"}, {"name", "string", "character varying(20)", "TEXT"}, {"price", "*string", "numeric(10,2)", "TEXT"}, {"at", "time.Time", "timestamp(3) with time zone", "TIMESTAMPTZ"},
-			{"raw", "[]byte", "bytea", "BYTEA"}, {"mood", "string", `"Mood"`, "TEXT"}, {"type", "string", "text", "TEXT"}, {"note", "*string", "text DEFAULT NULL", "TEXT"}, {"due", "*time.Time", "timestamp with time zone DEFAULT now()", "TIMESTAMPTZ"},
+			{"raw", "[]byte", "bytea", "BYTEA"}, {"mood", "string", `"Mood"`, "TEXT"}, {"type", "string", "text DEFAULT 'a;b'::text", "TEXT"}, {"note", "*string", "text", "TEXT"}, {"due", "*time.Time", "timestamp with time zone DEFAULT now()", "TIMESTAMPTZ"},
 		}, []livetable.Index{
 			liveIndex("ix_raw", false, "raw"), liveIndex("ix_pair", false, "type", "name desc"), liveIndex("UX_Pair", true, "name", "at"), liveIndex("ux_pair", true, "name"),
 			with(liveIndex("lowered", false, "(lower(name))"), func(ix *livetable.Index) {
@@ -97,12 +98,12 @@ func TestLiveModelGolden(t *testing.T) {
 			}),
 		}},
 		{sqlgen.MySQL, []liveColumn{
-			{"id", "int64", "bigint(20) DEFAULT 0", "BIGINT"}, {"name", "string", "varchar(255)", "VARCHAR(255)"}, {"kind", "*string", "enum('a','it''s, B')", "VARCHAR(255)"}, {"body", "*string", "longtext", "LONGTEXT"}, {"on", "*bool", "tinyint(1)", "TINYINT(1)"}, {"n", "int64", "int(10) unsigned", "BIGINT"},
+			{"id", "int64", "bigint(20) DEFAULT 0", "BIGINT"}, {"name", "string", "varchar(255)", "VARCHAR(255)"}, {"kind", "*string", "enum('a','it''s, B')", "VARCHAR(255)"}, {"body", "*string", "longtext", "LONGTEXT"}, {"on", "*bool", "tinyint(1) DEFAULT value 1", "TINYINT(1)"}, {"n", "int64", "int(10) unsigned", "BIGINT"},
 		}, []livetable.Index{
 			with(liveIndex("keyed, too", false, "id", "n"), func(*livetable.Index) {}), with(liveIndex("ix_body", false, "body", "name desc"), func(ix *livetable.Index) { ix.Prefix[0] = 20 }), liveIndex("a,b", true, "kind"),
 		}},
 		{sqlgen.MSSQL, []liveColumn{
-			{"id", "int64", "int DEFAULT (NEXT VALUE FOR [ids])", "BIGINT"}, {"name", "string", "varchar(20)", "NVARCHAR(255)"}, {"note", "*string", "nvarchar(max)", "NVARCHAR(MAX)"}, {"email", "*string", "nvarchar(255)", "NVARCHAR(255)"}, {"code", "string", "[dbo].[code]", "NVARCHAR(255)"}, {"qty", "*int64", "bigint DEFAULT ((1))", "BIGINT"}, {"version", "[]byte", "timestamp", "VARBINARY(MAX)"},
+			{"id", "int64", "int DEFAULT (NEXT VALUE FOR [ids])", "BIGINT"}, {"name", "string", "varchar(20)", "NVARCHAR(255)"}, {"note", "*string", "nvarchar(max) DEFAULT (N'(none)')", "NVARCHAR(MAX)"}, {"email", "*string", "nvarchar(255)", "NVARCHAR(255)"}, {"code", "string", "[dbo].[code]", "NVARCHAR(255)"}, {"qty", "*int64", "bigint DEFAULT ((1))", "BIGINT"}, {"version", "[]byte", "timestamp", "VARBINARY(MAX)"},
 		}, []livetable.Index{
 			with(liveIndex("live", true, "email", "name"), where("([email] IS NOT NULL)")), with(liveIndex("one", true, "email"), where("([email] IS NOT NULL)")), liveIndex("plain", false, "email"), with(liveIndex("other", true, "qty"), where("([qty] IS NOT NULL)")),
 		}},

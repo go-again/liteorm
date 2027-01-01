@@ -854,6 +854,18 @@ func (d mysqlDialect) columnDefault() string {
 		ELSE ` + col + ` END`
 }
 
+// SQLDefaultsQuery lists the columns of table whose default columnDefault reads as SQL: an
+// expression or, where the server reports SQL, whatever isn't a text. For any other column it
+// is the value of a constant.
+func (d mysqlDialect) SQLDefaultsQuery(table string) string {
+	isSQL := "extra LIKE '%DEFAULT_GENERATED%'"
+	if d.SQLDefaults {
+		isSQL = "column_default NOT REGEXP '^''([^'']|'''')*''$'"
+	}
+	return `SELECT column_name FROM information_schema.columns
+WHERE table_schema = DATABASE() AND table_name = ` + mysqlLit(table) + ` AND ` + isSQL
+}
+
 // CatalogDefaultLossy reports whether dflt, the default columnDefault reads for a
 // column of type typ, may not be all of it: a BINARY or VARBINARY column's
 // constant, in hex, on a server without FullBinaryDefaults.

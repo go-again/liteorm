@@ -13,7 +13,7 @@ import (
 //   - index key, name: a tag on the auto-increment key can't hold its name
 //   - index keyed: a tag on the auto-increment key alone can't hold its predicate: price > 0
 //
-// The tags leave out the defaults of the columns:
+// The tags leave out the defaults of these columns:
 //   - name: 'a, `b`'
 type Item struct {
 	ID      int64    `db:"id,pk"`
@@ -21,7 +21,7 @@ type Item struct {
 	Price   *float64 `db:"price" gorm:"type:decimal( 10, 2 );uniqueIndex:ux_items_name_price"`
 	Note    *string  `db:"note" gorm:"index:some,sort:desc,where:price > 0 AND note <> 'a\\;b\\,c'"`
 	Any     *string  `db:"any"`
-	Odd     *string  `db:"odd"`
+	Odd     *string  `orm:"odd,default:x"`
 	Generic *string  `db:"generic"`
 }
 

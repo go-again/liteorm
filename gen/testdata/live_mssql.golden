@@ -6,16 +6,15 @@ import (
 	"liteorm.org/query"
 )
 
-// Item maps table "items". The tags leave out the defaults of the columns:
+// Item maps table "items". The tags leave out the defaults of these columns:
 //   - id: (NEXT VALUE FOR [ids])
-//   - qty: ((1))
 type Item struct {
 	ID      int64   `orm:"id,pk,type:int"`
 	Name    string  `orm:"name,type:varchar(20),notnull,uniqueindex:live:2"`
-	Note    *string `db:"note"`
+	Note    *string `orm:"note,default:'(none)'"`
 	Email   *string `db:"email" gorm:"uniqueIndex:live,priority:1;uniqueIndex:one,where:([email] IS NOT NULL);index:plain"`
 	Code    string  `orm:"code,type:[dbo].[code],notnull"`
-	Qty     *int64  `orm:"qty,uniqueindex:other"`
+	Qty     *int64  `orm:"qty,default:1,uniqueindex:other"`
 	Version []byte  `orm:"version,type:timestamp,notnull"`
 }
 

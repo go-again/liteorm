@@ -221,6 +221,7 @@ func fillCell(v reflect.Value, name string, opts map[string]string, n int) {
 type generatedModel struct {
 	backend, source string
 	kept            []string // the indexes that its comment names
+	defaults        []string // the columns whose defaults it names
 	model           interface {
 		people
 		save(ctx context.Context, sess liteorm.Session, stamped []string) (rows any, err error)
@@ -396,9 +397,35 @@ var declaredPart = regexp.MustCompile(`^(.*?)(?: notnull=| nullable=| NOT NULL| 
 // a new table of the model has a plain one that can hold a NULL.
 var computedPart = regexp.MustCompile(` GENERATED | generated=[^ ]| hidden=[23]| computed=[^ ]`)
 
+// defaultPart matches the default in the definition of a column, and defaultNoise what the
+// database writes around the constant in it or not, depending on how it was given.
+var (
+	defaultPart  = regexp.MustCompile(` (?:default=(.*) (?:identity|key|computed)=| ?DEFAULT (\('.*'\)|'(?:[^']|'')*'|\S+))`)
+	defaultNoise = regexp.MustCompile(`::[\w "]+(\(\d+(,\d+)?\))?|[()']|\bN'|\b_utf8mb4\b`)
+)
+
+// defaultOf returns the constant that a column has by default, "" for none.
+func defaultOf(def string) string {
+	m := defaultPart.FindStringSubmatch(def)
+	if m == nil {
+		return ""
+	}
+	switch v := strings.ToLower(defaultNoise.ReplaceAllString(m[1]+m[2], "")); v {
+	case "none", "null":
+		return ""
+	case "true", "b1":
+		return "1"
+	case "false", "b0":
+		return "0"
+	default:
+		return v
+	}
+}
+
 // typesAndIndexes returns what a model that gen.FromDB wrote says of the table: the types of
-// its columns and which are NOT NULL, its key and its indexes. SQLite keeps the letter case of a type as written.
-func (c catalog) typesAndIndexes(table string, tr *traits) catalog {
+// its columns, which are NOT NULL and the defaults but for those of the columns in but, its key
+// and its indexes. SQLite keeps the letter case of a type as written.
+func (c catalog) typesAndIndexes(table string, tr *traits, but []string) catalog {
 	out := catalog{table: {}}
 	for p, def := range c[table] {
 		switch {
@@ -406,6 +433,9 @@ func (c catalog) typesAndIndexes(table string, tr *traits) catalog {
 			null := ""
 			if required(def) && !computedPart.MatchString(def) {
 				null = " NOT NULL"
+			}
+			if v := defaultOf(def); v != "" && !computedPart.MatchString(def) && !strings.HasPrefix(v, "nextval") && !slices.Contains(but, strings.TrimPrefix(p, "column ")) {
+				null += " DEFAULT " + v
 			}
 			def = declaredPart.FindStringSubmatch(def)[1] + null
 			if tr.name == "sqlite" {
@@ -421,6 +451,9 @@ func (c catalog) typesAndIndexes(table string, tr *traits) catalog {
 
 // keptIndex matches a line of a model's comment on an index that the tags don't declare.
 var keptIndex = regexp.MustCompile(`(?m)^//   - index (.*?): `)
+
+// keptDefault matches a line, after the one that says so, on a default they leave out.
+var keptDefault = regexp.MustCompile(`(?m)^//   - (.*?): `)
 
 // generatedSources are the schemas for a target: those of TestGrammar, one with every Go
 // type, those of other tools, and some of the generated shapes and worlds.
@@ -445,7 +478,7 @@ func generatedSources(tg, second *target) []genSource {
 // and its table is empty, but for the indexes that the comment of the model names, which are
 // those of a source's kept. Reading
 // every row and saving it changes no value, and a row is found by its values. And a new table
-// of the model has the types and the indexes of the original in the database's catalog.
+// of the model has the types, the simple defaults and the indexes of the original in the database's catalog.
 // The variables are those of TestRandom.
 func TestGeneratedModels(t *testing.T) {
 	if len(generatedModels) > 0 {
@@ -505,9 +538,15 @@ func TestGeneratedModels(t *testing.T) {
 				for _, k := range keptIndex.FindAllStringSubmatch(source([]gen.Model{m}), -1) {
 					kept = append(kept, k[1])
 				}
+				var defaults []string
+				if _, list, ok := strings.Cut(source([]gen.Model{m}), "The tags leave out the defaults of these columns:\n"); ok {
+					for _, k := range keptDefault.FindAllStringSubmatch(list, -1) {
+						defaults = append(defaults, k[1])
+					}
+				}
 				m.GoName = fmt.Sprintf("Generated%03d", len(models))
 				models = append(models, m)
-				fmt.Fprintf(&list, "\t\t{%q, %q, %#v, generatedOf[%s]()},\n", tg.traits.name, src.name, kept, m.GoName)
+				fmt.Fprintf(&list, "\t\t{%q, %q, %#v, %#v, generatedOf[%s]()},\n", tg.traits.name, src.name, kept, defaults, m.GoName)
 			}
 		}
 		_ = wipe(ctx, db, &tg.traits)
@@ -622,7 +661,7 @@ func (src genSource) check(ctx context.Context, t *testing.T, db *liteorm.DB, tr
 				t.Errorf("%s: %v", table, err)
 			}
 		}
-		for _, d := range original.typesAndIndexes(table, tr).difference(look().typesAndIndexes(table, tr)) {
+		for _, d := range original.typesAndIndexes(table, tr, m.defaults).difference(look().typesAndIndexes(table, tr, nil)) {
 			if i := slices.IndexFunc(src.differs, func(s string) bool { return strings.Contains(d, s) }); i >= 0 {
 				unused = slices.DeleteFunc(unused, func(s string) bool { return s == src.differs[i] })
 				continue

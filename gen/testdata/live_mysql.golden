@@ -6,14 +6,13 @@ import (
 	"liteorm.org/query"
 )
 
-// Item maps table "items". The tags leave out the defaults of the columns:
-//   - id: 0
+// Item maps table "items".
 type Item struct {
-	ID   int64   `db:"id,pk" gorm:"autoIncrement:false;index:keyed\\, too"`
+	ID   int64   `db:"id,pk" gorm:"autoIncrement:false;default:0;omitzero:false;index:keyed\\, too"`
 	Name string  `orm:"name,notnull,index:ix_body:2:desc"`
 	Kind *string `db:"kind" gorm:"type:enum('a','it''s, B');uniqueIndex:a\\,b"`
 	Body *string `orm:"body,index:ix_body:1:length=20"`
-	On   *bool   `db:"on"`
+	On   *bool   `orm:"on,default:true"`
 	N    int64   `db:"n" gorm:"type:int unsigned;not null;index:keyed\\, too"`
 }
 

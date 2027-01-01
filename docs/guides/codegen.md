@@ -95,16 +95,25 @@ type Article struct {
 
 Such an index is one over an expression, one of another kind (`GIN`, full-text, clustered), or one with a collation, an operator class or `INCLUDE`. `Diff` lists it among the removed indexes, which [`AutoMigrate` never drops](migrations.md#additive-sync-with-automigrate), and a new database needs a [migration](migrations.md) that creates it. One ordinary kind of index belongs here too: on SQL Server, a unique index on a column that can hold a `NULL` takes only one row with a `NULL`, where that of a model [takes many](indexes-constraints.md#nulls-in-a-unique-index). To have such an index in new databases, add its tag to your copy; `Diff` of the old database then lists it as changed, and nothing happens to it there.
 
-The comment also lists the defaults of the columns, as the database writes them:
+A default that is a plain number, a boolean or a text is in the tag, so that a new database gets it too. The comment names any other one, as the database writes it:
 
 ```go
-// Product maps table "products". The tags leave out the defaults of the columns:
-//   - state: 'draft'::text
-//   - stock: 1
+// Product maps table "products". The tags leave out the defaults of these columns:
+//   - sku: gen_random_uuid()
+//   - added: now()
 type Product struct {
+	ID    int64      `db:"id,pk"`
+	SKU   string     `orm:"sku,type:uuid,notnull"`
+	State string     `orm:"state,notnull,default:draft"`
+	Stock *int64     `orm:"stock,default:1"`
+	Price string     `db:"price" gorm:"type:numeric(10,2);not null;default:0.00;omitzero:false"`
+	Added *time.Time `db:"added"`
+}
 ```
 
-The text is the database's, which isn't always the form a tag takes, so the model has no `default:` for it. Where a new database needs the default, add the tag to your copy. In an `orm` tag `default:1` changes nothing of what `Create` stores, so a `stock` of 0 stays 0; in a `gorm` tag, or with `omitzero`, a zero value [is stored as the default](declaring-models.md#zero-values-and-defaults).
+- The comment has expressions, times and dates, binary values, and a text with a comma, a backslash or a line break. Where a new database needs such a default, add it to your copy: `default:(gen_random_uuid())`.
+- The default in the tag is for the table alone. `Create` stores a `Stock` of 0 as 0, and a nil one as NULL, as without the tag. To have the default for a field that isn't set, [add `omitzero`](declaring-models.md#zero-values-and-defaults) to your copy. In a `gorm` tag that is the rule without it, so there the model has `omitzero:false`.
+- `Diff` doesn't compare defaults, and `AutoMigrate` leaves those of an existing column alone.
 
 The model doesn't say what else the table has: checks, foreign keys, collations, comments and the name of the primary key. Add to your copy what a new database needs.
 

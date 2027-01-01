@@ -66,7 +66,11 @@ func (m *Model) describe(ctx context.Context, sess liteorm.Session, info map[str
 	if err != nil {
 		return err
 	}
-	m.addColumns(types, info)
+	defaults, err := liveDefaults(ctx, sess, m.Table, info)
+	if err != nil {
+		return err
+	}
+	m.addColumns(sess.Dialect(), types, info, defaults)
 	bound := m.sqlTypes
 	if len(types) > 0 {
 		m.sqlTypes = nil
@@ -121,14 +125,14 @@ type note struct{ name, why string }
 // write it: 0, ((0)), '0'::bigint.
 var constantDefault = regexp.MustCompile(`^[('\s]*-?\d+[)'\s]*(::\w+)?\)*$`)
 
-// addColumns records which columns of m are NOT NULL, which have a default, and whether the
-// program numbers the key, which only a column in types tells.
-func (m *Model) addColumns(types map[string]liveType, info map[string]orm.ColumnInfo) {
+// addColumns records which columns of m are NOT NULL, what the tags have of the defaults, and
+// whether the program numbers the key, which only a column in types tells.
+func (m *Model) addColumns(d dialect.Dialect, types map[string]liveType, info map[string]orm.ColumnInfo, defaults map[string]liveDefault) {
 	for _, f := range m.Fields {
 		c := info[f.Column]
 		live, known := types[f.Column]
-		hasDefault := c.Default != nil && !strings.EqualFold(strings.Trim(*c.Default, "() "), "null")
-		if m.autoKey(f) && known && !live.generates && (!hasDefault || constantDefault.MatchString(*c.Default)) {
+		def, hasDefault := defaults[f.Column]
+		if m.autoKey(f) && known && !live.generates && (!hasDefault || constantDefault.MatchString(def.text)) {
 			m.noAuto = true
 		}
 		// The column of a new table is a plain one where this one is computed, and an insert
@@ -139,9 +143,19 @@ func (m *Model) addColumns(types map[string]liveType, info map[string]orm.Column
 			}
 			m.notNull[f.Column] = true
 		}
-		if hasDefault && !live.generates && !m.computed[f.Column] {
-			m.defaults = append(m.defaults, note{f.Column, cmp.Or(*c.Default, "''")})
+		if !hasDefault || live.generates || m.computed[f.Column] {
+			continue
 		}
+		if s, ok := d.(describer); ok && known && !m.autoKey(f) {
+			if value, ok := defaultOption(s, f, live.name, def); ok {
+				if m.defaults == nil {
+					m.defaults = map[string]string{}
+				}
+				m.defaults[f.Column] = value
+				continue
+			}
+		}
+		m.defaultNotes = append(m.defaultNotes, note{f.Column, cmp.Or(def.text, "''")})
 	}
 }
 
@@ -508,10 +522,10 @@ func (m Model) notes() []string {
 	return out
 }
 
-// defaultNotes lists the defaults of m's columns, for the comment of its struct.
-func (m Model) defaultNotes() []string {
+// otherDefaults lists the defaults that the tags of m leave out, for the comment of its struct.
+func (m Model) otherDefaults() []string {
 	var out []string
-	for _, n := range m.defaults {
+	for _, n := range m.defaultNotes {
 		if slices.ContainsFunc(m.Fields, func(f Field) bool { return f.Column == n.name }) {
 			out = append(out, oneLine(n.name+": "+n.why))
 		}
