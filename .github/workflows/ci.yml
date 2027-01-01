@@ -303,3 +303,31 @@ jobs:
         env:
           LITEORM_MYSQL_DSN: root:pw@tcp(localhost:3308)/liteorm?parseTime=true
         run: cd conformance && LITEORM_DIALECT=mysql go test -count=1 -timeout 10m ./ormsuite/
+
+  # The conformance and orm suites on the newest MySQL. The image moves with each
+  # MySQL release, so a failure here can come from MySQL and not from a change in
+  # this repository; the first step logs which version ran.
+  conformance-newest:
+    name: conformance, newest server (MySQL innovation)
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:innovation
+        env:
+          MYSQL_ROOT_PASSWORD: pw
+          MYSQL_DATABASE: liteorm
+        ports: ['3306:3306']
+        options: >-
+          --health-cmd "mysqladmin ping -h localhost -ppw"
+          --health-interval 5s --health-timeout 5s --health-retries 30
+    env:
+      LITEORM_MYSQL_DSN: root:pw@tcp(localhost:3306)/liteorm?parseTime=true
+    steps:
+      - name: server version
+        run: docker exec ${{ job.services.mysql.id }} mysqld --version
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/setup
+      - name: live conformance
+        run: cd conformance && go test -count=1 -timeout 12m ./...
+      - name: orm suite
+        run: cd conformance && LITEORM_DIALECT=mysql go test -count=1 -timeout 10m ./ormsuite/
