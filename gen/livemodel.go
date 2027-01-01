@@ -219,8 +219,12 @@ func (m Model) unsayable(ix index) string {
 		return "a tag can't hold its predicate: " + ix.Where
 	}
 	for _, c := range ix.Columns {
-		if !slices.ContainsFunc(m.Fields, func(f Field) bool { return strings.EqualFold(f.Column, c) }) {
+		i := slices.IndexFunc(m.Fields, func(f Field) bool { return strings.EqualFold(f.Column, c) })
+		if i < 0 {
 			return "the model has no field for its column " + c
+		}
+		if m.autoKey(m.Fields[i]) && !plainIndexName(ix.name) {
+			return "a tag on the auto-increment key can't hold its name"
 		}
 	}
 	if ix.Where != "" && m.whereField(ix) == "" {
@@ -429,10 +433,16 @@ func (m Model) needsGorm(f Field) bool {
 		if !ix.has(f.Column) {
 			return false
 		}
-		_, sort := scan.ParseIndexSort(ix.name)
-		return strings.ContainsAny(ix.name, ",:") || sort || scan.IndexOptionKey(ix.name) == scan.IndexOptIncludeDeleted ||
-			strings.HasPrefix(strings.ToLower(ix.name), string(scan.IndexOptLength)+"=") || ix.Where != "" && m.whereField(ix) == f.Column
+		return !plainIndexName(ix.name) || ix.Where != "" && m.whereField(ix) == f.Column
 	})
+}
+
+// plainIndexName reports whether an orm tag can hold name as that of an index: it has no
+// separator of the tag and doesn't read as an option.
+func plainIndexName(name string) bool {
+	_, sort := scan.ParseIndexSort(name)
+	return !strings.ContainsAny(name, ",:") && !sort && scan.IndexOptionKey(name) != scan.IndexOptIncludeDeleted &&
+		!strings.HasPrefix(strings.ToLower(name), string(scan.IndexOptLength)+"=")
 }
 
 // notes lists what the tags of m leave out, for the comment of its struct.

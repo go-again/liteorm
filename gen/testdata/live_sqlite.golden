@@ -11,6 +11,7 @@ import (
 //   - the type of column any: it has none
 //   - the type of column odd: my"type, which a tag can't say
 //   - the type of column generic: string, which a tag can't say
+//   - index key, name: a tag on the auto-increment key can't hold its name
 //   - index keyed: a tag on the auto-increment key alone can't hold its predicate: price > 0
 type Item struct {
 	ID      int64    `db:"id,pk"`

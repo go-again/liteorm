@@ -68,7 +68,7 @@ func TestLiveModelGolden(t *testing.T) {
 		}, []livetable.Index{
 			with(liveIndex("sqlite_autoindex_items_1", true, "name", "price"), constraint), liveIndex("ux_items_name", true, "name"),
 			with(liveIndex("sqlite_autoindex_items_2", true, "name"), constraint), with(liveIndex("some", false, "note desc"), where("price > 0 AND note <> 'a;b,c'")),
-			with(liveIndex("keyed", false, "id"), where("price > 0")),
+			with(liveIndex("keyed", false, "id"), where("price > 0")), liveIndex("key, name", false, "id", "name"),
 		}},
 		{sqlgen.Postgres, []liveColumn{
 			{"id", "int64", "integer numbered", "BIGSERIAL"}, {"name", "string", "character varying(20)", "TEXT"}, {"price", "*string", "numeric(10,2)", "TEXT"}, {"at", "time.Time", "timestamp(3) with time zone", "TIMESTAMPTZ"},
