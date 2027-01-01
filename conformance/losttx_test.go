@@ -338,3 +338,52 @@ func TestTransactionLostByClosedConnection(t *testing.T) {
 		}
 	}
 }
+
+// TestTransactionLostAmongRows: when the context of a nested transaction ends while a result
+// is open, and the driver closes the connection for it, the error says what ended the
+// transaction.
+func TestTransactionLostAmongRows(t *testing.T) {
+	ctx := context.Background()
+	for _, b := range liveBackends(t) {
+		t.Run(string(b.id), func(t *testing.T) {
+			dropTables(t, b.db, "lost_rows")
+			t.Cleanup(func() { dropTables(t, b.db, "lost_rows") })
+			if err := orm.AutoMigrate[lostRow](ctx, b.db); err != nil {
+				t.Fatal(err)
+			}
+			for i := range 3 {
+				if err := lostAdd(ctx, b.db, fmt.Sprint("row", i)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for range 20 { // the driver may be too late to notice
+				err := liteorm.Transaction(ctx, b.db, func(tx *liteorm.Tx) error {
+					short, cancel := context.WithCancel(ctx)
+					defer cancel()
+					if err := liteorm.Transaction(short, tx, func(sp *liteorm.Tx) error {
+						rows, err := sp.Query(short, "SELECT id FROM lost_rows")
+						if err != nil {
+							return err
+						}
+						cancel()
+						return errors.Join(short.Err(), rows.Close())
+					}); !errors.Is(err, context.Canceled) {
+						t.Errorf("the nested transaction: %v", err)
+					}
+					if _, err := tx.Exec(ctx, "UPDATE lost_rows SET name = 'changed' WHERE name = 'row0'"); err != nil {
+						return err
+					}
+					return errTakenBack
+				})
+				if !errors.Is(err, errTakenBack) && (!errors.Is(err, liteorm.ErrTransactionLost) || !errors.Is(err, context.Canceled)) {
+					t.Fatalf("the transaction: %v, want one that names the end of the context", err)
+				}
+			}
+			if got := lostNames(t, b.db); !slices.Equal(got, []string{"row0", "row1", "row2"}) {
+				t.Errorf("stored %v", got)
+			}
+		})
+	}
+}
+
+var errTakenBack = errors.New("taken back")
