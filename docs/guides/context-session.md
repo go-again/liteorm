@@ -83,7 +83,7 @@ The context you pass is threaded to the underlying driver's `QueryContext` / `Ex
 
 ## Sharing handles between goroutines
 
-- **`*liteorm.DB` is safe for concurrent use.** Open one per database, share it across the program, and let its pool give each statement a connection.
+- **`*liteorm.DB` is safe for concurrent use.** Open one per database, share it across the program, and let its pool give each statement a connection. A repository made on it can be shared as well, and so can a view of it, such as `repo.Where(…)`. The methods of a query builder change the builder, so let one goroutine finish it; any number may then run it.
 - **A `*liteorm.Tx` is for one goroutine at a time**, and so is everything made from it: a repository or builder on it, and a nested transaction. It is one connection, whose statements run in order. To work in parallel, give each goroutine its own transaction. The same goes for the handle `RunPinned` passes to its callback, which is also one connection.
 - **An [`Iter`](query-streaming.md) sequence is ranged on one goroutine.** Hand the rows, not the sequence, to other goroutines.
 - **`Close` is safe to call from any goroutine, more than once.** Call it when the work is done: whether it waits for a transaction or rows still open depends on the backend, see [closing](../reference/backends.md#closing).
@@ -111,7 +111,7 @@ defer cancel()
 rows, err := query.Select[Report](db).All(ctx) // aborts if it overruns 2s
 ```
 
-When the context is canceled or its deadline passes, the in-flight query is canceled and the call returns the context's error (`context.Canceled` or `context.DeadlineExceeded`). The same holds inside a transaction: canceling the context aborts the current statement, and you then `Rollback` and send nothing more, because on SQLite the transaction is [already over](transactions.md#when-the-database-ends-the-transaction). Streaming reads check it between rows: once the context is done, an [`Iter`](query-streaming.md) sequence yields no further row, not even one the driver has already buffered, but the context's error as its last pair, so a canceled request doesn't keep pulling rows and the loop sees why it ended. A sequence whose rows were all read before that ends normally.
+When the context is canceled or its deadline passes, the in-flight query is canceled and the call returns the context's error (`context.Canceled` or `context.DeadlineExceeded`). The same holds inside a transaction: canceling the context aborts the current statement, and you then `Rollback` and send nothing more, because on SQLite the transaction is [already over](transactions.md#when-the-database-ends-the-transaction). A single write outside a transaction can be stored all the same when its context ends while it runs, because the server may have finished it before it heard of the end. Where that matters, put it in a transaction: when `liteorm.Transaction` returns the context's error, nothing is stored. Streaming reads check it between rows: once the context is done, an [`Iter`](query-streaming.md) sequence yields no further row, not even one the driver has already buffered, but the context's error as its last pair, so a canceled request doesn't keep pulling rows and the loop sees why it ended. A sequence whose rows were all read before that ends normally.
 
 Give long-running or user-facing work a bounded context so a slow or abandoned query can't hold a connection indefinitely.
 

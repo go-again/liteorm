@@ -146,7 +146,7 @@ err := db.QueryRow(ctx, "SELECT count(*) FROM users WHERE name = ?", name).Scan(
 
 Always call `Scan`; until then the row holds a connection. It is a method of the two handles, not of the `Session` interface.
 
-`*liteorm.DB` is safe for concurrent use; a `*Tx` is one connection, so use it from one goroutine at a time.
+`*liteorm.DB` is safe for concurrent use, and so is a repository made on it; a `*Tx` is one connection, so use it from one goroutine at a time.
 
 ## Errors are normalized (errors.Is across backends)
 

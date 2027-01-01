@@ -161,3 +161,51 @@ func TestListenerReceiveCanceled(t *testing.T) {
 		t.Errorf("Add after a canceled Receive: %v", err)
 	}
 }
+
+// TestListenerConnectionLost: when the server ends the Listener's connection, Receive
+// returns an error that isn't the one of a Listener the program closed, every later call
+// does too, and Close returns.
+func TestListenerConnectionLost(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	db := openSingleConn(t)
+	for _, during := range []bool{true, false} {
+		l, err := postgres.Listen(ctx, db, "listener_lost")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var pid int
+		if err := db.QueryRow(ctx, "SELECT pid FROM pg_stat_activity WHERE datname = current_database() AND query = 'LISTEN \"listener_lost\"'").Scan(&pid); err != nil {
+			t.Fatal(err)
+		}
+		end := func() error { _, err := db.Exec(ctx, "SELECT pg_terminate_backend($1)", pid); return err }
+		got := make(chan error, 1)
+		if !during {
+			if err := end(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		go func() { _, err := l.Receive(ctx); got <- err }()
+		if during {
+			time.Sleep(50 * time.Millisecond)
+			if err := end(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := <-got; err == nil || ctx.Err() != nil || errors.Is(err, postgres.ErrListenerClosed) {
+			t.Errorf("Receive on a lost connection: %v", err)
+		}
+		if _, err := l.Receive(ctx); err == nil || ctx.Err() != nil || errors.Is(err, postgres.ErrListenerClosed) {
+			t.Errorf("Receive again: %v", err)
+		}
+		if err := l.Add(ctx, "other"); err == nil || ctx.Err() != nil {
+			t.Errorf("Add: %v", err)
+		}
+		if err := l.Close(ctx); err != nil {
+			t.Errorf("Close: %v", err)
+		}
+		if _, err := db.Exec(ctx, "SELECT 1"); err != nil {
+			t.Errorf("the pool: %v", err)
+		}
+	}
+}
