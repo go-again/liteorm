@@ -898,6 +898,9 @@ func (r *worldRun) insert(ctx context.Context, st worldStep, live catalog, rows 
 				case "notable_type":
 					to.SetString("item")
 					continue
+				case "tenant_id": // a part of a key, which several rows share
+					to.SetInt(int64(1 + r.serial[t]%2))
+					continue
 				}
 				_, opts := optionsOf(f.Tag.Get("orm"))
 				n := r.serial[t]

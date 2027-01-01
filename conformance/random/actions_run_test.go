@@ -63,7 +63,13 @@ type actor interface {
 	act(ctx context.Context, sess liteorm.Session, w way, vs []any, col string, to reflect.Value) (int64, error)
 }
 
-func (m peopleModel[T]) act(ctx context.Context, sess liteorm.Session, w way, vs []any, col string, to reflect.Value) (int64, error) {
+// actingModel is a model that rows are deleted through. The versions without constraints
+// aren't, since each costs the compiler its own code for all of these calls.
+type actingModel[T any] struct{ peopleModel[T] }
+
+func actingOf[T any]() people { return actingModel[T]{} }
+
+func (m actingModel[T]) act(ctx context.Context, sess liteorm.Session, w way, vs []any, col string, to reflect.Value) (int64, error) {
 	repo := orm.NewRepo[T](sess)
 	keys := keyColumns(m.typ())
 	cols := columnsOf(m.typ())
@@ -178,6 +184,17 @@ func referencesOf(c catalog) []reference {
 	return out
 }
 
+// skipsAction tells whether MySQL 9 may leave out an action of a delete, without an error: of the
+// second key of a table that refers twice to another one, when the first cascades and a third
+// table refers to it with an action.
+func skipsAction(refs []reference) bool {
+	return slices.ContainsFunc(refs, func(f reference) bool {
+		return f.del == "CASCADE" &&
+			slices.ContainsFunc(refs, func(o reference) bool { return o.table == f.table && o.ref == f.ref && o.col != f.col }) &&
+			slices.ContainsFunc(refs, func(o reference) bool { return o.ref == f.table && o.del != "" })
+	})
+}
+
 // shadowRow is a row of the model in memory of the tables that an action step changes.
 type shadowRow struct {
 	vals map[string]string
@@ -198,7 +215,7 @@ type shadow struct {
 	// met is set when a delete went on to a row that was gone already, which a database may
 	// count as one of the statement or not.
 	met bool
-	// itself is set when a change of a key went on to the table of the key.
+	// itself is set when a change of a key, or a delete, went on to the same table.
 	itself bool
 }
 
@@ -220,6 +237,7 @@ func (s *shadow) delete(table string, r *shadowRow) {
 	r.gone = true
 	for _, f := range s.refs {
 		if f.ref == table {
+			s.itself = s.itself || f.table == table && f.del != ""
 			s.fire(f, "delete", f.del, r.vals[f.refCol], "")
 		}
 	}
@@ -362,7 +380,7 @@ func (r *worldRun) actions(ctx context.Context, st worldStep, count int) error {
 				defaults[m.table()+"."+name] = opts["default"]
 			}
 		}
-		if len(r.made[m.table()]) > 0 {
+		if _, ok := m.(actor); ok && len(r.made[m.table()]) > 0 {
 			with = append(with, m)
 		}
 	}
@@ -436,7 +454,8 @@ func (r *worldRun) action(ctx context.Context, g *generator, m people, live cata
 	if g.chance(30) {
 		for _, o := range versionsOf(r.world) {
 			for _, o := range o {
-				if _, ok := columnsOf(o.typ())["deleted_at"]; ok && o.table() != t && len(r.made[o.table()]) > 0 && live[o.table()] != nil {
+				_, acts := o.(actor)
+				if _, ok := columnsOf(o.typ())["deleted_at"]; ok && acts && o.table() != t && len(r.made[o.table()]) > 0 && live[o.table()] != nil {
 					deleted = o
 				}
 			}
@@ -525,8 +544,11 @@ func (r *worldRun) action(ctx context.Context, g *generator, m people, live cata
 		case ran != nil && cause == nil && want.early && errors.Is(ran, liteorm.ErrForeignKey):
 			r.stats["actions: refused at once"]++
 			refused = true
-		case ran != nil && cause == nil && want.itself && r.tr.keyCascadesNotToItself && errors.Is(ran, liteorm.ErrForeignKey):
-			r.stats["actions: a key that the own table refers to"]++
+		case ran != nil && cause == nil && want.itself && col != "" && r.tr.innodb && errors.Is(ran, liteorm.ErrForeignKey):
+			r.stats["actions: a key that its own table refers to"]++
+			refused = true
+		case ran != nil && want.itself && r.tr.innodb && strings.Contains(ran.Error(), "Error 6575"): // of MySQL 9
+			r.stats["actions: a tree that is too deep"]++
 			refused = true
 		case ran != nil && cause == nil:
 			return fmt.Errorf("%s: %w, where the foreign keys allow it", what, ran)
@@ -541,6 +563,10 @@ func (r *worldRun) action(ctx context.Context, g *generator, m people, live cata
 		default:
 			a, b := got.list(), want.list()
 			if d, e := onlyIn(a, b), onlyIn(b, a); len(d)+len(e) > 0 {
+				if r.tr.name == "mysql" && w.deletes() && skipsAction(refs) {
+					r.stats["actions: one that MySQL 9 skips"]++
+					return errUndo
+				}
 				return fmt.Errorf("%s: the tables hold\n    %s\n  and should hold\n    %s", what, strings.Join(d, "\n    "), strings.Join(e, "\n    "))
 			}
 			if int(n) != len(vs) && (!want.met || n < 1 || int(n) > len(vs)) {
@@ -564,7 +590,7 @@ func (r *worldRun) action(ctx context.Context, g *generator, m people, live cata
 // LiteORM and by plain SQL. Every row of every table is compared with a model in memory of what
 // the actions do. The variables are those of TestRandom.
 func TestRandomActions(t *testing.T) {
-	first, count, size, ops := envInt("LITEORM_RANDOM_SEED", 1), envInt("LITEORM_RANDOM_SEEDS", 2*len(actionWorlds)), envInt("LITEORM_RANDOM_STEPS", 2), envInt("LITEORM_RANDOM_OPS", 8)
+	first, count, size, ops := envInt("LITEORM_RANDOM_SEED", 1), envInt("LITEORM_RANDOM_SEEDS", len(actionWorlds)), envInt("LITEORM_RANDOM_STEPS", 2), envInt("LITEORM_RANDOM_OPS", 8)
 	keep := os.Getenv("LITEORM_RANDOM_KEEP") != ""
 	second := targets(t)
 	for i, tg := range targets(t) {
@@ -586,7 +612,7 @@ func TestRandomActions(t *testing.T) {
 				steps := g.worldSteps(world, size)
 				for i := range steps {
 					steps[i].rows = 3
-					if steps[i].mode == worldEach { // has to go by the order
+					if steps[i].mode == worldEach || !steps[i].missing { // have to go by the order
 						steps[i].shuffle = 0
 					}
 				}

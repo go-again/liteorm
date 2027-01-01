@@ -25,13 +25,14 @@ func (A00V0Owner) TableName() string { return "a_owners" }
 func (A00V0Owner) PreviousTableNames() []string { return []string{"b_owners"} }
 
 type A00V0Item struct {
-	ID          string        `orm:"id,pk,size:40"`
+	ID          uint32        `orm:"id,pk,noauto"`
 	OwnerSlug   *string       `orm:"owner_slug,size:40"`
 	OwnerBySlug *A00V0Owner   `orm:"fk:owner_slug,references:slug"`
-	ParentID    *string       `orm:"parent_id,size:40"`
-	Parent      *A00V0Item    `gorm:"foreignKey:ParentID"`
-	Children    []A00V0Item   `gorm:"foreignKey:ParentID"`
+	ParentID    *uint32       `orm:"parent_id"`
+	Parent      *A00V0Item    `orm:"fk:parent_id"`
+	Children    []A00V0Item   `orm:"fk:parent_id"`
 	Details     []A00V0Detail `orm:"fk:item_id"`
+	Tags        []A00V0Tag    `orm:"m2m:a_links,joinfk:item_id,joinref:tag_code"`
 }
 
 func (A00V0Item) TableName() string { return "a_items" }
@@ -39,8 +40,8 @@ func (A00V0Item) TableName() string { return "a_items" }
 func (A00V0Item) PreviousTableNames() []string { return []string{"b_items"} }
 
 type A00V0Detail struct {
-	ItemID string     `orm:"item_id,size:40,default:v1,pk"`
-	Line   int64      `orm:"line,pk"`
+	ID     int64      `orm:"id,pk,noauto"`
+	ItemID *uint32    `orm:"item_id"`
 	Item   *A00V0Item `orm:"fk:item_id"`
 }
 
@@ -48,13 +49,21 @@ func (A00V0Detail) TableName() string { return "a_details" }
 
 func (A00V0Detail) PreviousTableNames() []string { return []string{"b_details"} }
 
-var _ = addActionWorld(0, "a_links", peopleOf[A00V0Owner](), peopleOf[A00V0Item](), peopleOf[A00V0Detail]())
+type A00V0Tag struct {
+	Code string `orm:"code,pk,size:40"`
+}
+
+func (A00V0Tag) TableName() string { return "a_tags" }
+
+func (A00V0Tag) PreviousTableNames() []string { return []string{"b_tags"} }
+
+var _ = addActionWorld(0, "a_links", peopleOf[A00V0Tag](), peopleOf[A00V0Owner](), peopleOf[A00V0Item](), peopleOf[A00V0Detail]())
 
 type A00V1Owner struct {
 	TenantID  int64       `orm:"tenant_id,pk"`
 	ID        int64       `orm:"id,pk"`
 	Slug      string      `orm:"slug,size:40,notnull,uniqueindex::includedeleted"`
-	SlugItems []A00V1Item `orm:"fk:owner_slug,references:slug,ondelete:set null"`
+	SlugItems []A00V1Item `orm:"fk:owner_slug,references:slug"`
 }
 
 func (A00V1Owner) TableName() string { return "a_owners" }
@@ -62,13 +71,14 @@ func (A00V1Owner) TableName() string { return "a_owners" }
 func (A00V1Owner) PreviousTableNames() []string { return []string{"b_owners"} }
 
 type A00V1Item struct {
-	ID          string        `orm:"id,pk,size:40"`
+	ID          uint32        `orm:"id,pk,noauto"`
 	OwnerSlug   *string       `orm:"owner_slug,size:40"`
-	OwnerBySlug *A00V1Owner   `orm:"fk:owner_slug,references:slug"`
-	ParentID    *string       `orm:"parent_id,size:40"`
-	Parent      *A00V1Item    `gorm:"foreignKey:ParentID"`
-	Children    []A00V1Item   `gorm:"foreignKey:ParentID;constraint:OnDelete:NO ACTION"`
-	Details     []A00V1Detail `orm:"fk:item_id,onupdate:cascade"`
+	OwnerBySlug *A00V1Owner   `orm:"fk:owner_slug,references:slug,onupdate:set null"`
+	ParentID    *uint32       `orm:"parent_id"`
+	Parent      *A00V1Item    `orm:"fk:parent_id,ondelete:no action"`
+	Children    []A00V1Item   `orm:"fk:parent_id"`
+	Details     []A00V1Detail `orm:"fk:item_id"`
+	Tags        []A00V1Tag    `orm:"m2m:a_links,joinfk:item_id,joinref:tag_code,ondelete:cascade"`
 }
 
 func (A00V1Item) TableName() string { return "a_items" }
@@ -76,22 +86,30 @@ func (A00V1Item) TableName() string { return "a_items" }
 func (A00V1Item) PreviousTableNames() []string { return []string{"b_items"} }
 
 type A00V1Detail struct {
-	ItemID string     `orm:"item_id,size:40,default:v1,pk"`
-	Line   int64      `orm:"line,pk"`
-	Item   *A00V1Item `orm:"fk:item_id"`
+	ID     int64      `orm:"id,pk,noauto"`
+	ItemID *uint32    `orm:"item_id"`
+	Item   *A00V1Item `orm:"fk:item_id,ondelete:cascade"`
 }
 
 func (A00V1Detail) TableName() string { return "a_details" }
 
 func (A00V1Detail) PreviousTableNames() []string { return []string{"b_details"} }
 
-var _ = addActionWorld(0, "a_links", peopleOf[A00V1Owner](), peopleOf[A00V1Item](), peopleOf[A00V1Detail]())
+type A00V1Tag struct {
+	Code string `orm:"code,pk,size:40"`
+}
+
+func (A00V1Tag) TableName() string { return "a_tags" }
+
+func (A00V1Tag) PreviousTableNames() []string { return []string{"b_tags"} }
+
+var _ = addActionWorld(0, "a_links", actingOf[A00V1Tag](), actingOf[A00V1Owner](), actingOf[A00V1Item](), actingOf[A00V1Detail]())
 
 type A00V2Owner struct {
 	TenantID  int64       `orm:"tenant_id,pk"`
 	ID        int64       `orm:"id,pk"`
 	Slug      string      `orm:"slug,size:40,notnull,uniqueindex::includedeleted"`
-	SlugItems []A00V2Item `orm:"fk:owner_slug,references:slug,ondelete:set null"`
+	SlugItems []A00V2Item `orm:"fk:owner_slug,references:slug"`
 	Label     *string     `orm:"label,size:60"`
 }
 
@@ -100,13 +118,14 @@ func (A00V2Owner) TableName() string { return "b_owners" }
 func (A00V2Owner) PreviousTableNames() []string { return []string{"a_owners"} }
 
 type A00V2Item struct {
-	ID          string        `orm:"id,pk,size:40"`
+	ID          uint32        `orm:"id,pk,noauto"`
 	OwnerSlug   *string       `orm:"owner_slug,size:40"`
-	OwnerBySlug *A00V2Owner   `orm:"fk:owner_slug,references:slug"`
-	ParentID    *string       `orm:"parent_id,size:40"`
-	Parent      *A00V2Item    `gorm:"foreignKey:ParentID"`
-	Children    []A00V2Item   `gorm:"foreignKey:ParentID;constraint:OnDelete:NO ACTION"`
-	Details     []A00V2Detail `orm:"fk:item_id,onupdate:cascade"`
+	OwnerBySlug *A00V2Owner   `orm:"fk:owner_slug,references:slug,onupdate:set null"`
+	ParentID    *uint32       `orm:"parent_id"`
+	Parent      *A00V2Item    `orm:"fk:parent_id,ondelete:no action"`
+	Children    []A00V2Item   `orm:"fk:parent_id"`
+	Details     []A00V2Detail `orm:"fk:item_id"`
+	Tags        []A00V2Tag    `orm:"m2m:a_links,joinfk:item_id,joinref:tag_code,ondelete:cascade"`
 	Label       *string       `orm:"label,size:60"`
 }
 
@@ -115,9 +134,9 @@ func (A00V2Item) TableName() string { return "b_items" }
 func (A00V2Item) PreviousTableNames() []string { return []string{"a_items"} }
 
 type A00V2Detail struct {
-	ItemID string     `orm:"item_id,size:40,default:v1,pk"`
-	Line   int64      `orm:"line,pk"`
-	Item   *A00V2Item `orm:"fk:item_id"`
+	ID     int64      `orm:"id,pk,noauto"`
+	ItemID *uint32    `orm:"item_id"`
+	Item   *A00V2Item `orm:"fk:item_id,ondelete:cascade"`
 	Label  *string    `orm:"label,size:60"`
 }
 
@@ -125,13 +144,22 @@ func (A00V2Detail) TableName() string { return "b_details" }
 
 func (A00V2Detail) PreviousTableNames() []string { return []string{"a_details"} }
 
-var _ = addActionWorld(0, "a_links", peopleOf[A00V2Owner](), peopleOf[A00V2Item](), peopleOf[A00V2Detail]())
+type A00V2Tag struct {
+	Code  string  `orm:"code,pk,size:40"`
+	Label *string `orm:"label,size:60"`
+}
+
+func (A00V2Tag) TableName() string { return "b_tags" }
+
+func (A00V2Tag) PreviousTableNames() []string { return []string{"a_tags"} }
+
+var _ = addActionWorld(0, "a_links", actingOf[A00V2Tag](), actingOf[A00V2Owner](), actingOf[A00V2Item](), actingOf[A00V2Detail]())
 
 type A01V0Owner struct {
-	TenantID  int64       `orm:"tenant_id,pk"`
 	ID        int64       `orm:"id,pk"`
 	Slug      string      `orm:"slug,size:40,notnull,uniqueindex::includedeleted"`
-	SlugItems []A01V0Item `orm:"fk:owner_slug,references:slug"`
+	DeletedAt *time.Time  `orm:"deleted_at,softdelete"`
+	Items     []A01V0Item `gorm:"foreignKey:OwnerID"`
 }
 
 func (A01V0Owner) TableName() string { return "a_owners" }
@@ -139,11 +167,10 @@ func (A01V0Owner) TableName() string { return "a_owners" }
 func (A01V0Owner) PreviousTableNames() []string { return []string{"b_owners"} }
 
 type A01V0Item struct {
-	ID          uint32        `orm:"id,pk,noauto"`
-	OwnerSlug   *string       `orm:"owner_slug,size:40"`
-	OwnerBySlug *A01V0Owner   `orm:"fk:owner_slug,references:slug"`
-	Details     []A01V0Detail `orm:"fk:item_id"`
-	Tags        []A01V0Tag    `orm:"m2m:a_links,joinfk:item_id,joinref:tag_code"`
+	ID      string        `orm:"id,pk,size:40"`
+	OwnerID *int64        `orm:"owner_id"`
+	Owner   *A01V0Owner   `gorm:"foreignKey:OwnerID"`
+	Details []A01V0Detail `gorm:"foreignKey:ItemID"`
 }
 
 func (A01V0Item) TableName() string { return "a_items" }
@@ -152,29 +179,21 @@ func (A01V0Item) PreviousTableNames() []string { return []string{"b_items"} }
 
 type A01V0Detail struct {
 	ID     int64      `orm:"id,pk,noauto"`
-	ItemID uint32     `orm:"item_id,notnull"`
-	Item   *A01V0Item `orm:"fk:item_id"`
+	ItemID *string    `orm:"item_id,size:40"`
+	Item   *A01V0Item `gorm:"foreignKey:ItemID"`
 }
 
 func (A01V0Detail) TableName() string { return "a_details" }
 
 func (A01V0Detail) PreviousTableNames() []string { return []string{"b_details"} }
 
-type A01V0Tag struct {
-	Code string `orm:"code,pk,size:40"`
-}
-
-func (A01V0Tag) TableName() string { return "a_tags" }
-
-func (A01V0Tag) PreviousTableNames() []string { return []string{"b_tags"} }
-
-var _ = addActionWorld(1, "a_links", peopleOf[A01V0Tag](), peopleOf[A01V0Owner](), peopleOf[A01V0Item](), peopleOf[A01V0Detail]())
+var _ = addActionWorld(1, "a_links", peopleOf[A01V0Owner](), peopleOf[A01V0Item](), peopleOf[A01V0Detail]())
 
 type A01V1Owner struct {
-	TenantID  int64       `orm:"tenant_id,pk"`
 	ID        int64       `orm:"id,pk"`
 	Slug      string      `orm:"slug,size:40,notnull,uniqueindex::includedeleted"`
-	SlugItems []A01V1Item `orm:"fk:owner_slug,references:slug,onupdate:restrict"`
+	DeletedAt *time.Time  `orm:"deleted_at,softdelete"`
+	Items     []A01V1Item `gorm:"foreignKey:OwnerID;constraint:OnUpdate:RESTRICT"`
 }
 
 func (A01V1Owner) TableName() string { return "a_owners" }
@@ -182,11 +201,10 @@ func (A01V1Owner) TableName() string { return "a_owners" }
 func (A01V1Owner) PreviousTableNames() []string { return []string{"b_owners"} }
 
 type A01V1Item struct {
-	ID          uint32        `orm:"id,pk,noauto"`
-	OwnerSlug   *string       `orm:"owner_slug,size:40"`
-	OwnerBySlug *A01V1Owner   `orm:"fk:owner_slug,references:slug,ondelete:no action"`
-	Details     []A01V1Detail `orm:"fk:item_id,onupdate:cascade"`
-	Tags        []A01V1Tag    `orm:"m2m:a_links,joinfk:item_id,joinref:tag_code,ondelete:restrict,onupdate:restrict"`
+	ID      string        `orm:"id,pk,size:40"`
+	OwnerID *int64        `orm:"owner_id"`
+	Owner   *A01V1Owner   `gorm:"foreignKey:OwnerID;constraint:OnDelete:CASCADE"`
+	Details []A01V1Detail `gorm:"foreignKey:ItemID"`
 }
 
 func (A01V1Item) TableName() string { return "a_items" }
@@ -195,29 +213,21 @@ func (A01V1Item) PreviousTableNames() []string { return []string{"b_items"} }
 
 type A01V1Detail struct {
 	ID     int64      `orm:"id,pk,noauto"`
-	ItemID uint32     `orm:"item_id,notnull"`
-	Item   *A01V1Item `orm:"fk:item_id,ondelete:restrict"`
+	ItemID *string    `orm:"item_id,size:40"`
+	Item   *A01V1Item `gorm:"foreignKey:ItemID;constraint:OnDelete:SET NULL"`
 }
 
 func (A01V1Detail) TableName() string { return "a_details" }
 
 func (A01V1Detail) PreviousTableNames() []string { return []string{"b_details"} }
 
-type A01V1Tag struct {
-	Code string `orm:"code,pk,size:40"`
-}
-
-func (A01V1Tag) TableName() string { return "a_tags" }
-
-func (A01V1Tag) PreviousTableNames() []string { return []string{"b_tags"} }
-
-var _ = addActionWorld(1, "a_links", peopleOf[A01V1Tag](), peopleOf[A01V1Owner](), peopleOf[A01V1Item](), peopleOf[A01V1Detail]())
+var _ = addActionWorld(1, "a_links", actingOf[A01V1Owner](), actingOf[A01V1Item](), actingOf[A01V1Detail]())
 
 type A01V2Owner struct {
-	TenantID  int64       `orm:"tenant_id,pk"`
 	ID        int64       `orm:"id,pk"`
 	Slug      string      `orm:"slug,size:40,notnull,uniqueindex::includedeleted"`
-	SlugItems []A01V2Item `orm:"fk:owner_slug,references:slug,onupdate:restrict"`
+	DeletedAt *time.Time  `orm:"deleted_at,softdelete"`
+	Items     []A01V2Item `gorm:"foreignKey:OwnerID;constraint:OnUpdate:RESTRICT"`
 	Label     *string     `orm:"label,size:60"`
 }
 
@@ -226,12 +236,11 @@ func (A01V2Owner) TableName() string { return "b_owners" }
 func (A01V2Owner) PreviousTableNames() []string { return []string{"a_owners"} }
 
 type A01V2Item struct {
-	ID          uint32        `orm:"id,pk,noauto"`
-	OwnerSlug   *string       `orm:"owner_slug,size:40"`
-	OwnerBySlug *A01V2Owner   `orm:"fk:owner_slug,references:slug,ondelete:no action"`
-	Details     []A01V2Detail `orm:"fk:item_id,onupdate:cascade"`
-	Tags        []A01V2Tag    `orm:"m2m:a_links,joinfk:item_id,joinref:tag_code,ondelete:restrict,onupdate:restrict"`
-	Label       *string       `orm:"label,size:60"`
+	ID      string        `orm:"id,pk,size:40"`
+	OwnerID *int64        `orm:"owner_id"`
+	Owner   *A01V2Owner   `gorm:"foreignKey:OwnerID;constraint:OnDelete:CASCADE"`
+	Details []A01V2Detail `gorm:"foreignKey:ItemID"`
+	Label   *string       `orm:"label,size:60"`
 }
 
 func (A01V2Item) TableName() string { return "b_items" }
@@ -240,8 +249,8 @@ func (A01V2Item) PreviousTableNames() []string { return []string{"a_items"} }
 
 type A01V2Detail struct {
 	ID     int64      `orm:"id,pk,noauto"`
-	ItemID uint32     `orm:"item_id,notnull"`
-	Item   *A01V2Item `orm:"fk:item_id,ondelete:restrict"`
+	ItemID *string    `orm:"item_id,size:40"`
+	Item   *A01V2Item `gorm:"foreignKey:ItemID;constraint:OnDelete:SET NULL"`
 	Label  *string    `orm:"label,size:60"`
 }
 
@@ -249,21 +258,13 @@ func (A01V2Detail) TableName() string { return "b_details" }
 
 func (A01V2Detail) PreviousTableNames() []string { return []string{"a_details"} }
 
-type A01V2Tag struct {
-	Code  string  `orm:"code,pk,size:40"`
-	Label *string `orm:"label,size:60"`
-}
-
-func (A01V2Tag) TableName() string { return "b_tags" }
-
-func (A01V2Tag) PreviousTableNames() []string { return []string{"a_tags"} }
-
-var _ = addActionWorld(1, "a_links", peopleOf[A01V2Tag](), peopleOf[A01V2Owner](), peopleOf[A01V2Item](), peopleOf[A01V2Detail]())
+var _ = addActionWorld(1, "a_links", actingOf[A01V2Owner](), actingOf[A01V2Item](), actingOf[A01V2Detail]())
 
 type A02V0Owner struct {
-	ID    int32       `orm:"id,pk"`
-	Slug  string      `orm:"slug,size:40,notnull,uniqueindex::includedeleted"`
-	Items []A02V0Item `gorm:"foreignKey:OwnerID"`
+	TenantID  int64       `orm:"tenant_id,pk"`
+	ID        string      `orm:"id,pk,size:40"`
+	Slug      string      `orm:"slug,size:40,notnull,uniqueindex::includedeleted"`
+	SlugItems []A02V0Item `gorm:"foreignKey:OwnerSlug;references:Slug"`
 }
 
 func (A02V0Owner) TableName() string { return "a_owners" }
@@ -271,14 +272,12 @@ func (A02V0Owner) TableName() string { return "a_owners" }
 func (A02V0Owner) PreviousTableNames() []string { return []string{"b_owners"} }
 
 type A02V0Item struct {
-	ID       int64         `orm:"id,pk"`
-	OwnerID  int32         `orm:"owner_id,notnull,default:1"`
-	Owner    *A02V0Owner   `gorm:"foreignKey:OwnerID"`
-	ParentID *int64        `orm:"parent_id"`
-	Parent   *A02V0Item    `orm:"fk:parent_id"`
-	Children []A02V0Item   `orm:"fk:parent_id"`
-	Details  []A02V0Detail `orm:"fk:item_id"`
-	Tags     []A02V0Tag    `orm:"m2m:a_links,joinfk:item_id,joinref:tag_code"`
+	ID          string        `orm:"id,pk,size:40"`
+	OwnerSlug   *string       `orm:"owner_slug,size:40"`
+	OwnerBySlug *A02V0Owner   `gorm:"foreignKey:OwnerSlug;references:Slug"`
+	DeletedAt   *time.Time    `orm:"deleted_at,softdelete"`
+	Details     []A02V0Detail `orm:"fk:item_id"`
+	Tags        []A02V0Tag    `orm:"m2m:a_links,joinfk:item_id,joinref:tag_code"`
 }
 
 func (A02V0Item) TableName() string { return "a_items" }
@@ -286,7 +285,7 @@ func (A02V0Item) TableName() string { return "a_items" }
 func (A02V0Item) PreviousTableNames() []string { return []string{"b_items"} }
 
 type A02V0Detail struct {
-	ItemID int64      `orm:"item_id,pk"`
+	ItemID string     `orm:"item_id,size:40,pk"`
 	Line   int64      `orm:"line,pk"`
 	Item   *A02V0Item `orm:"fk:item_id"`
 }
@@ -303,21 +302,13 @@ func (A02V0Tag) TableName() string { return "a_tags" }
 
 func (A02V0Tag) PreviousTableNames() []string { return []string{"b_tags"} }
 
-type A02V0Link struct {
-	ItemID  int64  `orm:"item_id,pk"`
-	TagCode string `orm:"tag_code,pk,size:40"`
-}
-
-func (A02V0Link) TableName() string { return "a_links" }
-
-func (A02V0Link) PreviousTableNames() []string { return []string{"b_links"} }
-
-var _ = addActionWorld(2, "a_links", peopleOf[A02V0Tag](), peopleOf[A02V0Owner](), peopleOf[A02V0Item](), peopleOf[A02V0Detail](), peopleOf[A02V0Link]())
+var _ = addActionWorld(2, "a_links", peopleOf[A02V0Tag](), peopleOf[A02V0Owner](), peopleOf[A02V0Item](), peopleOf[A02V0Detail]())
 
 type A02V1Owner struct {
-	ID    int32       `orm:"id,pk"`
-	Slug  string      `orm:"slug,size:40,notnull,uniqueindex::includedeleted"`
-	Items []A02V1Item `gorm:"foreignKey:OwnerID;constraint:OnUpdate:CASCADE,OnDelete:NO ACTION"`
+	TenantID  int64       `orm:"tenant_id,pk"`
+	ID        string      `orm:"id,pk,size:40"`
+	Slug      string      `orm:"slug,size:40,notnull,uniqueindex::includedeleted"`
+	SlugItems []A02V1Item `gorm:"foreignKey:OwnerSlug;references:Slug;constraint:OnUpdate:SET DEFAULT,OnDelete:SET DEFAULT"`
 }
 
 func (A02V1Owner) TableName() string { return "a_owners" }
@@ -325,14 +316,12 @@ func (A02V1Owner) TableName() string { return "a_owners" }
 func (A02V1Owner) PreviousTableNames() []string { return []string{"b_owners"} }
 
 type A02V1Item struct {
-	ID       int64         `orm:"id,pk"`
-	OwnerID  int32         `orm:"owner_id,notnull,default:1"`
-	Owner    *A02V1Owner   `gorm:"foreignKey:OwnerID"`
-	ParentID *int64        `orm:"parent_id"`
-	Parent   *A02V1Item    `orm:"fk:parent_id"`
-	Children []A02V1Item   `orm:"fk:parent_id,onupdate:cascade"`
-	Details  []A02V1Detail `orm:"fk:item_id"`
-	Tags     []A02V1Tag    `orm:"m2m:a_links,joinfk:item_id,joinref:tag_code,ondelete:cascade,onupdate:set default"`
+	ID          string        `orm:"id,pk,size:40"`
+	OwnerSlug   *string       `orm:"owner_slug,size:40"`
+	OwnerBySlug *A02V1Owner   `gorm:"foreignKey:OwnerSlug;references:Slug"`
+	DeletedAt   *time.Time    `orm:"deleted_at,softdelete"`
+	Details     []A02V1Detail `orm:"fk:item_id,ondelete:set default"`
+	Tags        []A02V1Tag    `orm:"m2m:a_links,joinfk:item_id,joinref:tag_code,ondelete:set default,onupdate:set default"`
 }
 
 func (A02V1Item) TableName() string { return "a_items" }
@@ -340,9 +329,9 @@ func (A02V1Item) TableName() string { return "a_items" }
 func (A02V1Item) PreviousTableNames() []string { return []string{"b_items"} }
 
 type A02V1Detail struct {
-	ItemID int64      `orm:"item_id,pk"`
+	ItemID string     `orm:"item_id,size:40,pk"`
 	Line   int64      `orm:"line,pk"`
-	Item   *A02V1Item `orm:"fk:item_id,ondelete:cascade,onupdate:cascade"`
+	Item   *A02V1Item `orm:"fk:item_id"`
 }
 
 func (A02V1Detail) TableName() string { return "a_details" }
@@ -357,22 +346,14 @@ func (A02V1Tag) TableName() string { return "a_tags" }
 
 func (A02V1Tag) PreviousTableNames() []string { return []string{"b_tags"} }
 
-type A02V1Link struct {
-	ItemID  int64  `orm:"item_id,pk"`
-	TagCode string `orm:"tag_code,pk,size:40"`
-}
-
-func (A02V1Link) TableName() string { return "a_links" }
-
-func (A02V1Link) PreviousTableNames() []string { return []string{"b_links"} }
-
-var _ = addActionWorld(2, "a_links", peopleOf[A02V1Tag](), peopleOf[A02V1Owner](), peopleOf[A02V1Item](), peopleOf[A02V1Detail](), peopleOf[A02V1Link]())
+var _ = addActionWorld(2, "a_links", actingOf[A02V1Tag](), actingOf[A02V1Owner](), actingOf[A02V1Item](), actingOf[A02V1Detail]())
 
 type A02V2Owner struct {
-	ID    int32       `orm:"id,pk"`
-	Slug  string      `orm:"slug,size:40,notnull,uniqueindex::includedeleted"`
-	Items []A02V2Item `gorm:"foreignKey:OwnerID;constraint:OnUpdate:CASCADE,OnDelete:NO ACTION"`
-	Label *string     `orm:"label,size:60"`
+	TenantID  int64       `orm:"tenant_id,pk"`
+	ID        string      `orm:"id,pk,size:40"`
+	Slug      string      `orm:"slug,size:40,notnull,uniqueindex::includedeleted"`
+	SlugItems []A02V2Item `gorm:"foreignKey:OwnerSlug;references:Slug;constraint:OnUpdate:SET DEFAULT,OnDelete:SET DEFAULT"`
+	Label     *string     `orm:"label,size:60"`
 }
 
 func (A02V2Owner) TableName() string { return "b_owners" }
@@ -380,15 +361,13 @@ func (A02V2Owner) TableName() string { return "b_owners" }
 func (A02V2Owner) PreviousTableNames() []string { return []string{"a_owners"} }
 
 type A02V2Item struct {
-	ID       int64         `orm:"id,pk"`
-	OwnerID  int32         `orm:"owner_id,notnull,default:1"`
-	Owner    *A02V2Owner   `gorm:"foreignKey:OwnerID"`
-	ParentID *int64        `orm:"parent_id"`
-	Parent   *A02V2Item    `orm:"fk:parent_id"`
-	Children []A02V2Item   `orm:"fk:parent_id,onupdate:cascade"`
-	Details  []A02V2Detail `orm:"fk:item_id"`
-	Tags     []A02V2Tag    `orm:"m2m:a_links,joinfk:item_id,joinref:tag_code,ondelete:cascade,onupdate:set default"`
-	Label    *string       `orm:"label,size:60"`
+	ID          string        `orm:"id,pk,size:40"`
+	OwnerSlug   *string       `orm:"owner_slug,size:40"`
+	OwnerBySlug *A02V2Owner   `gorm:"foreignKey:OwnerSlug;references:Slug"`
+	DeletedAt   *time.Time    `orm:"deleted_at,softdelete"`
+	Details     []A02V2Detail `orm:"fk:item_id,ondelete:set default"`
+	Tags        []A02V2Tag    `orm:"m2m:a_links,joinfk:item_id,joinref:tag_code,ondelete:set default,onupdate:set default"`
+	Label       *string       `orm:"label,size:60"`
 }
 
 func (A02V2Item) TableName() string { return "b_items" }
@@ -396,9 +375,9 @@ func (A02V2Item) TableName() string { return "b_items" }
 func (A02V2Item) PreviousTableNames() []string { return []string{"a_items"} }
 
 type A02V2Detail struct {
-	ItemID int64      `orm:"item_id,pk"`
+	ItemID string     `orm:"item_id,size:40,pk"`
 	Line   int64      `orm:"line,pk"`
-	Item   *A02V2Item `orm:"fk:item_id,ondelete:cascade,onupdate:cascade"`
+	Item   *A02V2Item `orm:"fk:item_id"`
 	Label  *string    `orm:"label,size:60"`
 }
 
@@ -415,22 +394,12 @@ func (A02V2Tag) TableName() string { return "b_tags" }
 
 func (A02V2Tag) PreviousTableNames() []string { return []string{"a_tags"} }
 
-type A02V2Link struct {
-	ItemID  int64   `orm:"item_id,pk"`
-	TagCode string  `orm:"tag_code,pk,size:40"`
-	Label   *string `orm:"label,size:60"`
-}
-
-func (A02V2Link) TableName() string { return "a_links" }
-
-func (A02V2Link) PreviousTableNames() []string { return []string{"b_links"} }
-
-var _ = addActionWorld(2, "a_links", peopleOf[A02V2Tag](), peopleOf[A02V2Owner](), peopleOf[A02V2Item](), peopleOf[A02V2Detail](), peopleOf[A02V2Link]())
+var _ = addActionWorld(2, "a_links", actingOf[A02V2Tag](), actingOf[A02V2Owner](), actingOf[A02V2Item](), actingOf[A02V2Detail]())
 
 type A03V0Owner struct {
-	TenantID  int64       `orm:"tenant_id,pk"`
-	ID        int64       `orm:"id,pk"`
+	ID        int64       `orm:"id,pk,noauto"`
 	Slug      string      `orm:"slug,size:40,notnull,uniqueindex::includedeleted"`
+	Items     []A03V0Item `gorm:"foreignKey:OwnerID"`
 	SlugItems []A03V0Item `gorm:"foreignKey:OwnerSlug;references:Slug"`
 }
 
@@ -440,9 +409,10 @@ func (A03V0Owner) PreviousTableNames() []string { return []string{"b_owners"} }
 
 type A03V0Item struct {
 	ID          string        `orm:"id,pk,size:40"`
+	OwnerID     int64         `orm:"owner_id,notnull"`
+	Owner       *A03V0Owner   `gorm:"foreignKey:OwnerID"`
 	OwnerSlug   *string       `orm:"owner_slug,size:40"`
 	OwnerBySlug *A03V0Owner   `gorm:"foreignKey:OwnerSlug;references:Slug"`
-	DeletedAt   *time.Time    `orm:"deleted_at,softdelete"`
 	Details     []A03V0Detail `orm:"fk:item_id"`
 	Tags        []A03V0Tag    `orm:"m2m:a_links,joinfk:item_id,joinref:tag_code"`
 }
@@ -452,8 +422,8 @@ func (A03V0Item) TableName() string { return "a_items" }
 func (A03V0Item) PreviousTableNames() []string { return []string{"b_items"} }
 
 type A03V0Detail struct {
-	ItemID string     `orm:"item_id,size:40,pk"`
-	Line   int64      `orm:"line,pk"`
+	ID     int64      `orm:"id,pk,noauto"`
+	ItemID *string    `orm:"item_id,size:40"`
 	Item   *A03V0Item `orm:"fk:item_id"`
 }
 
@@ -481,10 +451,10 @@ func (A03V0Link) PreviousTableNames() []string { return []string{"b_links"} }
 var _ = addActionWorld(3, "a_links", peopleOf[A03V0Tag](), peopleOf[A03V0Owner](), peopleOf[A03V0Item](), peopleOf[A03V0Detail](), peopleOf[A03V0Link]())
 
 type A03V1Owner struct {
-	TenantID  int64       `orm:"tenant_id,pk"`
-	ID        int64       `orm:"id,pk"`
+	ID        int64       `orm:"id,pk,noauto"`
 	Slug      string      `orm:"slug,size:40,notnull,uniqueindex::includedeleted"`
-	SlugItems []A03V1Item `gorm:"foreignKey:OwnerSlug;references:Slug"`
+	Items     []A03V1Item `gorm:"foreignKey:OwnerID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE"`
+	SlugItems []A03V1Item `gorm:"foreignKey:OwnerSlug;references:Slug;constraint:OnUpdate:NO ACTION"`
 }
 
 func (A03V1Owner) TableName() string { return "a_owners" }
@@ -493,11 +463,12 @@ func (A03V1Owner) PreviousTableNames() []string { return []string{"b_owners"} }
 
 type A03V1Item struct {
 	ID          string        `orm:"id,pk,size:40"`
+	OwnerID     int64         `orm:"owner_id,notnull"`
+	Owner       *A03V1Owner   `gorm:"foreignKey:OwnerID"`
 	OwnerSlug   *string       `orm:"owner_slug,size:40"`
-	OwnerBySlug *A03V1Owner   `gorm:"foreignKey:OwnerSlug;references:Slug;constraint:OnUpdate:SET NULL"`
-	DeletedAt   *time.Time    `orm:"deleted_at,softdelete"`
+	OwnerBySlug *A03V1Owner   `gorm:"foreignKey:OwnerSlug;references:Slug;constraint:OnDelete:SET NULL"`
 	Details     []A03V1Detail `orm:"fk:item_id"`
-	Tags        []A03V1Tag    `orm:"m2m:a_links,joinfk:item_id,joinref:tag_code,ondelete:cascade"`
+	Tags        []A03V1Tag    `orm:"m2m:a_links,joinfk:item_id,joinref:tag_code,ondelete:cascade,onupdate:cascade"`
 }
 
 func (A03V1Item) TableName() string { return "a_items" }
@@ -505,9 +476,9 @@ func (A03V1Item) TableName() string { return "a_items" }
 func (A03V1Item) PreviousTableNames() []string { return []string{"b_items"} }
 
 type A03V1Detail struct {
-	ItemID string     `orm:"item_id,size:40,pk"`
-	Line   int64      `orm:"line,pk"`
-	Item   *A03V1Item `orm:"fk:item_id,ondelete:cascade"`
+	ID     int64      `orm:"id,pk,noauto"`
+	ItemID *string    `orm:"item_id,size:40"`
+	Item   *A03V1Item `orm:"fk:item_id"`
 }
 
 func (A03V1Detail) TableName() string { return "a_details" }
@@ -531,13 +502,13 @@ func (A03V1Link) TableName() string { return "a_links" }
 
 func (A03V1Link) PreviousTableNames() []string { return []string{"b_links"} }
 
-var _ = addActionWorld(3, "a_links", peopleOf[A03V1Tag](), peopleOf[A03V1Owner](), peopleOf[A03V1Item](), peopleOf[A03V1Detail](), peopleOf[A03V1Link]())
+var _ = addActionWorld(3, "a_links", actingOf[A03V1Tag](), actingOf[A03V1Owner](), actingOf[A03V1Item](), actingOf[A03V1Detail](), actingOf[A03V1Link]())
 
 type A03V2Owner struct {
-	TenantID  int64       `orm:"tenant_id,pk"`
-	ID        int64       `orm:"id,pk"`
+	ID        int64       `orm:"id,pk,noauto"`
 	Slug      string      `orm:"slug,size:40,notnull,uniqueindex::includedeleted"`
-	SlugItems []A03V2Item `gorm:"foreignKey:OwnerSlug;references:Slug"`
+	Items     []A03V2Item `gorm:"foreignKey:OwnerID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE"`
+	SlugItems []A03V2Item `gorm:"foreignKey:OwnerSlug;references:Slug;constraint:OnUpdate:NO ACTION"`
 	Label     *string     `orm:"label,size:60"`
 }
 
@@ -547,11 +518,12 @@ func (A03V2Owner) PreviousTableNames() []string { return []string{"a_owners"} }
 
 type A03V2Item struct {
 	ID          string        `orm:"id,pk,size:40"`
+	OwnerID     int64         `orm:"owner_id,notnull"`
+	Owner       *A03V2Owner   `gorm:"foreignKey:OwnerID"`
 	OwnerSlug   *string       `orm:"owner_slug,size:40"`
-	OwnerBySlug *A03V2Owner   `gorm:"foreignKey:OwnerSlug;references:Slug;constraint:OnUpdate:SET NULL"`
-	DeletedAt   *time.Time    `orm:"deleted_at,softdelete"`
+	OwnerBySlug *A03V2Owner   `gorm:"foreignKey:OwnerSlug;references:Slug;constraint:OnDelete:SET NULL"`
 	Details     []A03V2Detail `orm:"fk:item_id"`
-	Tags        []A03V2Tag    `orm:"m2m:a_links,joinfk:item_id,joinref:tag_code,ondelete:cascade"`
+	Tags        []A03V2Tag    `orm:"m2m:a_links,joinfk:item_id,joinref:tag_code,ondelete:cascade,onupdate:cascade"`
 	Label       *string       `orm:"label,size:60"`
 }
 
@@ -560,9 +532,9 @@ func (A03V2Item) TableName() string { return "b_items" }
 func (A03V2Item) PreviousTableNames() []string { return []string{"a_items"} }
 
 type A03V2Detail struct {
-	ItemID string     `orm:"item_id,size:40,pk"`
-	Line   int64      `orm:"line,pk"`
-	Item   *A03V2Item `orm:"fk:item_id,ondelete:cascade"`
+	ID     int64      `orm:"id,pk,noauto"`
+	ItemID *string    `orm:"item_id,size:40"`
+	Item   *A03V2Item `orm:"fk:item_id"`
 	Label  *string    `orm:"label,size:60"`
 }
 
@@ -589,7 +561,7 @@ func (A03V2Link) TableName() string { return "a_links" }
 
 func (A03V2Link) PreviousTableNames() []string { return []string{"b_links"} }
 
-var _ = addActionWorld(3, "a_links", peopleOf[A03V2Tag](), peopleOf[A03V2Owner](), peopleOf[A03V2Item](), peopleOf[A03V2Detail](), peopleOf[A03V2Link]())
+var _ = addActionWorld(3, "a_links", actingOf[A03V2Tag](), actingOf[A03V2Owner](), actingOf[A03V2Item](), actingOf[A03V2Detail](), actingOf[A03V2Link]())
 
 type A04V0Owner struct {
 	TenantID  int64       `orm:"tenant_id,pk"`
@@ -603,13 +575,14 @@ func (A04V0Owner) TableName() string { return "a_owners" }
 func (A04V0Owner) PreviousTableNames() []string { return []string{"b_owners"} }
 
 type A04V0Item struct {
-	ID          int64         `orm:"id,pk"`
+	ID          string        `orm:"id,pk,size:40"`
 	OwnerSlug   *string       `orm:"owner_slug,size:40"`
 	OwnerBySlug *A04V0Owner   `gorm:"foreignKey:OwnerSlug;references:Slug"`
-	ParentID    *int64        `orm:"parent_id"`
-	Parent      *A04V0Item    `orm:"fk:parent_id"`
-	Children    []A04V0Item   `orm:"fk:parent_id"`
+	ParentID    *string       `orm:"parent_id,size:40"`
+	Parent      *A04V0Item    `gorm:"foreignKey:ParentID"`
+	Children    []A04V0Item   `gorm:"foreignKey:ParentID"`
 	Details     []A04V0Detail `orm:"fk:item_id"`
+	Tags        []A04V0Tag    `gorm:"many2many:a_links;joinForeignKey:ItemID;joinReferences:TagCode"`
 }
 
 func (A04V0Item) TableName() string { return "a_items" }
@@ -618,7 +591,7 @@ func (A04V0Item) PreviousTableNames() []string { return []string{"b_items"} }
 
 type A04V0Detail struct {
 	ID     int64      `orm:"id,pk,noauto"`
-	ItemID *int64     `orm:"item_id,default:1"`
+	ItemID string     `orm:"item_id,size:40,notnull"`
 	Item   *A04V0Item `orm:"fk:item_id"`
 }
 
@@ -626,7 +599,15 @@ func (A04V0Detail) TableName() string { return "a_details" }
 
 func (A04V0Detail) PreviousTableNames() []string { return []string{"b_details"} }
 
-var _ = addActionWorld(4, "a_links", peopleOf[A04V0Owner](), peopleOf[A04V0Item](), peopleOf[A04V0Detail]())
+type A04V0Tag struct {
+	Code string `orm:"code,pk,size:40"`
+}
+
+func (A04V0Tag) TableName() string { return "a_tags" }
+
+func (A04V0Tag) PreviousTableNames() []string { return []string{"b_tags"} }
+
+var _ = addActionWorld(4, "a_links", peopleOf[A04V0Tag](), peopleOf[A04V0Owner](), peopleOf[A04V0Item](), peopleOf[A04V0Detail]())
 
 type A04V1Owner struct {
 	TenantID  int64       `orm:"tenant_id,pk"`
@@ -640,13 +621,14 @@ func (A04V1Owner) TableName() string { return "a_owners" }
 func (A04V1Owner) PreviousTableNames() []string { return []string{"b_owners"} }
 
 type A04V1Item struct {
-	ID          int64         `orm:"id,pk"`
+	ID          string        `orm:"id,pk,size:40"`
 	OwnerSlug   *string       `orm:"owner_slug,size:40"`
-	OwnerBySlug *A04V1Owner   `gorm:"foreignKey:OwnerSlug;references:Slug"`
-	ParentID    *int64        `orm:"parent_id"`
-	Parent      *A04V1Item    `orm:"fk:parent_id,ondelete:no action"`
-	Children    []A04V1Item   `orm:"fk:parent_id"`
-	Details     []A04V1Detail `orm:"fk:item_id,onupdate:cascade"`
+	OwnerBySlug *A04V1Owner   `gorm:"foreignKey:OwnerSlug;references:Slug;constraint:OnUpdate:NO ACTION,OnDelete:CASCADE"`
+	ParentID    *string       `orm:"parent_id,size:40"`
+	Parent      *A04V1Item    `gorm:"foreignKey:ParentID;constraint:OnDelete:RESTRICT"`
+	Children    []A04V1Item   `gorm:"foreignKey:ParentID;constraint:OnUpdate:RESTRICT"`
+	Details     []A04V1Detail `orm:"fk:item_id,onupdate:restrict"`
+	Tags        []A04V1Tag    `gorm:"many2many:a_links;joinForeignKey:ItemID;joinReferences:TagCode;constraint:OnDelete:RESTRICT"`
 }
 
 func (A04V1Item) TableName() string { return "a_items" }
@@ -655,7 +637,7 @@ func (A04V1Item) PreviousTableNames() []string { return []string{"b_items"} }
 
 type A04V1Detail struct {
 	ID     int64      `orm:"id,pk,noauto"`
-	ItemID *int64     `orm:"item_id,default:1"`
+	ItemID string     `orm:"item_id,size:40,notnull"`
 	Item   *A04V1Item `orm:"fk:item_id"`
 }
 
@@ -663,7 +645,15 @@ func (A04V1Detail) TableName() string { return "a_details" }
 
 func (A04V1Detail) PreviousTableNames() []string { return []string{"b_details"} }
 
-var _ = addActionWorld(4, "a_links", peopleOf[A04V1Owner](), peopleOf[A04V1Item](), peopleOf[A04V1Detail]())
+type A04V1Tag struct {
+	Code string `orm:"code,pk,size:40"`
+}
+
+func (A04V1Tag) TableName() string { return "a_tags" }
+
+func (A04V1Tag) PreviousTableNames() []string { return []string{"b_tags"} }
+
+var _ = addActionWorld(4, "a_links", actingOf[A04V1Tag](), actingOf[A04V1Owner](), actingOf[A04V1Item](), actingOf[A04V1Detail]())
 
 type A04V2Owner struct {
 	TenantID  int64       `orm:"tenant_id,pk"`
@@ -678,13 +668,14 @@ func (A04V2Owner) TableName() string { return "b_owners" }
 func (A04V2Owner) PreviousTableNames() []string { return []string{"a_owners"} }
 
 type A04V2Item struct {
-	ID          int64         `orm:"id,pk"`
+	ID          string        `orm:"id,pk,size:40"`
 	OwnerSlug   *string       `orm:"owner_slug,size:40"`
-	OwnerBySlug *A04V2Owner   `gorm:"foreignKey:OwnerSlug;references:Slug"`
-	ParentID    *int64        `orm:"parent_id"`
-	Parent      *A04V2Item    `orm:"fk:parent_id,ondelete:no action"`
-	Children    []A04V2Item   `orm:"fk:parent_id"`
-	Details     []A04V2Detail `orm:"fk:item_id,onupdate:cascade"`
+	OwnerBySlug *A04V2Owner   `gorm:"foreignKey:OwnerSlug;references:Slug;constraint:OnUpdate:NO ACTION,OnDelete:CASCADE"`
+	ParentID    *string       `orm:"parent_id,size:40"`
+	Parent      *A04V2Item    `gorm:"foreignKey:ParentID;constraint:OnDelete:RESTRICT"`
+	Children    []A04V2Item   `gorm:"foreignKey:ParentID;constraint:OnUpdate:RESTRICT"`
+	Details     []A04V2Detail `orm:"fk:item_id,onupdate:restrict"`
+	Tags        []A04V2Tag    `gorm:"many2many:a_links;joinForeignKey:ItemID;joinReferences:TagCode;constraint:OnDelete:RESTRICT"`
 	Label       *string       `orm:"label,size:60"`
 }
 
@@ -694,7 +685,7 @@ func (A04V2Item) PreviousTableNames() []string { return []string{"a_items"} }
 
 type A04V2Detail struct {
 	ID     int64      `orm:"id,pk,noauto"`
-	ItemID *int64     `orm:"item_id,default:1"`
+	ItemID string     `orm:"item_id,size:40,notnull"`
 	Item   *A04V2Item `orm:"fk:item_id"`
 	Label  *string    `orm:"label,size:60"`
 }
@@ -703,12 +694,22 @@ func (A04V2Detail) TableName() string { return "b_details" }
 
 func (A04V2Detail) PreviousTableNames() []string { return []string{"a_details"} }
 
-var _ = addActionWorld(4, "a_links", peopleOf[A04V2Owner](), peopleOf[A04V2Item](), peopleOf[A04V2Detail]())
+type A04V2Tag struct {
+	Code  string  `orm:"code,pk,size:40"`
+	Label *string `orm:"label,size:60"`
+}
+
+func (A04V2Tag) TableName() string { return "b_tags" }
+
+func (A04V2Tag) PreviousTableNames() []string { return []string{"a_tags"} }
+
+var _ = addActionWorld(4, "a_links", actingOf[A04V2Tag](), actingOf[A04V2Owner](), actingOf[A04V2Item](), actingOf[A04V2Detail]())
 
 type A05V0Owner struct {
-	ID    string      `orm:"id,pk,size:40"`
-	Slug  string      `orm:"slug,size:40,notnull,uniqueindex::includedeleted"`
-	Items []A05V0Item `orm:"fk:owner_id"`
+	TenantID  int64       `orm:"tenant_id,pk"`
+	ID        int64       `orm:"id,pk"`
+	Slug      string      `orm:"slug,size:40,notnull,uniqueindex::includedeleted"`
+	SlugItems []A05V0Item `orm:"fk:owner_slug,references:slug"`
 }
 
 func (A05V0Owner) TableName() string { return "a_owners" }
@@ -716,10 +717,14 @@ func (A05V0Owner) TableName() string { return "a_owners" }
 func (A05V0Owner) PreviousTableNames() []string { return []string{"b_owners"} }
 
 type A05V0Item struct {
-	ID      uint32        `orm:"id,pk,noauto"`
-	OwnerID *string       `orm:"owner_id,size:40"`
-	Owner   *A05V0Owner   `orm:"fk:owner_id"`
-	Details []A05V0Detail `gorm:"foreignKey:ItemID"`
+	ID          string        `orm:"id,pk,size:40"`
+	OwnerSlug   *string       `orm:"owner_slug,size:40"`
+	OwnerBySlug *A05V0Owner   `orm:"fk:owner_slug,references:slug"`
+	ParentID    *string       `orm:"parent_id,size:40"`
+	Parent      *A05V0Item    `orm:"fk:parent_id"`
+	Children    []A05V0Item   `orm:"fk:parent_id"`
+	Details     []A05V0Detail `orm:"fk:item_id"`
+	Tags        []A05V0Tag    `orm:"m2m:a_links,joinfk:item_id,joinref:tag_code"`
 }
 
 func (A05V0Item) TableName() string { return "a_items" }
@@ -728,20 +733,38 @@ func (A05V0Item) PreviousTableNames() []string { return []string{"b_items"} }
 
 type A05V0Detail struct {
 	ID     int64      `orm:"id,pk,noauto"`
-	ItemID uint32     `orm:"item_id,notnull"`
-	Item   *A05V0Item `gorm:"foreignKey:ItemID"`
+	ItemID *string    `orm:"item_id,size:40,default:v1"`
+	Item   *A05V0Item `orm:"fk:item_id"`
 }
 
 func (A05V0Detail) TableName() string { return "a_details" }
 
 func (A05V0Detail) PreviousTableNames() []string { return []string{"b_details"} }
 
-var _ = addActionWorld(5, "a_links", peopleOf[A05V0Owner](), peopleOf[A05V0Item](), peopleOf[A05V0Detail]())
+type A05V0Tag struct {
+	Code string `orm:"code,pk,size:40"`
+}
+
+func (A05V0Tag) TableName() string { return "a_tags" }
+
+func (A05V0Tag) PreviousTableNames() []string { return []string{"b_tags"} }
+
+type A05V0Link struct {
+	ItemID  string `orm:"item_id,pk,size:40"`
+	TagCode string `orm:"tag_code,pk,size:40"`
+}
+
+func (A05V0Link) TableName() string { return "a_links" }
+
+func (A05V0Link) PreviousTableNames() []string { return []string{"b_links"} }
+
+var _ = addActionWorld(5, "a_links", peopleOf[A05V0Tag](), peopleOf[A05V0Owner](), peopleOf[A05V0Item](), peopleOf[A05V0Detail](), peopleOf[A05V0Link]())
 
 type A05V1Owner struct {
-	ID    string      `orm:"id,pk,size:40"`
-	Slug  string      `orm:"slug,size:40,notnull,uniqueindex::includedeleted"`
-	Items []A05V1Item `orm:"fk:owner_id,onupdate:no action"`
+	TenantID  int64       `orm:"tenant_id,pk"`
+	ID        int64       `orm:"id,pk"`
+	Slug      string      `orm:"slug,size:40,notnull,uniqueindex::includedeleted"`
+	SlugItems []A05V1Item `orm:"fk:owner_slug,references:slug,ondelete:set default,onupdate:set null"`
 }
 
 func (A05V1Owner) TableName() string { return "a_owners" }
@@ -749,10 +772,14 @@ func (A05V1Owner) TableName() string { return "a_owners" }
 func (A05V1Owner) PreviousTableNames() []string { return []string{"b_owners"} }
 
 type A05V1Item struct {
-	ID      uint32        `orm:"id,pk,noauto"`
-	OwnerID *string       `orm:"owner_id,size:40"`
-	Owner   *A05V1Owner   `orm:"fk:owner_id"`
-	Details []A05V1Detail `gorm:"foreignKey:ItemID"`
+	ID          string        `orm:"id,pk,size:40"`
+	OwnerSlug   *string       `orm:"owner_slug,size:40"`
+	OwnerBySlug *A05V1Owner   `orm:"fk:owner_slug,references:slug"`
+	ParentID    *string       `orm:"parent_id,size:40"`
+	Parent      *A05V1Item    `orm:"fk:parent_id,ondelete:set null"`
+	Children    []A05V1Item   `orm:"fk:parent_id,onupdate:set null"`
+	Details     []A05V1Detail `orm:"fk:item_id,onupdate:set default"`
+	Tags        []A05V1Tag    `orm:"m2m:a_links,joinfk:item_id,joinref:tag_code,ondelete:cascade"`
 }
 
 func (A05V1Item) TableName() string { return "a_items" }
@@ -761,21 +788,39 @@ func (A05V1Item) PreviousTableNames() []string { return []string{"b_items"} }
 
 type A05V1Detail struct {
 	ID     int64      `orm:"id,pk,noauto"`
-	ItemID uint32     `orm:"item_id,notnull"`
-	Item   *A05V1Item `gorm:"foreignKey:ItemID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE"`
+	ItemID *string    `orm:"item_id,size:40,default:v1"`
+	Item   *A05V1Item `orm:"fk:item_id,ondelete:set null"`
 }
 
 func (A05V1Detail) TableName() string { return "a_details" }
 
 func (A05V1Detail) PreviousTableNames() []string { return []string{"b_details"} }
 
-var _ = addActionWorld(5, "a_links", peopleOf[A05V1Owner](), peopleOf[A05V1Item](), peopleOf[A05V1Detail]())
+type A05V1Tag struct {
+	Code string `orm:"code,pk,size:40"`
+}
+
+func (A05V1Tag) TableName() string { return "a_tags" }
+
+func (A05V1Tag) PreviousTableNames() []string { return []string{"b_tags"} }
+
+type A05V1Link struct {
+	ItemID  string `orm:"item_id,pk,size:40"`
+	TagCode string `orm:"tag_code,pk,size:40"`
+}
+
+func (A05V1Link) TableName() string { return "a_links" }
+
+func (A05V1Link) PreviousTableNames() []string { return []string{"b_links"} }
+
+var _ = addActionWorld(5, "a_links", actingOf[A05V1Tag](), actingOf[A05V1Owner](), actingOf[A05V1Item](), actingOf[A05V1Detail](), actingOf[A05V1Link]())
 
 type A05V2Owner struct {
-	ID    string      `orm:"id,pk,size:40"`
-	Slug  string      `orm:"slug,size:40,notnull,uniqueindex::includedeleted"`
-	Items []A05V2Item `orm:"fk:owner_id,onupdate:no action"`
-	Label *string     `orm:"label,size:60"`
+	TenantID  int64       `orm:"tenant_id,pk"`
+	ID        int64       `orm:"id,pk"`
+	Slug      string      `orm:"slug,size:40,notnull,uniqueindex::includedeleted"`
+	SlugItems []A05V2Item `orm:"fk:owner_slug,references:slug,ondelete:set default,onupdate:set null"`
+	Label     *string     `orm:"label,size:60"`
 }
 
 func (A05V2Owner) TableName() string { return "b_owners" }
@@ -783,11 +828,15 @@ func (A05V2Owner) TableName() string { return "b_owners" }
 func (A05V2Owner) PreviousTableNames() []string { return []string{"a_owners"} }
 
 type A05V2Item struct {
-	ID      uint32        `orm:"id,pk,noauto"`
-	OwnerID *string       `orm:"owner_id,size:40"`
-	Owner   *A05V2Owner   `orm:"fk:owner_id"`
-	Details []A05V2Detail `gorm:"foreignKey:ItemID"`
-	Label   *string       `orm:"label,size:60"`
+	ID          string        `orm:"id,pk,size:40"`
+	OwnerSlug   *string       `orm:"owner_slug,size:40"`
+	OwnerBySlug *A05V2Owner   `orm:"fk:owner_slug,references:slug"`
+	ParentID    *string       `orm:"parent_id,size:40"`
+	Parent      *A05V2Item    `orm:"fk:parent_id,ondelete:set null"`
+	Children    []A05V2Item   `orm:"fk:parent_id,onupdate:set null"`
+	Details     []A05V2Detail `orm:"fk:item_id,onupdate:set default"`
+	Tags        []A05V2Tag    `orm:"m2m:a_links,joinfk:item_id,joinref:tag_code,ondelete:cascade"`
+	Label       *string       `orm:"label,size:60"`
 }
 
 func (A05V2Item) TableName() string { return "b_items" }
@@ -796,8 +845,8 @@ func (A05V2Item) PreviousTableNames() []string { return []string{"a_items"} }
 
 type A05V2Detail struct {
 	ID     int64      `orm:"id,pk,noauto"`
-	ItemID uint32     `orm:"item_id,notnull"`
-	Item   *A05V2Item `gorm:"foreignKey:ItemID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE"`
+	ItemID *string    `orm:"item_id,size:40,default:v1"`
+	Item   *A05V2Item `orm:"fk:item_id,ondelete:set null"`
 	Label  *string    `orm:"label,size:60"`
 }
 
@@ -805,12 +854,32 @@ func (A05V2Detail) TableName() string { return "b_details" }
 
 func (A05V2Detail) PreviousTableNames() []string { return []string{"a_details"} }
 
-var _ = addActionWorld(5, "a_links", peopleOf[A05V2Owner](), peopleOf[A05V2Item](), peopleOf[A05V2Detail]())
+type A05V2Tag struct {
+	Code  string  `orm:"code,pk,size:40"`
+	Label *string `orm:"label,size:60"`
+}
+
+func (A05V2Tag) TableName() string { return "b_tags" }
+
+func (A05V2Tag) PreviousTableNames() []string { return []string{"a_tags"} }
+
+type A05V2Link struct {
+	ItemID  string  `orm:"item_id,pk,size:40"`
+	TagCode string  `orm:"tag_code,pk,size:40"`
+	Label   *string `orm:"label,size:60"`
+}
+
+func (A05V2Link) TableName() string { return "a_links" }
+
+func (A05V2Link) PreviousTableNames() []string { return []string{"b_links"} }
+
+var _ = addActionWorld(5, "a_links", actingOf[A05V2Tag](), actingOf[A05V2Owner](), actingOf[A05V2Item](), actingOf[A05V2Detail](), actingOf[A05V2Link]())
 
 type A06V0Owner struct {
-	ID    int64       `orm:"id,pk,noauto"`
-	Slug  string      `orm:"slug,size:40,notnull,uniqueindex::includedeleted"`
-	Items []A06V0Item `gorm:"foreignKey:OwnerID"`
+	TenantID  int64       `orm:"tenant_id,pk"`
+	ID        string      `orm:"id,pk,size:40"`
+	Slug      string      `orm:"slug,size:40,notnull,uniqueindex::includedeleted"`
+	SlugItems []A06V0Item `orm:"fk:owner_slug,references:slug"`
 }
 
 func (A06V0Owner) TableName() string { return "a_owners" }
@@ -818,15 +887,11 @@ func (A06V0Owner) TableName() string { return "a_owners" }
 func (A06V0Owner) PreviousTableNames() []string { return []string{"b_owners"} }
 
 type A06V0Item struct {
-	ID        string        `orm:"id,pk,size:40"`
-	OwnerID   int64         `orm:"owner_id,notnull"`
-	Owner     *A06V0Owner   `gorm:"foreignKey:OwnerID"`
-	ParentID  *string       `orm:"parent_id,size:40"`
-	Parent    *A06V0Item    `gorm:"foreignKey:ParentID"`
-	Children  []A06V0Item   `gorm:"foreignKey:ParentID"`
-	DeletedAt *time.Time    `orm:"deleted_at,softdelete"`
-	Details   []A06V0Detail `orm:"fk:item_id"`
-	Tags      []A06V0Tag    `orm:"m2m:a_links,joinfk:item_id,joinref:tag_code"`
+	ID          int64         `orm:"id,pk,noauto"`
+	OwnerSlug   string        `orm:"owner_slug,size:40,notnull,default:v1"`
+	OwnerBySlug *A06V0Owner   `orm:"fk:owner_slug,references:slug"`
+	Details     []A06V0Detail `gorm:"foreignKey:ItemID"`
+	Tags        []A06V0Tag    `orm:"m2m:a_links,joinfk:item_id,joinref:tag_code"`
 }
 
 func (A06V0Item) TableName() string { return "a_items" }
@@ -835,8 +900,8 @@ func (A06V0Item) PreviousTableNames() []string { return []string{"b_items"} }
 
 type A06V0Detail struct {
 	ID     int64      `orm:"id,pk,noauto"`
-	ItemID *string    `orm:"item_id,size:40,default:v1"`
-	Item   *A06V0Item `orm:"fk:item_id"`
+	ItemID *int64     `orm:"item_id,default:1"`
+	Item   *A06V0Item `gorm:"foreignKey:ItemID"`
 }
 
 func (A06V0Detail) TableName() string { return "a_details" }
@@ -851,12 +916,22 @@ func (A06V0Tag) TableName() string { return "a_tags" }
 
 func (A06V0Tag) PreviousTableNames() []string { return []string{"b_tags"} }
 
-var _ = addActionWorld(6, "a_links", peopleOf[A06V0Tag](), peopleOf[A06V0Owner](), peopleOf[A06V0Item](), peopleOf[A06V0Detail]())
+type A06V0Link struct {
+	ItemID  int64  `orm:"item_id,pk"`
+	TagCode string `orm:"tag_code,pk,size:40"`
+}
+
+func (A06V0Link) TableName() string { return "a_links" }
+
+func (A06V0Link) PreviousTableNames() []string { return []string{"b_links"} }
+
+var _ = addActionWorld(6, "a_links", peopleOf[A06V0Tag](), peopleOf[A06V0Owner](), peopleOf[A06V0Item](), peopleOf[A06V0Detail](), peopleOf[A06V0Link]())
 
 type A06V1Owner struct {
-	ID    int64       `orm:"id,pk,noauto"`
-	Slug  string      `orm:"slug,size:40,notnull,uniqueindex::includedeleted"`
-	Items []A06V1Item `gorm:"foreignKey:OwnerID"`
+	TenantID  int64       `orm:"tenant_id,pk"`
+	ID        string      `orm:"id,pk,size:40"`
+	Slug      string      `orm:"slug,size:40,notnull,uniqueindex::includedeleted"`
+	SlugItems []A06V1Item `orm:"fk:owner_slug,references:slug"`
 }
 
 func (A06V1Owner) TableName() string { return "a_owners" }
@@ -864,15 +939,11 @@ func (A06V1Owner) TableName() string { return "a_owners" }
 func (A06V1Owner) PreviousTableNames() []string { return []string{"b_owners"} }
 
 type A06V1Item struct {
-	ID        string        `orm:"id,pk,size:40"`
-	OwnerID   int64         `orm:"owner_id,notnull"`
-	Owner     *A06V1Owner   `gorm:"foreignKey:OwnerID;constraint:OnDelete:CASCADE"`
-	ParentID  *string       `orm:"parent_id,size:40"`
-	Parent    *A06V1Item    `gorm:"foreignKey:ParentID;constraint:OnDelete:NO ACTION"`
-	Children  []A06V1Item   `gorm:"foreignKey:ParentID"`
-	DeletedAt *time.Time    `orm:"deleted_at,softdelete"`
-	Details   []A06V1Detail `orm:"fk:item_id,onupdate:no action"`
-	Tags      []A06V1Tag    `orm:"m2m:a_links,joinfk:item_id,joinref:tag_code,ondelete:no action,onupdate:no action"`
+	ID          int64         `orm:"id,pk,noauto"`
+	OwnerSlug   string        `orm:"owner_slug,size:40,notnull,default:v1"`
+	OwnerBySlug *A06V1Owner   `orm:"fk:owner_slug,references:slug,ondelete:cascade"`
+	Details     []A06V1Detail `gorm:"foreignKey:ItemID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE"`
+	Tags        []A06V1Tag    `orm:"m2m:a_links,joinfk:item_id,joinref:tag_code,ondelete:no action"`
 }
 
 func (A06V1Item) TableName() string { return "a_items" }
@@ -881,8 +952,8 @@ func (A06V1Item) PreviousTableNames() []string { return []string{"b_items"} }
 
 type A06V1Detail struct {
 	ID     int64      `orm:"id,pk,noauto"`
-	ItemID *string    `orm:"item_id,size:40,default:v1"`
-	Item   *A06V1Item `orm:"fk:item_id,ondelete:cascade"`
+	ItemID *int64     `orm:"item_id,default:1"`
+	Item   *A06V1Item `gorm:"foreignKey:ItemID"`
 }
 
 func (A06V1Detail) TableName() string { return "a_details" }
@@ -897,13 +968,23 @@ func (A06V1Tag) TableName() string { return "a_tags" }
 
 func (A06V1Tag) PreviousTableNames() []string { return []string{"b_tags"} }
 
-var _ = addActionWorld(6, "a_links", peopleOf[A06V1Tag](), peopleOf[A06V1Owner](), peopleOf[A06V1Item](), peopleOf[A06V1Detail]())
+type A06V1Link struct {
+	ItemID  int64  `orm:"item_id,pk"`
+	TagCode string `orm:"tag_code,pk,size:40"`
+}
+
+func (A06V1Link) TableName() string { return "a_links" }
+
+func (A06V1Link) PreviousTableNames() []string { return []string{"b_links"} }
+
+var _ = addActionWorld(6, "a_links", actingOf[A06V1Tag](), actingOf[A06V1Owner](), actingOf[A06V1Item](), actingOf[A06V1Detail](), actingOf[A06V1Link]())
 
 type A06V2Owner struct {
-	ID    int64       `orm:"id,pk,noauto"`
-	Slug  string      `orm:"slug,size:40,notnull,uniqueindex::includedeleted"`
-	Items []A06V2Item `gorm:"foreignKey:OwnerID"`
-	Label *string     `orm:"label,size:60"`
+	TenantID  int64       `orm:"tenant_id,pk"`
+	ID        string      `orm:"id,pk,size:40"`
+	Slug      string      `orm:"slug,size:40,notnull,uniqueindex::includedeleted"`
+	SlugItems []A06V2Item `orm:"fk:owner_slug,references:slug"`
+	Label     *string     `orm:"label,size:60"`
 }
 
 func (A06V2Owner) TableName() string { return "b_owners" }
@@ -911,16 +992,12 @@ func (A06V2Owner) TableName() string { return "b_owners" }
 func (A06V2Owner) PreviousTableNames() []string { return []string{"a_owners"} }
 
 type A06V2Item struct {
-	ID        string        `orm:"id,pk,size:40"`
-	OwnerID   int64         `orm:"owner_id,notnull"`
-	Owner     *A06V2Owner   `gorm:"foreignKey:OwnerID;constraint:OnDelete:CASCADE"`
-	ParentID  *string       `orm:"parent_id,size:40"`
-	Parent    *A06V2Item    `gorm:"foreignKey:ParentID;constraint:OnDelete:NO ACTION"`
-	Children  []A06V2Item   `gorm:"foreignKey:ParentID"`
-	DeletedAt *time.Time    `orm:"deleted_at,softdelete"`
-	Details   []A06V2Detail `orm:"fk:item_id,onupdate:no action"`
-	Tags      []A06V2Tag    `orm:"m2m:a_links,joinfk:item_id,joinref:tag_code,ondelete:no action,onupdate:no action"`
-	Label     *string       `orm:"label,size:60"`
+	ID          int64         `orm:"id,pk,noauto"`
+	OwnerSlug   string        `orm:"owner_slug,size:40,notnull,default:v1"`
+	OwnerBySlug *A06V2Owner   `orm:"fk:owner_slug,references:slug,ondelete:cascade"`
+	Details     []A06V2Detail `gorm:"foreignKey:ItemID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE"`
+	Tags        []A06V2Tag    `orm:"m2m:a_links,joinfk:item_id,joinref:tag_code,ondelete:no action"`
+	Label       *string       `orm:"label,size:60"`
 }
 
 func (A06V2Item) TableName() string { return "b_items" }
@@ -929,8 +1006,8 @@ func (A06V2Item) PreviousTableNames() []string { return []string{"a_items"} }
 
 type A06V2Detail struct {
 	ID     int64      `orm:"id,pk,noauto"`
-	ItemID *string    `orm:"item_id,size:40,default:v1"`
-	Item   *A06V2Item `orm:"fk:item_id,ondelete:cascade"`
+	ItemID *int64     `orm:"item_id,default:1"`
+	Item   *A06V2Item `gorm:"foreignKey:ItemID"`
 	Label  *string    `orm:"label,size:60"`
 }
 
@@ -947,10 +1024,20 @@ func (A06V2Tag) TableName() string { return "b_tags" }
 
 func (A06V2Tag) PreviousTableNames() []string { return []string{"a_tags"} }
 
-var _ = addActionWorld(6, "a_links", peopleOf[A06V2Tag](), peopleOf[A06V2Owner](), peopleOf[A06V2Item](), peopleOf[A06V2Detail]())
+type A06V2Link struct {
+	ItemID  int64   `orm:"item_id,pk"`
+	TagCode string  `orm:"tag_code,pk,size:40"`
+	Label   *string `orm:"label,size:60"`
+}
+
+func (A06V2Link) TableName() string { return "a_links" }
+
+func (A06V2Link) PreviousTableNames() []string { return []string{"b_links"} }
+
+var _ = addActionWorld(6, "a_links", actingOf[A06V2Tag](), actingOf[A06V2Owner](), actingOf[A06V2Item](), actingOf[A06V2Detail](), actingOf[A06V2Link]())
 
 type A07V0Owner struct {
-	ID    int32       `orm:"id,pk,noauto"`
+	ID    int64       `orm:"id,pk,noauto"`
 	Slug  string      `orm:"slug,size:40,notnull,uniqueindex::includedeleted"`
 	Items []A07V0Item `gorm:"foreignKey:OwnerID"`
 }
@@ -960,11 +1047,15 @@ func (A07V0Owner) TableName() string { return "a_owners" }
 func (A07V0Owner) PreviousTableNames() []string { return []string{"b_owners"} }
 
 type A07V0Item struct {
-	ID      uint32        `orm:"id,pk,noauto"`
-	OwnerID *int32        `orm:"owner_id"`
-	Owner   *A07V0Owner   `gorm:"foreignKey:OwnerID"`
-	Details []A07V0Detail `orm:"fk:item_id"`
-	Tags    []A07V0Tag    `orm:"m2m:a_links,joinfk:item_id,joinref:tag_code"`
+	ID        uint32        `orm:"id,pk,noauto"`
+	OwnerID   *int64        `orm:"owner_id"`
+	Owner     *A07V0Owner   `gorm:"foreignKey:OwnerID"`
+	ParentID  *uint32       `orm:"parent_id"`
+	Parent    *A07V0Item    `orm:"fk:parent_id"`
+	Children  []A07V0Item   `orm:"fk:parent_id"`
+	DeletedAt *time.Time    `orm:"deleted_at,softdelete"`
+	Details   []A07V0Detail `orm:"fk:item_id"`
+	Tags      []A07V0Tag    `orm:"m2m:a_links,joinfk:item_id,joinref:tag_code"`
 }
 
 func (A07V0Item) TableName() string { return "a_items" }
@@ -973,7 +1064,7 @@ func (A07V0Item) PreviousTableNames() []string { return []string{"b_items"} }
 
 type A07V0Detail struct {
 	ID     int64      `orm:"id,pk,noauto"`
-	ItemID *uint32    `orm:"item_id"`
+	ItemID uint32     `orm:"item_id,notnull"`
 	Item   *A07V0Item `orm:"fk:item_id"`
 }
 
@@ -989,19 +1080,10 @@ func (A07V0Tag) TableName() string { return "a_tags" }
 
 func (A07V0Tag) PreviousTableNames() []string { return []string{"b_tags"} }
 
-type A07V0Link struct {
-	ItemID  uint32 `orm:"item_id,pk"`
-	TagCode string `orm:"tag_code,pk,size:40"`
-}
-
-func (A07V0Link) TableName() string { return "a_links" }
-
-func (A07V0Link) PreviousTableNames() []string { return []string{"b_links"} }
-
-var _ = addActionWorld(7, "a_links", peopleOf[A07V0Tag](), peopleOf[A07V0Owner](), peopleOf[A07V0Item](), peopleOf[A07V0Detail](), peopleOf[A07V0Link]())
+var _ = addActionWorld(7, "a_links", peopleOf[A07V0Tag](), peopleOf[A07V0Owner](), peopleOf[A07V0Item](), peopleOf[A07V0Detail]())
 
 type A07V1Owner struct {
-	ID    int32       `orm:"id,pk,noauto"`
+	ID    int64       `orm:"id,pk,noauto"`
 	Slug  string      `orm:"slug,size:40,notnull,uniqueindex::includedeleted"`
 	Items []A07V1Item `gorm:"foreignKey:OwnerID"`
 }
@@ -1011,11 +1093,15 @@ func (A07V1Owner) TableName() string { return "a_owners" }
 func (A07V1Owner) PreviousTableNames() []string { return []string{"b_owners"} }
 
 type A07V1Item struct {
-	ID      uint32        `orm:"id,pk,noauto"`
-	OwnerID *int32        `orm:"owner_id"`
-	Owner   *A07V1Owner   `gorm:"foreignKey:OwnerID;constraint:OnDelete:CASCADE"`
-	Details []A07V1Detail `orm:"fk:item_id"`
-	Tags    []A07V1Tag    `orm:"m2m:a_links,joinfk:item_id,joinref:tag_code,ondelete:restrict"`
+	ID        uint32        `orm:"id,pk,noauto"`
+	OwnerID   *int64        `orm:"owner_id"`
+	Owner     *A07V1Owner   `gorm:"foreignKey:OwnerID;constraint:OnUpdate:RESTRICT,OnDelete:CASCADE"`
+	ParentID  *uint32       `orm:"parent_id"`
+	Parent    *A07V1Item    `orm:"fk:parent_id"`
+	Children  []A07V1Item   `orm:"fk:parent_id,ondelete:restrict,onupdate:restrict"`
+	DeletedAt *time.Time    `orm:"deleted_at,softdelete"`
+	Details   []A07V1Detail `orm:"fk:item_id,onupdate:no action"`
+	Tags      []A07V1Tag    `orm:"m2m:a_links,joinfk:item_id,joinref:tag_code,onupdate:restrict"`
 }
 
 func (A07V1Item) TableName() string { return "a_items" }
@@ -1024,8 +1110,8 @@ func (A07V1Item) PreviousTableNames() []string { return []string{"b_items"} }
 
 type A07V1Detail struct {
 	ID     int64      `orm:"id,pk,noauto"`
-	ItemID *uint32    `orm:"item_id"`
-	Item   *A07V1Item `orm:"fk:item_id,ondelete:restrict,onupdate:set null"`
+	ItemID uint32     `orm:"item_id,notnull"`
+	Item   *A07V1Item `orm:"fk:item_id,ondelete:restrict"`
 }
 
 func (A07V1Detail) TableName() string { return "a_details" }
@@ -1040,19 +1126,10 @@ func (A07V1Tag) TableName() string { return "a_tags" }
 
 func (A07V1Tag) PreviousTableNames() []string { return []string{"b_tags"} }
 
-type A07V1Link struct {
-	ItemID  uint32 `orm:"item_id,pk"`
-	TagCode string `orm:"tag_code,pk,size:40"`
-}
-
-func (A07V1Link) TableName() string { return "a_links" }
-
-func (A07V1Link) PreviousTableNames() []string { return []string{"b_links"} }
-
-var _ = addActionWorld(7, "a_links", peopleOf[A07V1Tag](), peopleOf[A07V1Owner](), peopleOf[A07V1Item](), peopleOf[A07V1Detail](), peopleOf[A07V1Link]())
+var _ = addActionWorld(7, "a_links", actingOf[A07V1Tag](), actingOf[A07V1Owner](), actingOf[A07V1Item](), actingOf[A07V1Detail]())
 
 type A07V2Owner struct {
-	ID    int32       `orm:"id,pk,noauto"`
+	ID    int64       `orm:"id,pk,noauto"`
 	Slug  string      `orm:"slug,size:40,notnull,uniqueindex::includedeleted"`
 	Items []A07V2Item `gorm:"foreignKey:OwnerID"`
 	Label *string     `orm:"label,size:60"`
@@ -1063,12 +1140,16 @@ func (A07V2Owner) TableName() string { return "b_owners" }
 func (A07V2Owner) PreviousTableNames() []string { return []string{"a_owners"} }
 
 type A07V2Item struct {
-	ID      uint32        `orm:"id,pk,noauto"`
-	OwnerID *int32        `orm:"owner_id"`
-	Owner   *A07V2Owner   `gorm:"foreignKey:OwnerID;constraint:OnDelete:CASCADE"`
-	Details []A07V2Detail `orm:"fk:item_id"`
-	Tags    []A07V2Tag    `orm:"m2m:a_links,joinfk:item_id,joinref:tag_code,ondelete:restrict"`
-	Label   *string       `orm:"label,size:60"`
+	ID        uint32        `orm:"id,pk,noauto"`
+	OwnerID   *int64        `orm:"owner_id"`
+	Owner     *A07V2Owner   `gorm:"foreignKey:OwnerID;constraint:OnUpdate:RESTRICT,OnDelete:CASCADE"`
+	ParentID  *uint32       `orm:"parent_id"`
+	Parent    *A07V2Item    `orm:"fk:parent_id"`
+	Children  []A07V2Item   `orm:"fk:parent_id,ondelete:restrict,onupdate:restrict"`
+	DeletedAt *time.Time    `orm:"deleted_at,softdelete"`
+	Details   []A07V2Detail `orm:"fk:item_id,onupdate:no action"`
+	Tags      []A07V2Tag    `orm:"m2m:a_links,joinfk:item_id,joinref:tag_code,onupdate:restrict"`
+	Label     *string       `orm:"label,size:60"`
 }
 
 func (A07V2Item) TableName() string { return "b_items" }
@@ -1077,8 +1158,8 @@ func (A07V2Item) PreviousTableNames() []string { return []string{"a_items"} }
 
 type A07V2Detail struct {
 	ID     int64      `orm:"id,pk,noauto"`
-	ItemID *uint32    `orm:"item_id"`
-	Item   *A07V2Item `orm:"fk:item_id,ondelete:restrict,onupdate:set null"`
+	ItemID uint32     `orm:"item_id,notnull"`
+	Item   *A07V2Item `orm:"fk:item_id,ondelete:restrict"`
 	Label  *string    `orm:"label,size:60"`
 }
 
@@ -1095,22 +1176,13 @@ func (A07V2Tag) TableName() string { return "b_tags" }
 
 func (A07V2Tag) PreviousTableNames() []string { return []string{"a_tags"} }
 
-type A07V2Link struct {
-	ItemID  uint32  `orm:"item_id,pk"`
-	TagCode string  `orm:"tag_code,pk,size:40"`
-	Label   *string `orm:"label,size:60"`
-}
-
-func (A07V2Link) TableName() string { return "a_links" }
-
-func (A07V2Link) PreviousTableNames() []string { return []string{"b_links"} }
-
-var _ = addActionWorld(7, "a_links", peopleOf[A07V2Tag](), peopleOf[A07V2Owner](), peopleOf[A07V2Item](), peopleOf[A07V2Detail](), peopleOf[A07V2Link]())
+var _ = addActionWorld(7, "a_links", actingOf[A07V2Tag](), actingOf[A07V2Owner](), actingOf[A07V2Item](), actingOf[A07V2Detail]())
 
 type A08V0Owner struct {
-	ID    int32       `orm:"id,pk,noauto"`
-	Slug  string      `orm:"slug,size:40,notnull,uniqueindex::includedeleted"`
-	Items []A08V0Item `orm:"fk:owner_id"`
+	ID        string      `orm:"id,pk,size:40"`
+	Slug      string      `orm:"slug,size:40,notnull,uniqueindex::includedeleted"`
+	DeletedAt *time.Time  `orm:"deleted_at,softdelete"`
+	Items     []A08V0Item `orm:"fk:owner_id"`
 }
 
 func (A08V0Owner) TableName() string { return "a_owners" }
@@ -1118,12 +1190,9 @@ func (A08V0Owner) TableName() string { return "a_owners" }
 func (A08V0Owner) PreviousTableNames() []string { return []string{"b_owners"} }
 
 type A08V0Item struct {
-	ID        string        `orm:"id,pk,size:40"`
-	OwnerID   *int32        `orm:"owner_id"`
+	ID        int64         `orm:"id,pk"`
+	OwnerID   *string       `orm:"owner_id,size:40"`
 	Owner     *A08V0Owner   `orm:"fk:owner_id"`
-	ParentID  *string       `orm:"parent_id,size:40"`
-	Parent    *A08V0Item    `gorm:"foreignKey:ParentID"`
-	Children  []A08V0Item   `gorm:"foreignKey:ParentID"`
 	DeletedAt *time.Time    `orm:"deleted_at,softdelete"`
 	Details   []A08V0Detail `orm:"fk:item_id"`
 }
@@ -1133,8 +1202,8 @@ func (A08V0Item) TableName() string { return "a_items" }
 func (A08V0Item) PreviousTableNames() []string { return []string{"b_items"} }
 
 type A08V0Detail struct {
-	ID     int64      `orm:"id,pk,noauto"`
-	ItemID string     `orm:"item_id,size:40,notnull,default:v1"`
+	ItemID int64      `orm:"item_id,pk"`
+	Line   int64      `orm:"line,pk"`
 	Item   *A08V0Item `orm:"fk:item_id"`
 }
 
@@ -1145,9 +1214,10 @@ func (A08V0Detail) PreviousTableNames() []string { return []string{"b_details"} 
 var _ = addActionWorld(8, "a_links", peopleOf[A08V0Owner](), peopleOf[A08V0Item](), peopleOf[A08V0Detail]())
 
 type A08V1Owner struct {
-	ID    int32       `orm:"id,pk,noauto"`
-	Slug  string      `orm:"slug,size:40,notnull,uniqueindex::includedeleted"`
-	Items []A08V1Item `orm:"fk:owner_id"`
+	ID        string      `orm:"id,pk,size:40"`
+	Slug      string      `orm:"slug,size:40,notnull,uniqueindex::includedeleted"`
+	DeletedAt *time.Time  `orm:"deleted_at,softdelete"`
+	Items     []A08V1Item `orm:"fk:owner_id"`
 }
 
 func (A08V1Owner) TableName() string { return "a_owners" }
@@ -1155,12 +1225,9 @@ func (A08V1Owner) TableName() string { return "a_owners" }
 func (A08V1Owner) PreviousTableNames() []string { return []string{"b_owners"} }
 
 type A08V1Item struct {
-	ID        string        `orm:"id,pk,size:40"`
-	OwnerID   *int32        `orm:"owner_id"`
-	Owner     *A08V1Owner   `orm:"fk:owner_id,ondelete:no action"`
-	ParentID  *string       `orm:"parent_id,size:40"`
-	Parent    *A08V1Item    `gorm:"foreignKey:ParentID"`
-	Children  []A08V1Item   `gorm:"foreignKey:ParentID"`
+	ID        int64         `orm:"id,pk"`
+	OwnerID   *string       `orm:"owner_id,size:40"`
+	Owner     *A08V1Owner   `orm:"fk:owner_id,ondelete:cascade,onupdate:set default"`
 	DeletedAt *time.Time    `orm:"deleted_at,softdelete"`
 	Details   []A08V1Detail `orm:"fk:item_id,onupdate:no action"`
 }
@@ -1170,22 +1237,23 @@ func (A08V1Item) TableName() string { return "a_items" }
 func (A08V1Item) PreviousTableNames() []string { return []string{"b_items"} }
 
 type A08V1Detail struct {
-	ID     int64      `orm:"id,pk,noauto"`
-	ItemID string     `orm:"item_id,size:40,notnull,default:v1"`
-	Item   *A08V1Item `orm:"fk:item_id,ondelete:cascade"`
+	ItemID int64      `orm:"item_id,pk"`
+	Line   int64      `orm:"line,pk"`
+	Item   *A08V1Item `orm:"fk:item_id"`
 }
 
 func (A08V1Detail) TableName() string { return "a_details" }
 
 func (A08V1Detail) PreviousTableNames() []string { return []string{"b_details"} }
 
-var _ = addActionWorld(8, "a_links", peopleOf[A08V1Owner](), peopleOf[A08V1Item](), peopleOf[A08V1Detail]())
+var _ = addActionWorld(8, "a_links", actingOf[A08V1Owner](), actingOf[A08V1Item](), actingOf[A08V1Detail]())
 
 type A08V2Owner struct {
-	ID    int32       `orm:"id,pk,noauto"`
-	Slug  string      `orm:"slug,size:40,notnull,uniqueindex::includedeleted"`
-	Items []A08V2Item `orm:"fk:owner_id"`
-	Label *string     `orm:"label,size:60"`
+	ID        string      `orm:"id,pk,size:40"`
+	Slug      string      `orm:"slug,size:40,notnull,uniqueindex::includedeleted"`
+	DeletedAt *time.Time  `orm:"deleted_at,softdelete"`
+	Items     []A08V2Item `orm:"fk:owner_id"`
+	Label     *string     `orm:"label,size:60"`
 }
 
 func (A08V2Owner) TableName() string { return "b_owners" }
@@ -1193,12 +1261,9 @@ func (A08V2Owner) TableName() string { return "b_owners" }
 func (A08V2Owner) PreviousTableNames() []string { return []string{"a_owners"} }
 
 type A08V2Item struct {
-	ID        string        `orm:"id,pk,size:40"`
-	OwnerID   *int32        `orm:"owner_id"`
-	Owner     *A08V2Owner   `orm:"fk:owner_id,ondelete:no action"`
-	ParentID  *string       `orm:"parent_id,size:40"`
-	Parent    *A08V2Item    `gorm:"foreignKey:ParentID"`
-	Children  []A08V2Item   `gorm:"foreignKey:ParentID"`
+	ID        int64         `orm:"id,pk"`
+	OwnerID   *string       `orm:"owner_id,size:40"`
+	Owner     *A08V2Owner   `orm:"fk:owner_id,ondelete:cascade,onupdate:set default"`
 	DeletedAt *time.Time    `orm:"deleted_at,softdelete"`
 	Details   []A08V2Detail `orm:"fk:item_id,onupdate:no action"`
 	Label     *string       `orm:"label,size:60"`
@@ -1209,9 +1274,9 @@ func (A08V2Item) TableName() string { return "b_items" }
 func (A08V2Item) PreviousTableNames() []string { return []string{"a_items"} }
 
 type A08V2Detail struct {
-	ID     int64      `orm:"id,pk,noauto"`
-	ItemID string     `orm:"item_id,size:40,notnull,default:v1"`
-	Item   *A08V2Item `orm:"fk:item_id,ondelete:cascade"`
+	ItemID int64      `orm:"item_id,pk"`
+	Line   int64      `orm:"line,pk"`
+	Item   *A08V2Item `orm:"fk:item_id"`
 	Label  *string    `orm:"label,size:60"`
 }
 
@@ -1219,13 +1284,12 @@ func (A08V2Detail) TableName() string { return "b_details" }
 
 func (A08V2Detail) PreviousTableNames() []string { return []string{"a_details"} }
 
-var _ = addActionWorld(8, "a_links", peopleOf[A08V2Owner](), peopleOf[A08V2Item](), peopleOf[A08V2Detail]())
+var _ = addActionWorld(8, "a_links", actingOf[A08V2Owner](), actingOf[A08V2Item](), actingOf[A08V2Detail]())
 
 type A09V0Owner struct {
-	TenantID  int64       `orm:"tenant_id,pk"`
-	ID        int64       `orm:"id,pk"`
-	Slug      string      `orm:"slug,size:40,notnull,uniqueindex::includedeleted"`
-	SlugItems []A09V0Item `orm:"fk:owner_slug,references:slug"`
+	ID    int64       `orm:"id,pk,noauto"`
+	Slug  string      `orm:"slug,size:40,notnull,uniqueindex::includedeleted"`
+	Items []A09V0Item `orm:"fk:owner_id"`
 }
 
 func (A09V0Owner) TableName() string { return "a_owners" }
@@ -1233,11 +1297,10 @@ func (A09V0Owner) TableName() string { return "a_owners" }
 func (A09V0Owner) PreviousTableNames() []string { return []string{"b_owners"} }
 
 type A09V0Item struct {
-	ID          uint32        `orm:"id,pk,noauto"`
-	OwnerSlug   string        `orm:"owner_slug,size:40,notnull,default:v1"`
-	OwnerBySlug *A09V0Owner   `orm:"fk:owner_slug,references:slug"`
-	Details     []A09V0Detail `orm:"fk:item_id"`
-	Tags        []A09V0Tag    `gorm:"many2many:a_links;joinForeignKey:ItemID;joinReferences:TagCode"`
+	ID      string        `orm:"id,pk,size:40"`
+	OwnerID *int64        `orm:"owner_id,default:1"`
+	Owner   *A09V0Owner   `orm:"fk:owner_id"`
+	Details []A09V0Detail `gorm:"foreignKey:ItemID"`
 }
 
 func (A09V0Item) TableName() string { return "a_items" }
@@ -1245,39 +1308,21 @@ func (A09V0Item) TableName() string { return "a_items" }
 func (A09V0Item) PreviousTableNames() []string { return []string{"b_items"} }
 
 type A09V0Detail struct {
-	ItemID uint32     `orm:"item_id,default:1,pk"`
+	ItemID string     `orm:"item_id,size:40,default:v1,pk"`
 	Line   int64      `orm:"line,pk"`
-	Item   *A09V0Item `orm:"fk:item_id"`
+	Item   *A09V0Item `gorm:"foreignKey:ItemID"`
 }
 
 func (A09V0Detail) TableName() string { return "a_details" }
 
 func (A09V0Detail) PreviousTableNames() []string { return []string{"b_details"} }
 
-type A09V0Tag struct {
-	Code string `orm:"code,pk,size:40"`
-}
-
-func (A09V0Tag) TableName() string { return "a_tags" }
-
-func (A09V0Tag) PreviousTableNames() []string { return []string{"b_tags"} }
-
-type A09V0Link struct {
-	ItemID  uint32 `orm:"item_id,pk"`
-	TagCode string `orm:"tag_code,pk,size:40"`
-}
-
-func (A09V0Link) TableName() string { return "a_links" }
-
-func (A09V0Link) PreviousTableNames() []string { return []string{"b_links"} }
-
-var _ = addActionWorld(9, "a_links", peopleOf[A09V0Tag](), peopleOf[A09V0Owner](), peopleOf[A09V0Item](), peopleOf[A09V0Detail](), peopleOf[A09V0Link]())
+var _ = addActionWorld(9, "a_links", peopleOf[A09V0Owner](), peopleOf[A09V0Item](), peopleOf[A09V0Detail]())
 
 type A09V1Owner struct {
-	TenantID  int64       `orm:"tenant_id,pk"`
-	ID        int64       `orm:"id,pk"`
-	Slug      string      `orm:"slug,size:40,notnull,uniqueindex::includedeleted"`
-	SlugItems []A09V1Item `orm:"fk:owner_slug,references:slug,ondelete:no action,onupdate:cascade"`
+	ID    int64       `orm:"id,pk,noauto"`
+	Slug  string      `orm:"slug,size:40,notnull,uniqueindex::includedeleted"`
+	Items []A09V1Item `orm:"fk:owner_id,ondelete:set null,onupdate:no action"`
 }
 
 func (A09V1Owner) TableName() string { return "a_owners" }
@@ -1285,11 +1330,10 @@ func (A09V1Owner) TableName() string { return "a_owners" }
 func (A09V1Owner) PreviousTableNames() []string { return []string{"b_owners"} }
 
 type A09V1Item struct {
-	ID          uint32        `orm:"id,pk,noauto"`
-	OwnerSlug   string        `orm:"owner_slug,size:40,notnull,default:v1"`
-	OwnerBySlug *A09V1Owner   `orm:"fk:owner_slug,references:slug"`
-	Details     []A09V1Detail `orm:"fk:item_id,ondelete:no action,onupdate:cascade"`
-	Tags        []A09V1Tag    `gorm:"many2many:a_links;joinForeignKey:ItemID;joinReferences:TagCode;constraint:OnUpdate:CASCADE,OnDelete:NO ACTION"`
+	ID      string        `orm:"id,pk,size:40"`
+	OwnerID *int64        `orm:"owner_id,default:1"`
+	Owner   *A09V1Owner   `orm:"fk:owner_id"`
+	Details []A09V1Detail `gorm:"foreignKey:ItemID"`
 }
 
 func (A09V1Item) TableName() string { return "a_items" }
@@ -1297,40 +1341,22 @@ func (A09V1Item) TableName() string { return "a_items" }
 func (A09V1Item) PreviousTableNames() []string { return []string{"b_items"} }
 
 type A09V1Detail struct {
-	ItemID uint32     `orm:"item_id,default:1,pk"`
+	ItemID string     `orm:"item_id,size:40,default:v1,pk"`
 	Line   int64      `orm:"line,pk"`
-	Item   *A09V1Item `orm:"fk:item_id"`
+	Item   *A09V1Item `gorm:"foreignKey:ItemID;constraint:OnDelete:CASCADE"`
 }
 
 func (A09V1Detail) TableName() string { return "a_details" }
 
 func (A09V1Detail) PreviousTableNames() []string { return []string{"b_details"} }
 
-type A09V1Tag struct {
-	Code string `orm:"code,pk,size:40"`
-}
-
-func (A09V1Tag) TableName() string { return "a_tags" }
-
-func (A09V1Tag) PreviousTableNames() []string { return []string{"b_tags"} }
-
-type A09V1Link struct {
-	ItemID  uint32 `orm:"item_id,pk"`
-	TagCode string `orm:"tag_code,pk,size:40"`
-}
-
-func (A09V1Link) TableName() string { return "a_links" }
-
-func (A09V1Link) PreviousTableNames() []string { return []string{"b_links"} }
-
-var _ = addActionWorld(9, "a_links", peopleOf[A09V1Tag](), peopleOf[A09V1Owner](), peopleOf[A09V1Item](), peopleOf[A09V1Detail](), peopleOf[A09V1Link]())
+var _ = addActionWorld(9, "a_links", actingOf[A09V1Owner](), actingOf[A09V1Item](), actingOf[A09V1Detail]())
 
 type A09V2Owner struct {
-	TenantID  int64       `orm:"tenant_id,pk"`
-	ID        int64       `orm:"id,pk"`
-	Slug      string      `orm:"slug,size:40,notnull,uniqueindex::includedeleted"`
-	SlugItems []A09V2Item `orm:"fk:owner_slug,references:slug,ondelete:no action,onupdate:cascade"`
-	Label     *string     `orm:"label,size:60"`
+	ID    int64       `orm:"id,pk,noauto"`
+	Slug  string      `orm:"slug,size:40,notnull,uniqueindex::includedeleted"`
+	Items []A09V2Item `orm:"fk:owner_id,ondelete:set null,onupdate:no action"`
+	Label *string     `orm:"label,size:60"`
 }
 
 func (A09V2Owner) TableName() string { return "b_owners" }
@@ -1338,12 +1364,11 @@ func (A09V2Owner) TableName() string { return "b_owners" }
 func (A09V2Owner) PreviousTableNames() []string { return []string{"a_owners"} }
 
 type A09V2Item struct {
-	ID          uint32        `orm:"id,pk,noauto"`
-	OwnerSlug   string        `orm:"owner_slug,size:40,notnull,default:v1"`
-	OwnerBySlug *A09V2Owner   `orm:"fk:owner_slug,references:slug"`
-	Details     []A09V2Detail `orm:"fk:item_id,ondelete:no action,onupdate:cascade"`
-	Tags        []A09V2Tag    `gorm:"many2many:a_links;joinForeignKey:ItemID;joinReferences:TagCode;constraint:OnUpdate:CASCADE,OnDelete:NO ACTION"`
-	Label       *string       `orm:"label,size:60"`
+	ID      string        `orm:"id,pk,size:40"`
+	OwnerID *int64        `orm:"owner_id,default:1"`
+	Owner   *A09V2Owner   `orm:"fk:owner_id"`
+	Details []A09V2Detail `gorm:"foreignKey:ItemID"`
+	Label   *string       `orm:"label,size:60"`
 }
 
 func (A09V2Item) TableName() string { return "b_items" }
@@ -1351,9 +1376,9 @@ func (A09V2Item) TableName() string { return "b_items" }
 func (A09V2Item) PreviousTableNames() []string { return []string{"a_items"} }
 
 type A09V2Detail struct {
-	ItemID uint32     `orm:"item_id,default:1,pk"`
+	ItemID string     `orm:"item_id,size:40,default:v1,pk"`
 	Line   int64      `orm:"line,pk"`
-	Item   *A09V2Item `orm:"fk:item_id"`
+	Item   *A09V2Item `gorm:"foreignKey:ItemID;constraint:OnDelete:CASCADE"`
 	Label  *string    `orm:"label,size:60"`
 }
 
@@ -1361,31 +1386,14 @@ func (A09V2Detail) TableName() string { return "b_details" }
 
 func (A09V2Detail) PreviousTableNames() []string { return []string{"a_details"} }
 
-type A09V2Tag struct {
-	Code  string  `orm:"code,pk,size:40"`
-	Label *string `orm:"label,size:60"`
-}
-
-func (A09V2Tag) TableName() string { return "b_tags" }
-
-func (A09V2Tag) PreviousTableNames() []string { return []string{"a_tags"} }
-
-type A09V2Link struct {
-	ItemID  uint32  `orm:"item_id,pk"`
-	TagCode string  `orm:"tag_code,pk,size:40"`
-	Label   *string `orm:"label,size:60"`
-}
-
-func (A09V2Link) TableName() string { return "a_links" }
-
-func (A09V2Link) PreviousTableNames() []string { return []string{"b_links"} }
-
-var _ = addActionWorld(9, "a_links", peopleOf[A09V2Tag](), peopleOf[A09V2Owner](), peopleOf[A09V2Item](), peopleOf[A09V2Detail](), peopleOf[A09V2Link]())
+var _ = addActionWorld(9, "a_links", actingOf[A09V2Owner](), actingOf[A09V2Item](), actingOf[A09V2Detail]())
 
 type A10V0Owner struct {
-	ID    uuid.UUID   `orm:"id,pk"`
-	Slug  string      `orm:"slug,size:40,notnull,uniqueindex::includedeleted"`
-	Items []A10V0Item `gorm:"foreignKey:OwnerID"`
+	TenantID  int64       `orm:"tenant_id,pk"`
+	ID        uuid.UUID   `orm:"id,pk"`
+	Slug      string      `orm:"slug,size:40,notnull,uniqueindex::includedeleted"`
+	DeletedAt *time.Time  `orm:"deleted_at,softdelete"`
+	SlugItems []A10V0Item `orm:"fk:owner_slug,references:slug"`
 }
 
 func (A10V0Owner) TableName() string { return "a_owners" }
@@ -1393,12 +1401,11 @@ func (A10V0Owner) TableName() string { return "a_owners" }
 func (A10V0Owner) PreviousTableNames() []string { return []string{"b_owners"} }
 
 type A10V0Item struct {
-	ID        uint32        `orm:"id,pk,noauto"`
-	OwnerID   *uuid.UUID    `orm:"owner_id"`
-	Owner     *A10V0Owner   `gorm:"foreignKey:OwnerID"`
-	DeletedAt *time.Time    `orm:"deleted_at,softdelete"`
-	Details   []A10V0Detail `gorm:"foreignKey:ItemID"`
-	Tags      []A10V0Tag    `orm:"m2m:a_links,joinfk:item_id,joinref:tag_code"`
+	ID          int64         `orm:"id,pk"`
+	OwnerSlug   *string       `orm:"owner_slug,size:40"`
+	OwnerBySlug *A10V0Owner   `orm:"fk:owner_slug,references:slug"`
+	Details     []A10V0Detail `orm:"fk:item_id"`
+	Tags        []A10V0Tag    `orm:"m2m:a_links,joinfk:item_id,joinref:tag_code"`
 }
 
 func (A10V0Item) TableName() string { return "a_items" }
@@ -1406,9 +1413,9 @@ func (A10V0Item) TableName() string { return "a_items" }
 func (A10V0Item) PreviousTableNames() []string { return []string{"b_items"} }
 
 type A10V0Detail struct {
-	ItemID uint32     `orm:"item_id,default:1,pk"`
+	ItemID int64      `orm:"item_id,pk"`
 	Line   int64      `orm:"line,pk"`
-	Item   *A10V0Item `gorm:"foreignKey:ItemID"`
+	Item   *A10V0Item `orm:"fk:item_id"`
 }
 
 func (A10V0Detail) TableName() string { return "a_details" }
@@ -1423,12 +1430,23 @@ func (A10V0Tag) TableName() string { return "a_tags" }
 
 func (A10V0Tag) PreviousTableNames() []string { return []string{"b_tags"} }
 
-var _ = addActionWorld(10, "a_links", peopleOf[A10V0Tag](), peopleOf[A10V0Owner](), peopleOf[A10V0Item](), peopleOf[A10V0Detail]())
+type A10V0Link struct {
+	ItemID  int64  `orm:"item_id,pk"`
+	TagCode string `orm:"tag_code,pk,size:40"`
+}
+
+func (A10V0Link) TableName() string { return "a_links" }
+
+func (A10V0Link) PreviousTableNames() []string { return []string{"b_links"} }
+
+var _ = addActionWorld(10, "a_links", peopleOf[A10V0Tag](), peopleOf[A10V0Owner](), peopleOf[A10V0Item](), peopleOf[A10V0Detail](), peopleOf[A10V0Link]())
 
 type A10V1Owner struct {
-	ID    uuid.UUID   `orm:"id,pk"`
-	Slug  string      `orm:"slug,size:40,notnull,uniqueindex::includedeleted"`
-	Items []A10V1Item `gorm:"foreignKey:OwnerID"`
+	TenantID  int64       `orm:"tenant_id,pk"`
+	ID        uuid.UUID   `orm:"id,pk"`
+	Slug      string      `orm:"slug,size:40,notnull,uniqueindex::includedeleted"`
+	DeletedAt *time.Time  `orm:"deleted_at,softdelete"`
+	SlugItems []A10V1Item `orm:"fk:owner_slug,references:slug,ondelete:no action"`
 }
 
 func (A10V1Owner) TableName() string { return "a_owners" }
@@ -1436,12 +1454,11 @@ func (A10V1Owner) TableName() string { return "a_owners" }
 func (A10V1Owner) PreviousTableNames() []string { return []string{"b_owners"} }
 
 type A10V1Item struct {
-	ID        uint32        `orm:"id,pk,noauto"`
-	OwnerID   *uuid.UUID    `orm:"owner_id"`
-	Owner     *A10V1Owner   `gorm:"foreignKey:OwnerID;constraint:OnDelete:CASCADE"`
-	DeletedAt *time.Time    `orm:"deleted_at,softdelete"`
-	Details   []A10V1Detail `gorm:"foreignKey:ItemID"`
-	Tags      []A10V1Tag    `orm:"m2m:a_links,joinfk:item_id,joinref:tag_code,ondelete:cascade,onupdate:cascade"`
+	ID          int64         `orm:"id,pk"`
+	OwnerSlug   *string       `orm:"owner_slug,size:40"`
+	OwnerBySlug *A10V1Owner   `orm:"fk:owner_slug,references:slug"`
+	Details     []A10V1Detail `orm:"fk:item_id,onupdate:cascade"`
+	Tags        []A10V1Tag    `orm:"m2m:a_links,joinfk:item_id,joinref:tag_code,onupdate:restrict"`
 }
 
 func (A10V1Item) TableName() string { return "a_items" }
@@ -1449,9 +1466,9 @@ func (A10V1Item) TableName() string { return "a_items" }
 func (A10V1Item) PreviousTableNames() []string { return []string{"b_items"} }
 
 type A10V1Detail struct {
-	ItemID uint32     `orm:"item_id,default:1,pk"`
+	ItemID int64      `orm:"item_id,pk"`
 	Line   int64      `orm:"line,pk"`
-	Item   *A10V1Item `gorm:"foreignKey:ItemID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE"`
+	Item   *A10V1Item `orm:"fk:item_id,ondelete:cascade"`
 }
 
 func (A10V1Detail) TableName() string { return "a_details" }
@@ -1466,13 +1483,24 @@ func (A10V1Tag) TableName() string { return "a_tags" }
 
 func (A10V1Tag) PreviousTableNames() []string { return []string{"b_tags"} }
 
-var _ = addActionWorld(10, "a_links", peopleOf[A10V1Tag](), peopleOf[A10V1Owner](), peopleOf[A10V1Item](), peopleOf[A10V1Detail]())
+type A10V1Link struct {
+	ItemID  int64  `orm:"item_id,pk"`
+	TagCode string `orm:"tag_code,pk,size:40"`
+}
+
+func (A10V1Link) TableName() string { return "a_links" }
+
+func (A10V1Link) PreviousTableNames() []string { return []string{"b_links"} }
+
+var _ = addActionWorld(10, "a_links", actingOf[A10V1Tag](), actingOf[A10V1Owner](), actingOf[A10V1Item](), actingOf[A10V1Detail](), actingOf[A10V1Link]())
 
 type A10V2Owner struct {
-	ID    uuid.UUID   `orm:"id,pk"`
-	Slug  string      `orm:"slug,size:40,notnull,uniqueindex::includedeleted"`
-	Items []A10V2Item `gorm:"foreignKey:OwnerID"`
-	Label *string     `orm:"label,size:60"`
+	TenantID  int64       `orm:"tenant_id,pk"`
+	ID        uuid.UUID   `orm:"id,pk"`
+	Slug      string      `orm:"slug,size:40,notnull,uniqueindex::includedeleted"`
+	DeletedAt *time.Time  `orm:"deleted_at,softdelete"`
+	SlugItems []A10V2Item `orm:"fk:owner_slug,references:slug,ondelete:no action"`
+	Label     *string     `orm:"label,size:60"`
 }
 
 func (A10V2Owner) TableName() string { return "b_owners" }
@@ -1480,13 +1508,12 @@ func (A10V2Owner) TableName() string { return "b_owners" }
 func (A10V2Owner) PreviousTableNames() []string { return []string{"a_owners"} }
 
 type A10V2Item struct {
-	ID        uint32        `orm:"id,pk,noauto"`
-	OwnerID   *uuid.UUID    `orm:"owner_id"`
-	Owner     *A10V2Owner   `gorm:"foreignKey:OwnerID;constraint:OnDelete:CASCADE"`
-	DeletedAt *time.Time    `orm:"deleted_at,softdelete"`
-	Details   []A10V2Detail `gorm:"foreignKey:ItemID"`
-	Tags      []A10V2Tag    `orm:"m2m:a_links,joinfk:item_id,joinref:tag_code,ondelete:cascade,onupdate:cascade"`
-	Label     *string       `orm:"label,size:60"`
+	ID          int64         `orm:"id,pk"`
+	OwnerSlug   *string       `orm:"owner_slug,size:40"`
+	OwnerBySlug *A10V2Owner   `orm:"fk:owner_slug,references:slug"`
+	Details     []A10V2Detail `orm:"fk:item_id,onupdate:cascade"`
+	Tags        []A10V2Tag    `orm:"m2m:a_links,joinfk:item_id,joinref:tag_code,onupdate:restrict"`
+	Label       *string       `orm:"label,size:60"`
 }
 
 func (A10V2Item) TableName() string { return "b_items" }
@@ -1494,9 +1521,9 @@ func (A10V2Item) TableName() string { return "b_items" }
 func (A10V2Item) PreviousTableNames() []string { return []string{"a_items"} }
 
 type A10V2Detail struct {
-	ItemID uint32     `orm:"item_id,default:1,pk"`
+	ItemID int64      `orm:"item_id,pk"`
 	Line   int64      `orm:"line,pk"`
-	Item   *A10V2Item `gorm:"foreignKey:ItemID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE"`
+	Item   *A10V2Item `orm:"fk:item_id,ondelete:cascade"`
 	Label  *string    `orm:"label,size:60"`
 }
 
@@ -1513,12 +1540,24 @@ func (A10V2Tag) TableName() string { return "b_tags" }
 
 func (A10V2Tag) PreviousTableNames() []string { return []string{"a_tags"} }
 
-var _ = addActionWorld(10, "a_links", peopleOf[A10V2Tag](), peopleOf[A10V2Owner](), peopleOf[A10V2Item](), peopleOf[A10V2Detail]())
+type A10V2Link struct {
+	ItemID  int64   `orm:"item_id,pk"`
+	TagCode string  `orm:"tag_code,pk,size:40"`
+	Label   *string `orm:"label,size:60"`
+}
+
+func (A10V2Link) TableName() string { return "a_links" }
+
+func (A10V2Link) PreviousTableNames() []string { return []string{"b_links"} }
+
+var _ = addActionWorld(10, "a_links", actingOf[A10V2Tag](), actingOf[A10V2Owner](), actingOf[A10V2Item](), actingOf[A10V2Detail](), actingOf[A10V2Link]())
 
 type A11V0Owner struct {
-	ID    int64       `orm:"id,pk,noauto"`
-	Slug  string      `orm:"slug,size:40,notnull,uniqueindex::includedeleted"`
-	Items []A11V0Item `orm:"fk:owner_id"`
+	TenantID  int64       `orm:"tenant_id,pk"`
+	ID        uuid.UUID   `orm:"id,pk"`
+	Slug      string      `orm:"slug,size:40,notnull,uniqueindex::includedeleted"`
+	DeletedAt *time.Time  `orm:"deleted_at,softdelete"`
+	SlugItems []A11V0Item `orm:"fk:owner_slug,references:slug"`
 }
 
 func (A11V0Owner) TableName() string { return "a_owners" }
@@ -1526,14 +1565,14 @@ func (A11V0Owner) TableName() string { return "a_owners" }
 func (A11V0Owner) PreviousTableNames() []string { return []string{"b_owners"} }
 
 type A11V0Item struct {
-	ID       int64         `orm:"id,pk"`
-	OwnerID  *int64        `orm:"owner_id"`
-	Owner    *A11V0Owner   `orm:"fk:owner_id"`
-	ParentID *int64        `orm:"parent_id"`
-	Parent   *A11V0Item    `gorm:"foreignKey:ParentID"`
-	Children []A11V0Item   `gorm:"foreignKey:ParentID"`
-	Details  []A11V0Detail `gorm:"foreignKey:ItemID"`
-	Tags     []A11V0Tag    `gorm:"many2many:a_links;joinForeignKey:ItemID;joinReferences:TagCode"`
+	ID          uint32        `orm:"id,pk,noauto"`
+	OwnerSlug   *string       `orm:"owner_slug,size:40,default:v1"`
+	OwnerBySlug *A11V0Owner   `orm:"fk:owner_slug,references:slug"`
+	ParentID    *uint32       `orm:"parent_id"`
+	Parent      *A11V0Item    `orm:"fk:parent_id"`
+	Children    []A11V0Item   `orm:"fk:parent_id"`
+	Details     []A11V0Detail `gorm:"foreignKey:ItemID"`
+	Tags        []A11V0Tag    `gorm:"many2many:a_links;joinForeignKey:ItemID;joinReferences:TagCode"`
 }
 
 func (A11V0Item) TableName() string { return "a_items" }
@@ -1542,7 +1581,7 @@ func (A11V0Item) PreviousTableNames() []string { return []string{"b_items"} }
 
 type A11V0Detail struct {
 	ID     int64      `orm:"id,pk,noauto"`
-	ItemID *int64     `orm:"item_id"`
+	ItemID uint32     `orm:"item_id,notnull"`
 	Item   *A11V0Item `gorm:"foreignKey:ItemID"`
 }
 
@@ -1561,9 +1600,11 @@ func (A11V0Tag) PreviousTableNames() []string { return []string{"b_tags"} }
 var _ = addActionWorld(11, "a_links", peopleOf[A11V0Tag](), peopleOf[A11V0Owner](), peopleOf[A11V0Item](), peopleOf[A11V0Detail]())
 
 type A11V1Owner struct {
-	ID    int64       `orm:"id,pk,noauto"`
-	Slug  string      `orm:"slug,size:40,notnull,uniqueindex::includedeleted"`
-	Items []A11V1Item `orm:"fk:owner_id"`
+	TenantID  int64       `orm:"tenant_id,pk"`
+	ID        uuid.UUID   `orm:"id,pk"`
+	Slug      string      `orm:"slug,size:40,notnull,uniqueindex::includedeleted"`
+	DeletedAt *time.Time  `orm:"deleted_at,softdelete"`
+	SlugItems []A11V1Item `orm:"fk:owner_slug,references:slug,onupdate:no action"`
 }
 
 func (A11V1Owner) TableName() string { return "a_owners" }
@@ -1571,14 +1612,14 @@ func (A11V1Owner) TableName() string { return "a_owners" }
 func (A11V1Owner) PreviousTableNames() []string { return []string{"b_owners"} }
 
 type A11V1Item struct {
-	ID       int64         `orm:"id,pk"`
-	OwnerID  *int64        `orm:"owner_id"`
-	Owner    *A11V1Owner   `orm:"fk:owner_id,ondelete:set null"`
-	ParentID *int64        `orm:"parent_id"`
-	Parent   *A11V1Item    `gorm:"foreignKey:ParentID;constraint:OnDelete:CASCADE"`
-	Children []A11V1Item   `gorm:"foreignKey:ParentID"`
-	Details  []A11V1Detail `gorm:"foreignKey:ItemID"`
-	Tags     []A11V1Tag    `gorm:"many2many:a_links;joinForeignKey:ItemID;joinReferences:TagCode;constraint:OnDelete:CASCADE"`
+	ID          uint32        `orm:"id,pk,noauto"`
+	OwnerSlug   *string       `orm:"owner_slug,size:40,default:v1"`
+	OwnerBySlug *A11V1Owner   `orm:"fk:owner_slug,references:slug,ondelete:set null"`
+	ParentID    *uint32       `orm:"parent_id"`
+	Parent      *A11V1Item    `orm:"fk:parent_id"`
+	Children    []A11V1Item   `orm:"fk:parent_id,ondelete:set default"`
+	Details     []A11V1Detail `gorm:"foreignKey:ItemID;constraint:OnUpdate:NO ACTION"`
+	Tags        []A11V1Tag    `gorm:"many2many:a_links;joinForeignKey:ItemID;joinReferences:TagCode;constraint:OnUpdate:SET DEFAULT"`
 }
 
 func (A11V1Item) TableName() string { return "a_items" }
@@ -1587,8 +1628,8 @@ func (A11V1Item) PreviousTableNames() []string { return []string{"b_items"} }
 
 type A11V1Detail struct {
 	ID     int64      `orm:"id,pk,noauto"`
-	ItemID *int64     `orm:"item_id"`
-	Item   *A11V1Item `gorm:"foreignKey:ItemID"`
+	ItemID uint32     `orm:"item_id,notnull"`
+	Item   *A11V1Item `gorm:"foreignKey:ItemID;constraint:OnDelete:NO ACTION"`
 }
 
 func (A11V1Detail) TableName() string { return "a_details" }
@@ -1603,13 +1644,15 @@ func (A11V1Tag) TableName() string { return "a_tags" }
 
 func (A11V1Tag) PreviousTableNames() []string { return []string{"b_tags"} }
 
-var _ = addActionWorld(11, "a_links", peopleOf[A11V1Tag](), peopleOf[A11V1Owner](), peopleOf[A11V1Item](), peopleOf[A11V1Detail]())
+var _ = addActionWorld(11, "a_links", actingOf[A11V1Tag](), actingOf[A11V1Owner](), actingOf[A11V1Item](), actingOf[A11V1Detail]())
 
 type A11V2Owner struct {
-	ID    int64       `orm:"id,pk,noauto"`
-	Slug  string      `orm:"slug,size:40,notnull,uniqueindex::includedeleted"`
-	Items []A11V2Item `orm:"fk:owner_id"`
-	Label *string     `orm:"label,size:60"`
+	TenantID  int64       `orm:"tenant_id,pk"`
+	ID        uuid.UUID   `orm:"id,pk"`
+	Slug      string      `orm:"slug,size:40,notnull,uniqueindex::includedeleted"`
+	DeletedAt *time.Time  `orm:"deleted_at,softdelete"`
+	SlugItems []A11V2Item `orm:"fk:owner_slug,references:slug,onupdate:no action"`
+	Label     *string     `orm:"label,size:60"`
 }
 
 func (A11V2Owner) TableName() string { return "b_owners" }
@@ -1617,15 +1660,15 @@ func (A11V2Owner) TableName() string { return "b_owners" }
 func (A11V2Owner) PreviousTableNames() []string { return []string{"a_owners"} }
 
 type A11V2Item struct {
-	ID       int64         `orm:"id,pk"`
-	OwnerID  *int64        `orm:"owner_id"`
-	Owner    *A11V2Owner   `orm:"fk:owner_id,ondelete:set null"`
-	ParentID *int64        `orm:"parent_id"`
-	Parent   *A11V2Item    `gorm:"foreignKey:ParentID;constraint:OnDelete:CASCADE"`
-	Children []A11V2Item   `gorm:"foreignKey:ParentID"`
-	Details  []A11V2Detail `gorm:"foreignKey:ItemID"`
-	Tags     []A11V2Tag    `gorm:"many2many:a_links;joinForeignKey:ItemID;joinReferences:TagCode;constraint:OnDelete:CASCADE"`
-	Label    *string       `orm:"label,size:60"`
+	ID          uint32        `orm:"id,pk,noauto"`
+	OwnerSlug   *string       `orm:"owner_slug,size:40,default:v1"`
+	OwnerBySlug *A11V2Owner   `orm:"fk:owner_slug,references:slug,ondelete:set null"`
+	ParentID    *uint32       `orm:"parent_id"`
+	Parent      *A11V2Item    `orm:"fk:parent_id"`
+	Children    []A11V2Item   `orm:"fk:parent_id,ondelete:set default"`
+	Details     []A11V2Detail `gorm:"foreignKey:ItemID;constraint:OnUpdate:NO ACTION"`
+	Tags        []A11V2Tag    `gorm:"many2many:a_links;joinForeignKey:ItemID;joinReferences:TagCode;constraint:OnUpdate:SET DEFAULT"`
+	Label       *string       `orm:"label,size:60"`
 }
 
 func (A11V2Item) TableName() string { return "b_items" }
@@ -1634,8 +1677,8 @@ func (A11V2Item) PreviousTableNames() []string { return []string{"a_items"} }
 
 type A11V2Detail struct {
 	ID     int64      `orm:"id,pk,noauto"`
-	ItemID *int64     `orm:"item_id"`
-	Item   *A11V2Item `gorm:"foreignKey:ItemID"`
+	ItemID uint32     `orm:"item_id,notnull"`
+	Item   *A11V2Item `gorm:"foreignKey:ItemID;constraint:OnDelete:NO ACTION"`
 	Label  *string    `orm:"label,size:60"`
 }
 
@@ -1652,4 +1695,4 @@ func (A11V2Tag) TableName() string { return "b_tags" }
 
 func (A11V2Tag) PreviousTableNames() []string { return []string{"a_tags"} }
 
-var _ = addActionWorld(11, "a_links", peopleOf[A11V2Tag](), peopleOf[A11V2Owner](), peopleOf[A11V2Item](), peopleOf[A11V2Detail]())
+var _ = addActionWorld(11, "a_links", actingOf[A11V2Tag](), actingOf[A11V2Owner](), actingOf[A11V2Item](), actingOf[A11V2Detail]())

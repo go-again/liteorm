@@ -28,8 +28,9 @@ type traits struct {
 	nullIsNext    bool // a NULL for an auto-increment column is the next number (SQLite, MySQL, MariaDB)
 	losesMin      bool // see insertFrom.losesMin (MySQL)
 	noRetype      bool // the type of a column can't be changed in place, nor one be added with the time as its default (SQLite)
-	// keyCascadesNotToItself is set if a change of a key doesn't go on to rows of the same table.
-	keyCascadesNotToItself bool
+	// innodb refuses a change of a key that goes on to rows of the same table, and a delete that
+	// goes on through several levels of a tree to other tables (MySQL 9, MariaDB).
+	innodb bool
 }
 
 func (t *traits) compare(a, b val) int {

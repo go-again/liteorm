@@ -36,7 +36,7 @@ func (g actionGen) edge(free bool) edge {
 			list = append(list, "set null", "set null")
 		}
 		if g.extra != "" {
-			list = append(list, g.extra, g.extra)
+			list = append(list, g.extra, g.extra, g.extra, g.extra)
 		}
 		return pickOne(g.generator, list...)
 	}
@@ -138,6 +138,11 @@ func (g actionGen) world() {
 	}
 	ownerOpts, itemOpts := options(ownerKey), options(itemKey)
 	softOwner, softItem := g.chance(30), g.chance(30)
+	secondKey := pickOne(g.generator, "int64", "int64", "uuid.UUID", "string")
+	secondOpts := sized(secondKey)
+	if secondKey == "int64" && g.chance(40) {
+		secondOpts = ",autoincrement"
+	}
 	byID, bySlug := !composite, composite || g.chance(25)
 	lines, tree, links, linkModel := g.chance(50), g.chance(50), g.chance(60), g.chance(50)
 	eOwner, eSlug, eParent, eItem := g.edge(true), g.edge(true), g.edge(true), g.edge(!lines)
@@ -179,7 +184,7 @@ func (g actionGen) world() {
 
 		start("Owner")
 		if composite {
-			g.b.WriteString("\tTenantID int64 `orm:\"tenant_id,pk\"`\n\tID int64 `orm:\"id,pk\"`\n")
+			fmt.Fprintf(g.b, "\tTenantID int64 `orm:\"tenant_id,pk\"`\n\tID %s `orm:\"id,pk%s\"`\n", secondKey, secondOpts)
 		} else {
 			fmt.Fprintf(g.b, "\tID %s `orm:\"id,pk%s\"`\n", ownerKey, ownerOpts)
 		}
@@ -243,7 +248,7 @@ func (g actionGen) world() {
 		fmt.Fprintf(g.b, "var _ = addActionWorld(%d, %q", g.w, table)
 		for _, name := range []string{"Tag", "Owner", "Item", "Detail", "Link"} {
 			if name != "Tag" && name != "Link" || links && (name == "Tag" || linkModel) {
-				fmt.Fprintf(g.b, ", peopleOf[%s]()", t(name))
+				fmt.Fprintf(g.b, ", %s[%s]()", map[bool]string{true: "peopleOf", false: "actingOf"}[v == 0], t(name))
 			}
 		}
 		g.b.WriteString(")\n\n")

@@ -732,9 +732,9 @@ func targets(t *testing.T) []*target {
 	openMySQL := func(ctx context.Context, dsn string, opts ...liteorm.Option) (*liteorm.DB, error) {
 		return mysql.Open(ctx, dsn, opts...)
 	}
-	server(traits{name: "mysql", anyConflict: true, losesMin: true, nullIsNext: true, noSelfQuery: true}, "LITEORM_MYSQL_DSN", "DROP DATABASE IF EXISTS {name}", "CREATE DATABASE {name} CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin", openMySQL,
+	server(traits{name: "mysql", innodb: true, anyConflict: true, losesMin: true, nullIsNext: true, noSelfQuery: true}, "LITEORM_MYSQL_DSN", "DROP DATABASE IF EXISTS {name}", "CREATE DATABASE {name} CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin", openMySQL,
 		func(dsn string) string { return replacePath(dsn, name) })
-	server(traits{name: "mariadb", anyConflict: true, nullIsNext: true, fullUnique: true}, "LITEORM_MARIADB_DSN", "DROP DATABASE IF EXISTS {name}", "CREATE DATABASE {name} CHARACTER SET utf8mb4 COLLATE utf8mb4_nopad_bin", openMySQL,
+	server(traits{name: "mariadb", innodb: true, anyConflict: true, nullIsNext: true, fullUnique: true}, "LITEORM_MARIADB_DSN", "DROP DATABASE IF EXISTS {name}", "CREATE DATABASE {name} CHARACTER SET utf8mb4 COLLATE utf8mb4_nopad_bin", openMySQL,
 		func(dsn string) string { return replacePath(dsn, name) })
 	server(traits{name: "mssql", batchKeys: true, padsSpace: true, utf16Like: true}, "LITEORM_MSSQL_DSN", "DROP DATABASE IF EXISTS {name}", "CREATE DATABASE {name} COLLATE Latin1_General_100_BIN2",
 		func(ctx context.Context, dsn string, opts ...liteorm.Option) (*liteorm.DB, error) {
