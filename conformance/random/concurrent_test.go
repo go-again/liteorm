@@ -7,6 +7,7 @@ import (
 	"math/rand/v2"
 	"runtime"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -93,7 +94,8 @@ type crowd struct {
 // outcome files the error of a call that runs in one transaction, or is one statement.
 // begun says that it got to its commit, or to its statement.
 func (c *crowd) outcome(ctx context.Context, err error, begun, tx bool, counts ...*tally) error {
-	ended := ctx.Err() != nil && errors.Is(err, ctx.Err())
+	// A dial that runs into the deadline may return a moment before the context has ended.
+	ended := ctx.Err() != nil && errors.Is(err, ctx.Err()) || err != nil && c.ends && strings.Contains(err.Error(), "i/o timeout")
 	switch {
 	case err == nil:
 		for _, n := range counts {

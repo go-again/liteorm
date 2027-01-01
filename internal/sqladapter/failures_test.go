@@ -131,3 +131,21 @@ func TestFailedSavepointStatements(t *testing.T) {
 		t.Errorf("the transaction after the refused savepoint statements: %v", err)
 	}
 }
+
+// TestFailedNamesTheContext: a statement that finds its connection closed because ctx ended
+// reports the error of ctx, also on a pinned connection, which is gone then.
+func TestFailedNamesTheContext(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	r := runner{norm: func(err error) error { return err }}
+	for _, lost := range []error{driver.ErrBadConn, sql.ErrConnDone} {
+		if err := r.failed(ctx, lost); err != lost {
+			t.Errorf("before the context ends: %v, want %v", err, lost)
+		}
+	}
+	cancel()
+	for _, lost := range []error{driver.ErrBadConn, sql.ErrConnDone} {
+		if err := r.failed(ctx, lost); !errors.Is(err, context.Canceled) || !errors.Is(err, lost) {
+			t.Errorf("after it: %v, want the error of the context and %v", err, lost)
+		}
+	}
+}

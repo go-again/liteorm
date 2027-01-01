@@ -265,7 +265,7 @@ func (r runner) bind(ctx context.Context, query string, args []any) ([]any, erro
 // ctx ends and report that, if it sees it first; the error is the one of ctx then too.
 func (r runner) failed(ctx context.Context, err error) error {
 	err = cause(ctx, r.begun, r.norm(err))
-	if ended := ctx.Err(); ended != nil && errors.Is(err, driver.ErrBadConn) {
+	if ended := ctx.Err(); ended != nil && (errors.Is(err, driver.ErrBadConn) || errors.Is(err, sql.ErrConnDone)) {
 		return fmt.Errorf("%w: %w", ended, err)
 	}
 	return err
