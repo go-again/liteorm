@@ -127,7 +127,7 @@ _ = tx.Commit(ctx)
 
 Inside `Transaction`/`TransactionRetry` don't call `Commit` or `Rollback` on the `tx` you were given: they return `liteorm.ErrManagedTransaction` and the transaction is rolled back. Return an error to roll back.
 
-Nested `tx.Begin(ctx)` opens a savepoint; `Rollback` undoes just that savepoint. With a context that has ended, both return its error and the savepoint stays open: roll it back with a live one. Ending a savepoint also ends any opened after it; an ended handle returns an error matching `sql.ErrTxDone`. When the database has ended the whole transaction (a canceled write on SQLite, a deadlock on MySQL, a statement canceled while it runs on Postgres and MySQL, whose drivers close the connection), the nested one's error and every later one on the outer `tx` match `liteorm.ErrTransactionLost`: return it. If the connection breaks during `COMMIT`, the result is unknown: the driver's error comes back (`unexpected EOF`, `invalid connection`), nothing is retried, and a program that must know looks for a row it stored in the transaction. You pick one front-end's `NewRepo`/`Select` per call but pass the same `tx` to both.
+Nested `tx.Begin(ctx)` opens a savepoint; `Rollback` undoes just that savepoint. With a context that has ended, both return its error and the savepoint stays open: roll it back with a live one. Ending a savepoint also ends any opened after it; an ended handle returns an error matching `sql.ErrTxDone`. When the database has ended the whole transaction (a canceled write on SQLite, a deadlock on MySQL, a statement canceled while it runs on Postgres and MySQL, whose drivers close the connection), the nested one's error and every later one on the outer `tx` match `liteorm.ErrTransactionLost`: return it. If the connection breaks during `COMMIT`, the result is unknown: the error matches `liteorm.ErrUnknownResult`, `IsRetryable` is false and nothing is retried, and a program that must know looks for a row it stored in the transaction. Any other `Commit` error means nothing is stored. You pick one front-end's `NewRepo`/`Select` per call but pass the same `tx` to both.
 
 Other code in the same transaction (sqlc, a job queue, another ORM): lend LiteORM's with `postgres.Tx(tx)` (a `pgx.Tx`) or `sqlite.SQLTx(tx)` / `mysql.SQLTx(tx)` / `mssql.SQLTx(tx)` (a `*sql.Tx`), or take theirs with `tx, err := postgres.WrapTx(db, pgxTx)` / `mysql.WrapTx(db, sqlTx)`, begun on the pool of `postgres.Pool(db)` / `mysql.SQLDB(db)`. Whoever began the transaction ends it: `Commit`/`Rollback` on a wrapped one return `liteorm.ErrManagedTransaction`, and `liteorm.Transaction` on it is a savepoint.
 
@@ -161,6 +161,7 @@ errors.Is(err, liteorm.ErrDeadlock)
 errors.Is(err, liteorm.ErrSerialization)
 errors.Is(err, liteorm.ErrLockTimeout)
 liteorm.IsRetryable(err) // any of the three above: roll back and retry
+errors.Is(err, liteorm.ErrUnknownResult)  // the connection broke during COMMIT: stored or not, nobody knows; not retryable
 errors.Is(err, liteorm.ErrReadOnly)       // write in a read-only tx or database; not retryable
 errors.Is(err, liteorm.ErrPermission)     // the user may not do what the statement asks
 errors.Is(err, liteorm.ErrAuthentication)           // the server refused the login (from Open)

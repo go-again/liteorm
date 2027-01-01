@@ -301,7 +301,8 @@ func (t *Tx) BeginTx(ctx context.Context, opts TxOptions) (*Tx, error) {
 	return t.Begin(ctx)
 }
 
-// Commit commits the transaction (or releases the savepoint). On the transaction that
+// Commit commits the transaction (or releases the savepoint). When the connection fails before
+// the database answers, the error matches ErrUnknownResult. On the transaction that
 // Transaction passes to its callback, and on one that other code began (see DB.WrapTx),
 // it does nothing but return an error that matches ErrManagedTransaction.
 func (t *Tx) Commit(ctx context.Context) error {

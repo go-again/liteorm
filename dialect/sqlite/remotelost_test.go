@@ -89,6 +89,25 @@ func TestRemote_TransactionGoesOn(t *testing.T) {
 	}
 }
 
+// TestRemote_CommitWithoutAnswer: a COMMIT that the server doesn't answer leaves it open
+// whether the work is stored, and one that it refuses doesn't.
+func TestRemote_CommitWithoutAnswer(t *testing.T) {
+	ctx := context.Background()
+	db, srv := openRemoteFakeServer(t)
+	lost := errors.New("connection reset by peer")
+	srv.LoseCommit(lost)
+	err := liteorm.Transaction(ctx, db, func(tx *liteorm.Tx) error {
+		_, err := tx.Exec(ctx, "INSERT INTO ro (n) VALUES (1)")
+		return err
+	})
+	if !errors.Is(err, liteorm.ErrUnknownResult) || !errors.Is(err, lost) || liteorm.IsRetryable(err) {
+		t.Errorf("a lost answer: %v, want ErrUnknownResult and the driver's error", err)
+	}
+	if n := countRo(t, db); n != 1 {
+		t.Errorf("%d rows are stored, want 1", n)
+	}
+}
+
 func countRo(t *testing.T, db *liteorm.DB) (n int) {
 	t.Helper()
 	if err := db.QueryRow(context.Background(), "SELECT count(*) FROM ro").Scan(&n); err != nil {

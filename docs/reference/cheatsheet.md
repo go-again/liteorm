@@ -152,6 +152,7 @@ On Postgres: `postgres.Listen`, `postgres.Notify`, `postgres.Pool` (see [Postgre
 | `liteorm.ErrUnique` · `ErrForeignKey` · `ErrNotNull` · `ErrCheck` · `ErrExclusion` (Postgres) | a constraint |
 | `liteorm.ErrDeadlock` · `ErrSerialization` · `ErrLockTimeout` | contention: retry the transaction |
 | `liteorm.ErrReadOnly` · `ErrInvalidArgument` | a write that can't be accepted · a value the databases disagree on |
+| `liteorm.ErrUnknownResult` | the connection broke during the `COMMIT`: the transaction is stored or not; not retryable |
 | `liteorm.ErrPermission` · `ErrAuthentication` | the user may not do that · the server refused the login |
 | `liteorm.ErrManagedTransaction` | `Commit` or `Rollback` inside a `Transaction` function, or on a transaction made by `WrapTx` |
 | `liteorm.ErrUnsupported` | something the backend lacks; `ErrNoTransactions`, `ErrNoConnPinning`, `ErrNoPing` and `sqlite.ErrUnsupportedSession` match it too |

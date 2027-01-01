@@ -115,6 +115,11 @@ type Config struct {
 	// database's answer to it, so the way to the database failed or was cut short. Ended is
 	// asked before the next use of the transaction, and nothing is sent when it reports true.
 	Unanswered func(err error) bool
+	// Answered, when set, reports whether err, of a COMMIT, is the database's answer to it. Any
+	// other error matches liteorm.ErrUnknownResult, but for driver.ErrBadConn, which says that
+	// nothing was sent. Nil takes every error for an answer, as those of a database in this
+	// process are.
+	Answered func(err error) bool
 	// OneResult says that a connection can't run a statement while the rows of another one
 	// are open. In a transaction and on a pinned connection such a statement is an error
 	// then, where the driver would break the connection or wait for itself.
@@ -648,6 +653,7 @@ type txQuerier struct {
 	d     dialect.Dialect
 	ended func(context.Context, *sql.Tx) bool // Config.Ended
 	cut   func(error) bool                    // Config.Unanswered
+	heard func(error) bool                    // Config.Answered
 	saves *savepoint.Stack                    // the transaction's open savepoints
 	n     int                                 // the savepoint's number in saves; 0 for the transaction itself
 	last  *atomic.Pointer[string]             // what BeforeEnd got
@@ -740,13 +746,31 @@ func newTxAdapter(tx *sql.Tx, cfg Config) *txAdapter {
 		d:      cfg.Dialect,
 		ended:  cfg.Ended,
 		cut:    cfg.Unanswered,
+		heard:  cfg.Answered,
 		saves:  &shared.saves,
 		last:   &shared.last,
 	}}
 }
 
-func (t *txAdapter) Commit(context.Context) error   { return t.end(t.tx.Commit) }
+func (t *txAdapter) Commit(context.Context) error   { return t.end(t.commit) }
 func (t *txAdapter) Rollback(context.Context) error { return t.end(t.tx.Rollback) }
+
+// commit commits t.tx. When the COMMIT was sent and got no answer, the error says so.
+func (t *txAdapter) commit() error {
+	// A connection that an earlier statement broke takes no COMMIT, and not every driver says
+	// so in the error of its Commit.
+	broken := false
+	if err := t.saves.LastFailed(); err != nil && t.heard != nil && !t.heard(err) && t.ended != nil && t.cut == nil { // else settle has asked
+		ctx, cancel := context.WithTimeout(context.Background(), resetTimeout)
+		broken = t.ended(ctx, t.tx)
+		cancel()
+	}
+	err := t.tx.Commit()
+	if err == nil || t.heard == nil || broken || t.heard(err) || errors.Is(err, sql.ErrTxDone) || errors.Is(err, driver.ErrBadConn) {
+		return err
+	}
+	return fmt.Errorf("%w: %w", liteorm.ErrUnknownResult, err)
+}
 
 // end runs finish, the Commit or Rollback of t.tx. A transaction the database has ended
 // has nothing to finish, but its connection goes back to the pool.

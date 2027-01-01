@@ -10,6 +10,7 @@ package remotefake
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"database/sql"
 	"database/sql/driver"
@@ -34,6 +35,8 @@ type Server struct {
 	capturing map[*Conn]bool
 	// failEndCapture makes EndCapture fail and leave the capture running.
 	failEndCapture bool
+	// lostCommit is the error of each COMMIT, which the database runs all the same.
+	lostCommit error
 }
 
 // Capturing reports how many open connections have a changeset capture running.
@@ -49,6 +52,14 @@ func (s *Server) FailEndCapture() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.failEndCapture = true
+}
+
+// LoseCommit makes every later COMMIT return err though the database has run it, as when its
+// answer is lost on the way.
+func (s *Server) LoseCommit(err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.lostCommit = err
 }
 
 // Calls returns the wire operations invoked so far, each formatted as
@@ -154,7 +165,13 @@ type tx struct {
 	c *Conn
 }
 
-func (t tx) Commit() error   { return t.end(t.Tx.Commit) }
+func (t tx) Commit() error {
+	err := t.end(t.Tx.Commit)
+	t.c.srv.mu.Lock()
+	defer t.c.srv.mu.Unlock()
+	return cmp.Or(err, t.c.srv.lostCommit)
+}
+
 func (t tx) Rollback() error { return t.end(t.Tx.Rollback) }
 
 func (t tx) end(finish func() error) error {

@@ -91,6 +91,17 @@ var (
 // still there.
 var ErrTransactionLost = fmt.Errorf("liteorm: the database has ended the transaction itself: %w", sql.ErrTxDone)
 
+// ErrUnknownResult is matched by the error of a Commit, and of Transaction and its siblings,
+// when the COMMIT was sent and the connection failed before the database answered it. The work
+// of the transaction is stored or it isn't, all of it or nothing, and only the database can
+// tell. The error wraps the driver's. IsRetryable is false for it, since a second attempt may
+// do the work twice, and TransactionRetry doesn't make one: store a row with an id of your own
+// in the transaction and look for it, or make the work safe to repeat.
+//
+// Any other error that a COMMIT ends with is the database's answer, and nothing is stored. A
+// statement outside a transaction that gets no answer returns the driver's error alone.
+var ErrUnknownResult = errors.New("liteorm: the database didn't answer the COMMIT, so the transaction may be stored or not")
+
 // ErrInvalidArgument is wrapped by the error for a bind argument the databases
 // disagree on: an unsigned integer above math.MaxInt64, or a floating-point NaN
 // or infinity. Every backend refuses one before it sends the statement, so nothing
@@ -192,7 +203,10 @@ func IsNoRows(err error) bool { return errors.Is(err, ErrNoRows) }
 
 // IsRetryable reports whether err is a transient transaction failure — a
 // deadlock, a serialization failure or a lock wait timeout — that is safe to
-// retry after rolling back.
+// retry after rolling back. It is false for an error that matches ErrUnknownResult.
 func IsRetryable(err error) bool {
+	if errors.Is(err, ErrUnknownResult) {
+		return false
+	}
 	return errors.Is(err, ErrDeadlock) || errors.Is(err, ErrSerialization) || errors.Is(err, ErrLockTimeout)
 }

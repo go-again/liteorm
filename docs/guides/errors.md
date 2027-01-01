@@ -22,6 +22,7 @@ All of them live in the core package, `liteorm.org` (imported as `liteorm`):
 | `liteorm.ErrReadOnly` | a write in a read-only transaction or database (not retryable) |
 | `liteorm.ErrPermission` | the connected user is not allowed to do what the statement asks (not retryable) |
 | `liteorm.ErrAuthentication` | the server refused the login (not retryable) |
+| `liteorm.ErrUnknownResult` | the connection broke before the database answered a `COMMIT`, so [nobody knows whether the transaction is stored](transactions.md#when-a-commit-gets-no-answer) (not retryable) |
 | `liteorm.ErrInvalidArgument` | a bind argument the databases disagree on: an unsigned integer above `math.MaxInt64` (but for a `BIGINT UNSIGNED` field), a floating-point NaN or infinity, or a time in a year the database doesn't store; on a remote SQLite session also a string that isn't valid UTF-8 |
 | `liteorm.ErrManagedTransaction` | `Commit` or `Rollback` on the transaction that `Transaction` or `TransactionRetry` (or its `Value` form) passed to your function, which the helper ends itself |
 | `liteorm.ErrUnsupported` | the backend or the dialect cannot perform the operation (matched by the three below and by LiteORM's errors for a feature the backend or dialect lacks) |

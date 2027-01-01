@@ -104,7 +104,7 @@ func OpenConfig(ctx context.Context, cfg *driver.Config, opts ...liteorm.Option)
 		return nil, normalizeError(err)
 	}
 	d, probeErr := probeDialect(serverProbes(ctx, db))
-	conf := sqladapter.Config{Dialect: d, Normalize: normalizer(d), Args: bindZeroTime(cfg.Loc), Native: sqladapter.KeepMarks, Ended: txEnded, OneResult: true}
+	conf := sqladapter.Config{Dialect: d, Normalize: normalizer(d), Args: bindZeroTime(cfg.Loc), Native: sqladapter.KeepMarks, Ended: txEnded, Answered: answered, OneResult: true}
 	if !cfg.InterpolateParams { // which asks for no prepared statements
 		conf.Rounds = func(databaseType string) bool { return databaseType == "FLOAT" }
 	}
@@ -129,6 +129,12 @@ func txEnded(ctx context.Context, tx *sql.Tx) bool {
 	_, err := tx.ExecContext(ctx, "ROLLBACK TO SAVEPOINT liteorm_probe")
 	noSavepoint, ok := errors.AsType[*driver.MySQLError](err)
 	return ok && noSavepoint.Number == erDoesNotExist
+}
+
+// answered reports whether err is the server's answer to a statement.
+func answered(err error) bool {
+	_, ok := errors.AsType[*driver.MySQLError](err)
+	return ok
 }
 
 // bindZeroTime returns a sqladapter.Config.Args function that binds the zero

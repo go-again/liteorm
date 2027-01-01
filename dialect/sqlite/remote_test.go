@@ -21,7 +21,13 @@ import (
 // connections, like quicSQL's, ignore the read-only hint of a transaction.
 func openRemoteFake(t *testing.T) *liteorm.DB {
 	t.Helper()
-	sdb, _, err := remotefake.Open(filepath.Join(t.TempDir(), "remote.db"))
+	db, _ := openRemoteFakeServer(t)
+	return db
+}
+
+func openRemoteFakeServer(t *testing.T) (*liteorm.DB, *remotefake.Server) {
+	t.Helper()
+	sdb, srv, err := remotefake.Open(filepath.Join(t.TempDir(), "remote.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -30,7 +36,7 @@ func openRemoteFake(t *testing.T) *liteorm.DB {
 	if _, err := db.Exec(context.Background(), "CREATE TABLE ro (id INTEGER PRIMARY KEY, n INTEGER NOT NULL)"); err != nil {
 		t.Fatal(err)
 	}
-	return db
+	return db, srv
 }
 
 // TestRemote_ReadOnlyTxRefused: a remote session cannot make a transaction

@@ -345,7 +345,7 @@ func (b *binding) commit(ctx context.Context) error {
 		_ = b.cut()
 		return ended
 	}
-	return b.finish(func() error { return b.tx.Commit(ctx) })
+	return b.finish(func() error { return commit(ctx, b.tx) })
 }
 
 func (b *binding) rollback(ctx context.Context) error {

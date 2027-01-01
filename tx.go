@@ -189,7 +189,7 @@ func noValue(fn func(tx *Tx) error) func(tx *Tx) (struct{}, error) {
 // returns fn's value once the transaction has committed, or, nested, once fn's
 // work is part of the enclosing transaction. When fn fails, or the
 // commit does, the value is the zero R whatever fn returned, since what it
-// describes was rolled back.
+// describes was rolled back, or may have been (see ErrUnknownResult).
 //
 //	order, err := liteorm.TransactionValue(ctx, db, func(tx *liteorm.Tx) (Order, error) {
 //		o := Order{CustomerID: id}
@@ -280,7 +280,7 @@ type RetryPolicy struct {
 // normalized identically across every backend, so the same retry loop is
 // correct on SQLite, Postgres, MySQL, and SQL Server. Each attempt
 // begins a fresh transaction, so fn must be safe to run more than once. A
-// non-retryable error, or success, returns immediately; the last error is
+// non-retryable error, such as ErrUnknownResult, or success, returns immediately; the last error is
 // returned once attempts are exhausted. When ctx ends between attempts,
 // TransactionRetry stops and returns an error matching both ctx.Err() and the
 // last attempt's error.

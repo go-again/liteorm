@@ -106,6 +106,7 @@ func newPool(db *sql.DB, ids guids) *pool {
 		Native:         nativeValuer,
 		ResetIsolation: resetIsolation,
 		Ended:          txEnded,
+		Answered:       answered,
 		OneResult:      true,
 	})}
 }
@@ -121,6 +122,16 @@ func txEnded(ctx context.Context, tx *sql.Tx) bool {
 		return refused.Number == 0
 	}
 	return err == nil && open == 0 || errors.Is(err, driver.ErrBadConn)
+}
+
+// answered reports whether err is the server's answer to a statement. An error with which it
+// closes the connection doesn't tell what became of the statement.
+func answered(err error) bool {
+	if _, fatal := errors.AsType[mssqldriver.ServerError](err); fatal {
+		return false
+	}
+	_, ok := errors.AsType[mssqldriver.Error](err)
+	return ok
 }
 
 // nativeValuer reports whether the driver declares a parameter of v's own SQL

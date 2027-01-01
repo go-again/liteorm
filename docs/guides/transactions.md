@@ -16,7 +16,7 @@ For exhaustive API detail, see the reference at [pkg.go.dev/liteorm.org](https:/
 
 A `Commit` with a context that has ended also returns its error, on every backend, and nothing is stored. Once the `COMMIT` is on its way, the end of the context no longer stops it: the call waits for the server and returns its answer, so a deadline doesn't limit how long the `COMMIT` itself takes.
 
-When the connection breaks while the `COMMIT` runs, nobody can tell whether the work is stored: `Commit` and `liteorm.Transaction` then return the driver's error of a lost connection, such as `unexpected EOF` or `invalid connection`, which matches none of LiteORM's errors. LiteORM doesn't repeat anything by itself, and `TransactionRetry` doesn't run its function again, since the work might be done twice. A program that must know stores a row with an id of its own in the transaction, and looks for it afterward. The same holds for a single write outside a transaction.
+When the connection breaks while the `COMMIT` runs, the work may be stored or not: see [when a COMMIT gets no answer](#when-a-commit-gets-no-answer).
 
 ```go
 tx, err := db.Begin(ctx)
@@ -89,6 +89,26 @@ When the statement ran in a [nested transaction](#nested-transactions-are-savepo
 A remote [quicSQL](quicsql.md) session differs in both respects. A statement that got no answer, because its context ended while it ran or the connection failed, ends the transaction there also when it was a read, and nesting doesn't help. LiteORM notices without a nested transaction: at the next use of the transaction it asks the server whether it is still there, and that use, every later statement and `Commit` then fail with `liteorm.ErrTransactionLost`. Nothing of the transaction is stored.
 
 A change of the schema on MySQL and MariaDB is the case that comes without an error. `CREATE`, `ALTER` and `DROP` commit whatever the transaction did before them, and what follows is stored statement by statement, so an error returned from `liteorm.Transaction` afterward undoes nothing. A transaction nested in it after that fails with `liteorm.ErrTransactionLost` (the server's error 1305, a savepoint that does not exist), although its own statements are stored. So change the schema, by hand or with `AutoMigrate`, before the transaction and not in it. SQLite, Postgres and SQL Server roll a change of the schema back with the rest.
+
+## When a COMMIT gets no answer
+
+When the connection breaks after the `COMMIT` was sent and before the database answered, nobody can tell whether the work is stored: all of it is, or nothing. `Commit`, `liteorm.Transaction` and its siblings then return an error that matches `liteorm.ErrUnknownResult` and wraps the driver's, such as `unexpected EOF` or `invalid connection`. LiteORM doesn't repeat anything by itself: `liteorm.IsRetryable` is false, and `TransactionRetry` doesn't run its function again, since the work might be done twice. A program that must know stores a row with an id of its own in the transaction, and looks for it afterward:
+
+```go
+err := liteorm.Transaction(ctx, db, func(tx *liteorm.Tx) error {
+	if err := orm.NewRepo[Payment](tx).Create(ctx, &p); err != nil { // the program made p.ID
+		return err
+	}
+	return book(ctx, tx, p)
+})
+if errors.Is(err, liteorm.ErrUnknownResult) {
+	_, err = orm.NewRepo[Payment](db).Get(ctx, p.ID) // no error: it is stored
+}
+```
+
+The server may still be at work on the `COMMIT` then, so look again after a moment before you take a missing row for the answer.
+
+Any other error of the `COMMIT` is the database's answer, and nothing is stored. A SQLite database in the same process always answers; a remote [quicSQL](quicsql.md) server may not. A single write outside a transaction can lose its answer in the same way, and returns only the driver's error.
 
 ## The closure helper
 

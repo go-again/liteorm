@@ -106,6 +106,8 @@ func (c *crowd) outcome(ctx context.Context, err error, begun, tx bool, counts .
 		return nil
 	case ended && (tx || !begun), c.killed && plainError(err) && !begun: // no commit was sent
 		return nil
+	case c.killed && plainError(err) && tx && !errors.Is(err, liteorm.ErrUnknownResult): // the server refused it
+		return nil
 	case ended, c.killed && plainError(err):
 		for _, n := range counts {
 			n.maybe.Add(1)

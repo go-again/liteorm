@@ -79,6 +79,14 @@ func (s *Stack) Failed(err error) {
 	s.failed = err
 }
 
+// LastFailed returns the error of the last statement that failed since a savepoint last
+// ended, or nil.
+func (s *Stack) LastFailed() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.failed
+}
+
 // Aborted returns err with the error of the last statement that failed since a savepoint
 // last ended.
 func (s *Stack) Aborted(err error) error {

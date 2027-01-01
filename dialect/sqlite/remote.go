@@ -67,6 +67,7 @@ var errRemoteReadOnly = unsupported.Mark(errors.New("sqlite: read-only transacti
 func remoteConfig() sqladapter.Config {
 	r := new(remoteSession)
 	cfg := sqladapter.Config{Dialect: sqlgen.SQLite, Normalize: normalizeRemote, Refuse: r.refuse, Args: r.bind, HoldsTime: holdsTime, HoldsText: r.holdsText, TextTime: textZone{}.read, Native: sqladapter.KeepMarks, Ended: remoteTxEnded, Unanswered: unanswered, Volatile: inMemory}
+	cfg.Answered = func(err error) bool { return !r.server() || !unanswered(err) }
 	begin := cfg
 	cfg.Begin = func(ctx context.Context, src sqladapter.TxBeginner, opts liteorm.TxOptions) (liteorm.BackendTx, error) {
 		if err := r.learn(ctx, src); err != nil { // a transaction can't be asked

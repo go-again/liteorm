@@ -769,6 +769,9 @@ func (t *txAdapter) Commit(ctx context.Context) error {
 		if sent = ctx.Err() == nil; sent {
 			ctx = context.WithoutCancel(ctx)
 		}
+		if t.bound == nil {
+			return commit(ctx, t.tx)
+		}
 		return t.tx.Commit(ctx)
 	})
 	if sent { // the end of ctx since then is not why it failed
@@ -780,6 +783,19 @@ func (t *txAdapter) Commit(ctx context.Context) error {
 		}
 	}
 	return withContextError(ctx, err)
+}
+
+// commit commits tx, a transaction and no savepoint. When the COMMIT was sent and the server
+// didn't say what became of it, the error says so.
+func commit(ctx context.Context, tx pgx.Tx) error {
+	err := tx.Commit(ctx)
+	if err == nil || errors.Is(err, pgx.ErrTxClosed) || errors.Is(err, pgx.ErrTxCommitRollback) || pgconn.SafeToRetry(err) {
+		return err
+	}
+	if pg, ok := errors.AsType[*pgconn.PgError](err); ok && pg.Code != stateResolutionUnknown && pg.Code != stateCompletionUnknown {
+		return err
+	}
+	return fmt.Errorf("%w: %w", liteorm.ErrUnknownResult, err)
 }
 
 // Rollback of a savepoint closes the rows that are open first: the server takes no
@@ -898,6 +914,8 @@ const (
 	stateDeadlockDetected    = "40P01"
 	stateSerialization       = "40001"
 	stateLockNotAvailable    = "55P03" // lock_timeout or NOWAIT
+	stateResolutionUnknown   = "08007" // the server lost the one it passed a COMMIT on to
+	stateCompletionUnknown   = "40003"
 	stateReadOnlyTransaction = "25006" // a read-only transaction or a hot standby
 	stateInsufficientPrivs   = "42501"
 	stateInvalidPassword     = "28P01"
