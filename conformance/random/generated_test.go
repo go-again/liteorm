@@ -94,9 +94,6 @@ type genSource struct {
 	unfound []string
 	// stamped are the columns, as table.column, that the server gives a new value at each write.
 	stamped []string
-	// unnumbered are the tables whose integer key has no sequence, in which a model that takes
-	// the key for the database's to number can't create a row, in the original as in a new one.
-	unnumbered []string
 	// differs are the parts of the original that a new table of the model lacks or has in
 	// another form, each as a text of the line that says so.
 	differs []string
@@ -224,7 +221,6 @@ func fillCell(v reflect.Value, name string, opts map[string]string, n int) {
 type generatedModel struct {
 	backend, source string
 	kept            []string // the indexes that its comment names
-	ordered         []string // those of them that only have another order of NULLs
 	model           interface {
 		people
 		save(ctx context.Context, sess liteorm.Session, stamped []string) (rows any, err error)
@@ -396,14 +392,22 @@ func (generatedPeople[T]) find(ctx context.Context, sess liteorm.Session, but []
 // declaredPart is the type at the start of a column's definition, with its lengths.
 var declaredPart = regexp.MustCompile(`^(.*?)(?: notnull=| nullable=| NOT NULL| NULL| DEFAULT| COLLATE| CHARACTER SET| AUTO_INCREMENT| GENERATED| CHECK| COMMENT| ON UPDATE| /\*|$)`)
 
+// computedPart matches the definition of a column whose value the database computes, for which
+// a new table of the model has a plain one that can hold a NULL.
+var computedPart = regexp.MustCompile(` GENERATED | generated=[^ ]| hidden=[23]| computed=[^ ]`)
+
 // typesAndIndexes returns what a model that gen.FromDB wrote says of the table: the types of
-// its columns, its key and its indexes. SQLite keeps the letter case of a type as written.
+// its columns and which are NOT NULL, its key and its indexes. SQLite keeps the letter case of a type as written.
 func (c catalog) typesAndIndexes(table string, tr *traits) catalog {
 	out := catalog{table: {}}
 	for p, def := range c[table] {
 		switch {
 		case strings.HasPrefix(p, "column "):
-			def = declaredPart.FindStringSubmatch(def)[1]
+			null := ""
+			if required(def) && !computedPart.MatchString(def) {
+				null = " NOT NULL"
+			}
+			def = declaredPart.FindStringSubmatch(def)[1] + null
 			if tr.name == "sqlite" {
 				def = strings.ToLower(def)
 			}
@@ -416,7 +420,7 @@ func (c catalog) typesAndIndexes(table string, tr *traits) catalog {
 }
 
 // keptIndex matches a line of a model's comment on an index that the tags don't declare.
-var keptIndex = regexp.MustCompile(`(?m)^//   - index (.*?): (a tag would declare another one: NULL order: )?`)
+var keptIndex = regexp.MustCompile(`(?m)^//   - index (.*?): `)
 
 // generatedSources are the schemas for a target: those of TestGrammar, one with every Go
 // type, those of other tools, and some of the generated shapes and worlds.
@@ -439,7 +443,7 @@ func generatedSources(tg, second *target) []genSource {
 // TestGeneratedModels generates a model of each table of generatedSources with gen.FromDB and
 // compiles them, in a second run of this test with one more file. There, orm.Diff of a model
 // and its table is empty, but for the indexes that the comment of the model names, which are
-// those of a source's kept and, on Postgres, those with another order of NULLs. Reading
+// those of a source's kept. Reading
 // every row and saving it changes no value, and a row is found by its values. And a new table
 // of the model has the types and the indexes of the original in the database's catalog.
 // The variables are those of TestRandom.
@@ -497,17 +501,13 @@ func TestGeneratedModels(t *testing.T) {
 				t.Logf("%s, %s:\n%s", tg.traits.name, src.name, source(got))
 			}
 			for _, m := range got {
-				var kept, ordered []string
+				var kept []string
 				for _, k := range keptIndex.FindAllStringSubmatch(source([]gen.Model{m}), -1) {
-					if k[2] != "" {
-						ordered = append(ordered, k[1])
-					} else {
-						kept = append(kept, k[1])
-					}
+					kept = append(kept, k[1])
 				}
 				m.GoName = fmt.Sprintf("Generated%03d", len(models))
 				models = append(models, m)
-				fmt.Fprintf(&list, "\t\t{%q, %q, %#v, %#v, generatedOf[%s]()},\n", tg.traits.name, src.name, kept, ordered, m.GoName)
+				fmt.Fprintf(&list, "\t\t{%q, %q, %#v, generatedOf[%s]()},\n", tg.traits.name, src.name, kept, m.GoName)
 			}
 		}
 		_ = wipe(ctx, db, &tg.traits)
@@ -581,13 +581,11 @@ func (src genSource) check(ctx context.Context, t *testing.T, db *liteorm.DB, tr
 	must(err)
 	rows := map[string]any{}
 	var kept []string
-	ordered := 0
 	for _, m := range models {
 		table := m.model.table()
 		kept = append(kept, m.kept...)
-		ordered += len(m.ordered)
 		ch, err := m.model.diff(ctx, db)
-		ch.RemovedIndexes = slices.DeleteFunc(ch.RemovedIndexes, func(x orm.IndexInfo) bool { return slices.Contains(slices.Concat(m.kept, m.ordered), x.Name) })
+		ch.RemovedIndexes = slices.DeleteFunc(ch.RemovedIndexes, func(x orm.IndexInfo) bool { return slices.Contains(m.kept, x.Name) })
 		if err != nil || !ch.Empty() {
 			t.Errorf("%s: Diff: %s, %v", table, summary(ch), err)
 		}
@@ -619,7 +617,7 @@ func (src genSource) check(ctx context.Context, t *testing.T, db *liteorm.DB, tr
 		if ch, err := m.model.diff(ctx, db); err != nil || !ch.Empty() {
 			t.Errorf("a new %s: Diff: %s, %v", table, summary(ch), err)
 		}
-		if rows[table] != nil && !slices.Contains(src.unnumbered, table) {
+		if rows[table] != nil {
 			if err := m.model.copy(ctx, db, rows[table]); err != nil {
 				t.Errorf("%s: %v", table, err)
 			}
@@ -629,15 +627,8 @@ func (src genSource) check(ctx context.Context, t *testing.T, db *liteorm.DB, tr
 				unused = slices.DeleteFunc(unused, func(s string) bool { return s == src.differs[i] })
 				continue
 			}
-			if ordered > 0 && strings.Contains(d, "only the first has ") && strings.Contains(d, "index ") {
-				ordered--
-				continue
-			}
 			t.Errorf("the original and a new table: %s", d)
 		}
-	}
-	if ordered > 0 {
-		t.Errorf("a new table has %d indexes more than its comment says", ordered)
 	}
 	if len(unused) > 0 {
 		t.Errorf("no difference between the original and a new table has %q", unused)

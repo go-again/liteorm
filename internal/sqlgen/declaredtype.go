@@ -7,17 +7,19 @@ import (
 
 // DeclaredTypesQuery, a method of every dialect, lists the columns of table with their types
 // as a CREATE TABLE would declare them, with every length, precision and scale, which
-// ColumnsQuery leaves out. The third column is 1 for a column that takes its values from a
-// sequence, by the type SERIAL or as an identity, where the type says so.
+// ColumnsQuery leaves out. The third column is 1 for a column that the database numbers: from a
+// sequence, by the type SERIAL or as an identity, by AUTO_INCREMENT, or as the key of a table
+// of SQLite that is its row id.
 //
 // SpellType, a method of every dialect, returns a type of DeclaredTypesQuery or of ColumnType
 // in the one short spelling that both share, so that equal types have equal spellings. What
 // the server's catalog then calls by another name, as Postgres does the SERIAL types, is left
 // to the caller. A name in quotes stays as it is.
 
-// DeclaredTypesQuery reads the text that CREATE TABLE gave each type, which is "" for none.
+// DeclaredTypesQuery reads the text that CREATE TABLE gave each type, which is "" for none. A
+// key that is the row id is the one that needs no index.
 func (sqliteDialect) DeclaredTypesQuery(table string) string {
-	return "SELECT name, type, 0 AS generates FROM pragma_table_xinfo(" + sqlLit(table) + ") WHERE hidden <> 1"
+	return "SELECT name, type, pk > 0 AND NOT EXISTS (SELECT 1 FROM pragma_index_list(" + sqlLit(table) + ") WHERE origin = 'pk') AS generates FROM pragma_table_xinfo(" + sqlLit(table) + ") WHERE hidden <> 1"
 }
 
 func (sqliteDialect) SpellType(sqlType string) string {
@@ -66,7 +68,7 @@ func (postgresDialect) SpellType(sqlType string) string {
 }
 
 func (mysqlDialect) DeclaredTypesQuery(table string) string {
-	return `SELECT column_name AS name, column_type AS type, 0 AS generates FROM information_schema.columns
+	return `SELECT column_name AS name, column_type AS type, CASE WHEN extra LIKE '%auto_increment%' THEN 1 ELSE 0 END AS generates FROM information_schema.columns
 WHERE table_schema = DATABASE() AND table_name = ` + mysqlLit(table) + ` ORDER BY ordinal_position`
 }
 
@@ -111,7 +113,7 @@ func (mssqlDialect) DeclaredTypesQuery(table string) string {
 	WHEN ty.name = 'vector' THEN 'vector(' + CAST((c.max_length - 8) / 4 AS varchar(5)) + ')'
 	WHEN ty.name = 'timestamp' THEN 'rowversion'
 	WHEN x.xml_collection_id IS NOT NULL THEN 'xml(' + CASE c.is_xml_document WHEN 1 THEN 'DOCUMENT ' ELSE '' END + QUOTENAME(SCHEMA_NAME(x.schema_id)) + '.' + QUOTENAME(x.name) + ')'
-	ELSE ty.name END AS type, 0 AS generates
+	ELSE ty.name END AS type, CASE WHEN c.is_identity = 1 THEN 1 ELSE 0 END AS generates
 FROM sys.columns c
 JOIN sys.types ty ON ty.user_type_id = c.user_type_id
 LEFT JOIN sys.xml_schema_collections x ON x.xml_collection_id = c.xml_collection_id AND c.xml_collection_id <> 0

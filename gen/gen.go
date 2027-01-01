@@ -71,10 +71,13 @@ type Model struct {
 	sqlTypes map[string]string
 	// computed are the columns whose value the database computes, recorded by FromDB.
 	computed map[string]bool
-	// indexes are those of the table, and notNull the columns an index of which needs to
-	// know that they hold no NULL, recorded by FromDB (see describe).
+	// indexes are those of the table, notNull its NOT NULL columns but for the key, and noAuto
+	// says that the program gives an integer key its value, recorded by FromDB (see describe).
 	indexes []index
 	notNull map[string]bool
+	noAuto  bool
+	// defaults are the defaults of the columns, which the tags leave out, recorded by FromDB.
+	defaults []note
 	// typeNotes and indexNotes say of what the tags can't declare why, and problem why they
 	// declare none of it, recorded by FromDB.
 	typeNotes, indexNotes []note
@@ -90,11 +93,14 @@ func (m Model) tag(f Field) string {
 	if m.keys[f.Column] {
 		name += ",pk"
 	}
-	kind, notNull, readOnly := scan.TagORM, "notnull", "readonly"
+	kind, notNull, readOnly, noAuto := scan.TagORM, "notnull", "readonly", "noauto"
 	if gorm {
-		kind, notNull, readOnly = scan.TagGorm, "not null", "->"
+		kind, notNull, readOnly, noAuto = scan.TagGorm, "not null", "->", "autoIncrement:false"
 	}
 	var opts []string
+	if m.noAuto && m.keys[f.Column] {
+		opts = append(opts, noAuto)
+	}
 	if t := m.sqlTypes[f.Column]; t != "" {
 		opts = append(opts, "type:"+t)
 	}
@@ -341,9 +347,11 @@ func typeExpr(t reflect.Type, m *Model) (string, bool) {
 // ([dialect.ColumnIntrospector], which every bundled backend implements), a
 // nullable column's field is a pointer (*string, *time.Time; a []byte holds
 // NULL as nil and stays as it is), and each primary-key column is tagged pk.
-// A key column is never a pointer. As for any orm model, an integer key that
-// is the table's only one is read as auto-increment; tag it noauto in a copy of
-// the model if the application assigns it.
+// A key column is never a pointer, and each other NOT NULL column is tagged notnull. As for
+// any orm model, an integer key that is the table's only one is read as auto-increment; it is
+// tagged noauto when the database gives it no number by itself, as an identity, a sequence,
+// AUTO_INCREMENT or a default that isn't constant does. Take the noauto out of a copy of the
+// model when a trigger gives the number.
 //
 // A column that the database computes from others (GENERATED ALWAYS AS, a computed column
 // of SQL Server), or a ROWVERSION, is tagged readonly, since a write that names it fails.
@@ -361,12 +369,10 @@ func typeExpr(t reflect.Type, m *Model) (string, bool) {
 //
 // An index or a type that no tag can describe has none, and WriteModels names it in the
 // comment of the struct, with the reason: an index over an expression, of another kind or
-// with a collation, for example, or on Postgres one that keeps the NULLs of its column last,
-// as the server does by itself and the index of a model doesn't. orm.Diff lists these
-// indexes as removed.
+// with a collation, for example. orm.Diff lists these indexes as removed.
 //
-// Defaults, NOT NULL, checks, foreign keys and collations are left out, apart from a notnull
-// that an index needs.
+// The comment also names the defaults of the columns, as the database writes them, which isn't
+// always the form a tag takes. Checks, foreign keys and collations are left out altogether.
 func FromDB(ctx context.Context, sess liteorm.Session, tables ...string) ([]Model, error) {
 	out := make([]Model, 0, len(tables))
 	var modelNames Idents
@@ -416,11 +422,7 @@ func FromDB(ctx context.Context, sess liteorm.Session, tables ...string) ([]Mode
 			}
 			m.Fields = append(m.Fields, Field{GoName: fieldNames.Unique(GoName(c.Name)), Column: c.Name, GoType: goType})
 		}
-		nullable := map[string]bool{}
-		for _, c := range info {
-			nullable[c.Name] = !c.NotNull
-		}
-		if err := m.describe(ctx, sess, nullable); err != nil {
+		if err := m.describe(ctx, sess, info); err != nil {
 			return nil, err
 		}
 		out = append(out, m)
@@ -578,6 +580,12 @@ func emitStruct(b *strings.Builder, m Model) {
 	fmt.Fprintf(b, "// %s maps table %q.", m.GoName, m.Table)
 	if notes := m.notes(); len(notes) > 0 {
 		b.WriteString(" The tags can't say:\n//   - " + strings.Join(notes, "\n//   - "))
+	}
+	if defaults := m.defaultNotes(); len(defaults) > 0 {
+		if len(m.notes()) > 0 {
+			b.WriteString("\n//\n//")
+		}
+		b.WriteString(" The tags leave out the defaults of the columns:\n//   - " + strings.Join(defaults, "\n//   - "))
 	}
 	fmt.Fprintf(b, "\ntype %s struct {\n", m.GoName)
 	for _, f := range m.Fields {

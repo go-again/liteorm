@@ -81,7 +81,7 @@ func TestGeneratedModelOfComputedColumn(t *testing.T) {
 			switch b.db.Dialect().Name() {
 			case "mssql":
 				mustExec(t, b.db, "CREATE TABLE ccp_sums (id BIGINT IDENTITY PRIMARY KEY, a BIGINT NOT NULL, twice AS a * 2, [index] AS a + 1 PERSISTED, stamp ROWVERSION)")
-				stamp, wantStamp = "stamp", "`orm:\"stamp,type:rowversion,readonly\"`"
+				stamp, wantStamp = "stamp", "`orm:\"stamp,type:rowversion,notnull,readonly\"`"
 			case "postgres":
 				mustExec(t, b.db, `CREATE TABLE ccp_sums (id BIGSERIAL PRIMARY KEY, a BIGINT NOT NULL, twice BIGINT GENERATED ALWAYS AS (a * 2) STORED, "index" BIGINT GENERATED ALWAYS AS (a + 1) STORED)`)
 			case "sqlite":
@@ -99,10 +99,7 @@ func TestGeneratedModelOfComputedColumn(t *testing.T) {
 				t.Fatal(err)
 			}
 			src := strings.Join(strings.Fields(buf.String()), " ")
-			wantA := "A int64 `db:\"a\"`"
-			if bigint != "" {
-				wantA = "A int64 `orm:\"a" + bigint + "\"`"
-			}
+			wantA := "A int64 `orm:\"a" + bigint + ",notnull\"`"
 			for _, want := range []string{"ID int64 `db:\"id,pk\"`", wantA, "Twice *int64 `orm:\"twice" + bigint + ",readonly\"`", "Index *int64 `orm:\"column:index" + bigint + ",readonly\"`", stamp, wantStamp} {
 				if !strings.Contains(strings.ToLower(src), strings.ToLower(want)) {
 					t.Errorf("the generated model has no %s:\n%s", want, buf.String())

@@ -140,7 +140,7 @@ func TestWriteModelsKeysNullabilityAndTableName(t *testing.T) {
 	for _, want := range []string{
 		"SchemaName string     `db:\"schema_name,pk\"`",
 		"TableName2 string     `db:\"table_name,pk\"`",
-		"Rows       int64      `db:\"rows\"`",
+		"Rows       int64      `orm:\"rows,notnull\"`",
 		"Note       *string    `db:\"note\"`",
 		"Seen       *time.Time `db:\"seen\"`",
 		"Blob       []byte     `db:\"blob\"`",

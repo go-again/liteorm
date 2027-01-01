@@ -7,6 +7,7 @@ import (
 	"reflect"
 
 	liteorm "liteorm.org"
+	"liteorm.org/internal/scan"
 )
 
 // Index is an index of a live table, without the one of the primary key.
@@ -14,9 +15,12 @@ type Index struct {
 	Name    string
 	Columns []string // the key columns, or an expression in parentheses
 	Desc    []bool   // the key columns in descending order
-	Prefix  []int    // the prefix length of each key column, 0 for the whole column
-	Unique  bool
-	Where   string // its predicate, "" for none
+	// Nulls is the option of a tag for the place of NULLs in each key column,
+	// scan.IndexOptNullsFirst or scan.IndexOptNullsLast, and "" on a database with one place.
+	Nulls  []scan.IndexOptKey
+	Prefix []int // the prefix length of each key column, 0 for the whole column
+	Unique bool
+	Where  string // its predicate, "" for none
 	// Constraint tells an index that backs a UNIQUE constraint.
 	Constraint bool
 	// Unlike says what the index has that no index of a model can, "" for nothing.

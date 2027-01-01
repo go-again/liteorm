@@ -136,10 +136,10 @@ func TestFloatReads(t *testing.T) {
 func TestGeneratedFloat(t *testing.T) {
 	type row struct {
 		ID int64   `orm:"id,pk,noauto"`
-		A  float64 `orm:"a,type:float"`
-		B  float64 `db:"b" gorm:"type:float(7,2)"`
-		C  float64 `orm:"c,type:float unsigned"`
-		D  float64 `db:"d"`
+		A  float64 `orm:"a,type:float,notnull"`
+		B  float64 `db:"b" gorm:"type:float(7,2);not null"`
+		C  float64 `orm:"c,type:float unsigned,notnull"`
+		D  float64 `orm:"d,notnull"`
 	}
 	eachMySQLServer(t, func(t *testing.T, dsn string) {
 		ctx := t.Context()

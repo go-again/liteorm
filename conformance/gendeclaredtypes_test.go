@@ -28,9 +28,9 @@ func TestMSSQLGeneratedModelDeclaresTypes(t *testing.T) {
 	}
 	src := strings.Join(strings.Fields(buf.String()), " ")
 	for _, want := range []string{
-		"Code string `orm:\"code,pk,type:varchar(20)\"`", "At time.Time `orm:\"at,type:datetime\"`", "Small *time.Time `orm:\"small,type:smalldatetime\"`",
-		"Fixed string `orm:\"fixed,type:char(6)\"`", "Body *string `orm:\"body,type:varchar(max)\"`", "Unique string `orm:\"column:unique,type:varchar(5)\"`",
-		"At2 time.Time `db:\"at2\"`", "Day time.Time `orm:\"day,type:date\"`", "Clock *time.Time `orm:\"clock,type:time(3)\"`", "Sent time.Time `orm:\"sent,type:datetimeoffset\"`", "Wide string `orm:\"wide,type:nvarchar(20)\"`", "Old *string `orm:\"old,type:text\"`", "N int64 `orm:\"n,type:int\"`",
+		"Code string `orm:\"code,pk,type:varchar(20)\"`", "At time.Time `orm:\"at,type:datetime,notnull\"`", "Small *time.Time `orm:\"small,type:smalldatetime\"`",
+		"Fixed string `orm:\"fixed,type:char(6),notnull\"`", "Body *string `orm:\"body,type:varchar(max)\"`", "Unique string `orm:\"column:unique,type:varchar(5),notnull\"`",
+		"At2 time.Time `orm:\"at2,notnull\"`", "Day time.Time `orm:\"day,type:date,notnull\"`", "Clock *time.Time `orm:\"clock,type:time(3)\"`", "Sent time.Time `orm:\"sent,type:datetimeoffset,notnull\"`", "Wide string `orm:\"wide,type:nvarchar(20),notnull\"`", "Old *string `orm:\"old,type:text\"`", "N int64 `orm:\"n,type:int,notnull\"`",
 	} {
 		if !strings.Contains(src, want) {
 			t.Errorf("the generated model has no %s:\n%s", want, buf.String())

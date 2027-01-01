@@ -6,14 +6,15 @@ import (
 	"liteorm.org/query"
 )
 
-// Item maps table "items".
+// Item maps table "items". The tags leave out the defaults of the columns:
+//   - id: 0
 type Item struct {
-	ID   int64   `db:"id,pk"`
-	Name string  `orm:"name,index:ix_body:2:desc"`
+	ID   int64   `db:"id,pk" gorm:"autoIncrement:false;index:keyed\\, too"`
+	Name string  `orm:"name,notnull,index:ix_body:2:desc"`
 	Kind *string `db:"kind" gorm:"type:enum('a','it''s, B');uniqueIndex:a\\,b"`
 	Body *string `orm:"body,index:ix_body:1:length=20"`
 	On   *bool   `db:"on"`
-	N    int64   `orm:"n,type:int unsigned"`
+	N    int64   `db:"n" gorm:"type:int unsigned;not null;index:keyed\\, too"`
 }
 
 func (Item) TableName() string { return "items" }

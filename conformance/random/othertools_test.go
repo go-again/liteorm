@@ -44,7 +44,7 @@ var otherTools = map[string][]genSource{
 			`CREATE TABLE st_text (code VARCHAR(20) PRIMARY KEY, n INT) WITHOUT ROWID`,
 			`CREATE TABLE st_none (code CHAR(3), n SMALLINT)`,
 			`INSERT INTO st_big VALUES (1, 1)`, `INSERT INTO st_text VALUES ('a', 1)`, `INSERT INTO st_none VALUES ('a', 1)`),
-			differs: []string{"column id", "primary key"}},
+			differs: []string{"column id is bigint in the first and bigint not null"}}, // SQLite takes a NULL in such a key
 	},
 	"postgres": {
 		{name: "types", create: statements(map[string][]string{"st_types": {"id"}},
@@ -74,8 +74,7 @@ var otherTools = map[string][]genSource{
 		{name: "keys", create: statements(map[string][]string{"st_serial": {"id"}, "st_small": {"id"}, "st_int": {"id"}, "st_text": {"code"}, "st_pair": {"a", "b"}},
 			`CREATE TABLE st_serial (id SERIAL PRIMARY KEY, n INT)`, `CREATE TABLE st_small (id SMALLSERIAL PRIMARY KEY, n INT)`, `CREATE TABLE st_int (id INT PRIMARY KEY, n BIGINT)`,
 			`CREATE TABLE st_text (code VARCHAR(20) PRIMARY KEY, n INT)`, `CREATE TABLE st_pair (a INT, b SMALLINT, n INT REFERENCES st_int (id), PRIMARY KEY (a, b))`,
-			`INSERT INTO st_serial (n) VALUES (1)`, `INSERT INTO st_small (n) VALUES (1)`, `INSERT INTO st_int VALUES (1, 1)`, `INSERT INTO st_text VALUES ('a', 1)`, `INSERT INTO st_pair VALUES (1, 1, 1)`),
-			unnumbered: []string{"st_int"}},
+			`INSERT INTO st_serial (n) VALUES (1)`, `INSERT INTO st_small (n) VALUES (1)`, `INSERT INTO st_int VALUES (1, 1)`, `INSERT INTO st_text VALUES ('a', 1)`, `INSERT INTO st_pair VALUES (1, 1, 1)`)},
 	},
 	"mysql":   mysqlTools(false),
 	"mariadb": mysqlTools(true),

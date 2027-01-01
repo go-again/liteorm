@@ -51,7 +51,7 @@ Each column is named after its field. When a field name occurs more than once �
 
 When the database already exists and you have no Go types for some tables, `gen.FromDB` introspects them and `gen.WriteModels` emits the struct *plus* its `TableName` method *plus* the typed columns. Each SQL column type is mapped to a Go type by its whole type name with any length or precision dropped: integer types of every width (`int`, `bigint`, `tinyint(1)`, `int unsigned`, …) become `int64`, `bit` and `boolean` become `bool`, floating types become `float64`, binary types become `[]byte`, and date and time types become `time.Time`. The same name maps to the same type on every database, except where the values wouldn't fit: `bigint unsigned` becomes `uint64`; `bit` with more than one bit on MySQL and MariaDB becomes `[]byte`; `bit` on Postgres, a string of zeros and ones, becomes `string`; and `time` on MySQL, MariaDB and SQLite, where it can be negative or longer than a day or is plain text, becomes `string`, as `time with time zone` does on Postgres; `year` on MySQL and MariaDB becomes `int64`, since the server takes the text `0` for the year 2000; and `rowversion`, `image`, `hierarchyid`, `geometry` and `geography` on SQL Server become `[]byte`. The exact decimals `numeric` and `decimal` become `string`, which keeps every digit where a `float64` would round. Everything else — character types, `uuid`, `json`, `interval`, ranges, geometric types, arrays — becomes `string`. On Postgres such a field reads and writes an array, range, `interval`, `inet` or `cidr` column as [the text the server prints](postgres.md#arrays-ranges-intervals-and-network-addresses), `{a,b}` or `[1,10)`; a geometric or `tsvector` column does not scan into a string, so re-type its field with the matching `pgtype` type (`pgtype.Point`, `pgtype.TSVector`). Re-type a generated field when you want a narrower or richer Go type, such as a decimal type. `gen.GoType` exposes the mapping, under `gen.CoarseTypes` for this one and `gen.PreciseTypes` for the sqlc plugin's. Field and struct names come from the column and table names (`user_id` → `UserID`): every character that is not a letter or digit separates words (`first-name` → `FirstName`), letters keep their script (`éclat` → `Éclat`), and a name that doesn't start with an upper-case letter gets the prefix `Col` (`2fa` → `Col2fa`), so any name gives a valid exported identifier. The one kind of column `WriteModels` can't map is one a struct tag can't name, with a comma, a backtick or surrounding spaces in its name or named `-`: it returns an error naming the column, and the table needs a hand-written model or a renamed column. When two columns of a table map to one name (`user_id` and `user.id`), the second gets a numeric suffix (`UserID2`) and each field keeps its own column tag, and two tables mapping to one name are told apart the same way. A column that would be named `TableName`, the method the struct gets, is `TableName2` by the same rule.
 
-The struct keeps what the database says about each column. A nullable column's field is a pointer (`*string`, `*time.Time`), so a NULL scans into it; a `[]byte` holds NULL as `nil` and stays as it is, and the typed column is `query.Column[string]` either way. Each primary-key column is tagged `pk` (`db:"code,pk"`), composite keys included, and a key column is never a pointer. As for any model, an integer key that is the table's only one is read as auto-increment; add `noauto` to the tag in your copy if the application assigns it. A column that the database computes from others (`GENERATED ALWAYS AS`, a computed column on SQL Server), or a `ROWVERSION`, is tagged `readonly` (`orm:"full_name,readonly"`), so writes leave it out and an insert [reads it back](declaring-models.md#columns-the-database-computes). A dialect that doesn't report nullability and keys (none of the bundled ones) gets plain fields with no `pk` tags.
+The struct keeps what the database says about each column. A nullable column's field is a pointer (`*string`, `*time.Time`), so a NULL scans into it; a `[]byte` holds NULL as `nil` and stays as it is, and the typed column is `query.Column[string]` either way. Each primary-key column is tagged `pk` (`db:"code,pk"`), composite keys included, and a key column is never a pointer. Every other `NOT NULL` column is tagged `notnull`. As for any model, an integer key that is the table's only one is read as auto-increment. When the database doesn't number it, by an identity, a sequence, `AUTO_INCREMENT` or a default that isn't constant, the key is tagged `noauto`, so `Create` writes the one you set. Take the `noauto` out of your copy if a trigger fills the key. A column that the database computes from others (`GENERATED ALWAYS AS`, a computed column on SQL Server), or a `ROWVERSION`, is tagged `readonly` (`orm:"full_name,readonly"`), so writes leave it out and an insert [reads it back](declaring-models.md#columns-the-database-computes). A dialect that doesn't report nullability and keys (none of the bundled ones) gets plain fields with no `pk` tags.
 
 ```go
 models, err := gen.FromDB(ctx, sess, "users", "orders")
@@ -71,19 +71,18 @@ The tags also say what the plain Go types don't: the types of the columns and th
 // Order maps table "orders".
 type Order struct {
 	ID       int64      `orm:"id,pk,type:int"`
-	Code     string     `orm:"code,type:varchar(20),uniqueindex:ux_orders_code"`
-	Customer int64      `orm:"customer,index:ix_orders_customer_placed"`
+	Code     string     `orm:"code,type:varchar(20),notnull,uniqueindex:ux_orders_code"`
+	Customer int64      `orm:"customer,notnull,index:ix_orders_customer_placed"`
 	Placed   *time.Time `orm:"placed,type:datetime,index:ix_orders_customer_placed:desc"`
-	Total    string     `db:"total" gorm:"type:decimal(10,2);index:ix_orders_total,where:([total]>(0))"`
+	Total    string     `db:"total" gorm:"type:decimal(10,2);not null;index:ix_orders_total,where:([total]>(0))"`
 }
 ```
 
 - **A `type:` ties the model to the database it was read from.** `datetime` is a type of SQL Server and MySQL, and Postgres has none of that name. To use one model on several databases, take the types out of your copy.
 - A field gets a `type:` only where LiteORM would make another column for its Go type: an `INT` of MySQL gets `type:int`, as an `int64` field is a `BIGINT`, and a `BIGINT` gets none.
 - The type also decides how values are bound, so that a filter finds the value you read: in the [declared types of SQL Server](../reference/dialects.md#declared-types-on-sql-server), and in the `BIGINT UNSIGNED`, `BIT(n)`, `FLOAT` and `JSON` [columns of MySQL](../reference/dialects.md#column-types) and the `DATE` of SQLite.
-- An index keeps its name, the order of its columns, `desc`, the prefix lengths of MySQL, and its predicate. The index behind a `UNIQUE` constraint is a unique index of the model. On SQLite such an index has no name of its own, so the model gives it one.
+- An index keeps its name, the order of its columns, `desc`, the prefix lengths of MySQL, and its predicate. On Postgres a column has [`nullslast` or `nullsfirst`](indexes-constraints.md#choosing-the-place-of-nulls) where the index of a model would put its `NULL`s elsewhere, which makes the model one for Postgres alone. The index behind a `UNIQUE` constraint is a unique index of the model. On SQLite such an index has no name of its own, so the model gives it one.
 - An `orm` tag can't hold a comma in a value, nor a predicate. A field that needs one has a `gorm` tag beside its `db` tag; LiteORM [reads both](declaring-models.md#the-tag-grammar).
-- A column of a unique index is tagged `notnull` on SQL Server when it is, because the index of a model leaves out the rows with a `NULL` there.
 
 Where no tag describes an index or a type, the model has none for it, and the comment of the struct names it with the reason:
 
@@ -94,9 +93,20 @@ Where no tag describes an index or a type, the model has none for it, and the co
 type Article struct {
 ```
 
-Such an index is one over an expression, one of another kind (`GIN`, full-text, clustered), or one with a collation, an operator class or `INCLUDE`. `Diff` lists it among the removed indexes, which [`AutoMigrate` never drops](migrations.md#additive-sync-with-automigrate), and a new database needs a [migration](migrations.md) that creates it. Two ordinary kinds of index belong here too, both on a column that can hold a `NULL`. On Postgres it is almost every one, unique or not, since the server keeps the `NULL`s last where the index of a model [keeps them first](indexes-constraints.md#nulls-in-index-order). On SQL Server it is a unique index that takes only one row with a `NULL`, where that of a model [takes many](indexes-constraints.md#nulls-in-a-unique-index). To have such an index in new databases, add its tag to your copy; `Diff` of the old database then lists it as changed, and nothing happens to it there.
+Such an index is one over an expression, one of another kind (`GIN`, full-text, clustered), or one with a collation, an operator class or `INCLUDE`. `Diff` lists it among the removed indexes, which [`AutoMigrate` never drops](migrations.md#additive-sync-with-automigrate), and a new database needs a [migration](migrations.md) that creates it. One ordinary kind of index belongs here too: on SQL Server, a unique index on a column that can hold a `NULL` takes only one row with a `NULL`, where that of a model [takes many](indexes-constraints.md#nulls-in-a-unique-index). To have such an index in new databases, add its tag to your copy; `Diff` of the old database then lists it as changed, and nothing happens to it there.
 
-The model doesn't say what else the table has: defaults, `NOT NULL`, checks, foreign keys, collations, comments and the name of the primary key. Add to your copy what a new database needs.
+The comment also lists the defaults of the columns, as the database writes them:
+
+```go
+// Product maps table "products". The tags leave out the defaults of the columns:
+//   - state: 'draft'::text
+//   - stock: 1
+type Product struct {
+```
+
+The text is the database's, which isn't always the form a tag takes, so the model has no `default:` for it. Where a new database needs the default, add the tag to your copy. In an `orm` tag `default:1` changes nothing of what `Create` stores, so a `stock` of 0 stays 0; in a `gorm` tag, or with `omitzero`, a zero value [is stored as the default](declaring-models.md#zero-values-and-defaults).
+
+The model doesn't say what else the table has: checks, foreign keys, collations, comments and the name of the primary key. Add to your copy what a new database needs.
 
 ## SQL to typed Go
 

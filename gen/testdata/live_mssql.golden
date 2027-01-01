@@ -6,31 +6,36 @@ import (
 	"liteorm.org/query"
 )
 
-// Item maps table "items".
+// Item maps table "items". The tags leave out the defaults of the columns:
+//   - id: (NEXT VALUE FOR [ids])
+//   - qty: ((1))
 type Item struct {
-	ID    int64   `orm:"id,pk,type:int"`
-	Name  string  `orm:"name,type:varchar(20),notnull,uniqueindex:live:2"`
-	Note  *string `db:"note"`
-	Email *string `db:"email" gorm:"uniqueIndex:live,priority:1;uniqueIndex:one,where:([email] IS NOT NULL);index:plain"`
-	Code  string  `orm:"code,type:[dbo].[code]"`
-	Qty   *int64  `orm:"qty,uniqueindex:other"`
+	ID      int64   `orm:"id,pk,type:int"`
+	Name    string  `orm:"name,type:varchar(20),notnull,uniqueindex:live:2"`
+	Note    *string `db:"note"`
+	Email   *string `db:"email" gorm:"uniqueIndex:live,priority:1;uniqueIndex:one,where:([email] IS NOT NULL);index:plain"`
+	Code    string  `orm:"code,type:[dbo].[code],notnull"`
+	Qty     *int64  `orm:"qty,uniqueindex:other"`
+	Version []byte  `orm:"version,type:timestamp,notnull"`
 }
 
 func (Item) TableName() string { return "items" }
 
 // ItemColumns are typed, compile-time-safe columns for Item.
 var ItemColumns = struct {
-	ID    query.Column[int64]
-	Name  query.Column[string]
-	Note  query.Column[string]
-	Email query.Column[string]
-	Code  query.Column[string]
-	Qty   query.Column[int64]
+	ID      query.Column[int64]
+	Name    query.Column[string]
+	Note    query.Column[string]
+	Email   query.Column[string]
+	Code    query.Column[string]
+	Qty     query.Column[int64]
+	Version query.Column[[]byte]
 }{
-	ID:    query.Col[int64]("id"),
-	Name:  query.Col[string]("name"),
-	Note:  query.Col[string]("note"),
-	Email: query.Col[string]("email"),
-	Code:  query.Col[string]("code"),
-	Qty:   query.Col[int64]("qty"),
+	ID:      query.Col[int64]("id"),
+	Name:    query.Col[string]("name"),
+	Note:    query.Col[string]("note"),
+	Email:   query.Col[string]("email"),
+	Code:    query.Col[string]("code"),
+	Qty:     query.Col[int64]("qty"),
+	Version: query.Col[[]byte]("version"),
 }

@@ -7,15 +7,17 @@ import (
 )
 
 // Item maps table "items". The tags can't say:
-//   - the type of column id: bigint, but the database numbers only an INTEGER key
 //   - the type of column any: it has none
 //   - the type of column odd: my"type, which a tag can't say
 //   - the type of column generic: string, which a tag can't say
 //   - index key, name: a tag on the auto-increment key can't hold its name
 //   - index keyed: a tag on the auto-increment key alone can't hold its predicate: price > 0
+//
+// The tags leave out the defaults of the columns:
+//   - name: 'a, `b`'
 type Item struct {
 	ID      int64    `db:"id,pk"`
-	Name    string   `orm:"name,type:varchar(20),uniqueindex:ux_items_name_price,uniqueindex:ux_items_name,uniqueindex:ux_items_name_2"`
+	Name    string   `orm:"name,type:varchar(20),notnull,uniqueindex:ux_items_name_price,uniqueindex:ux_items_name,uniqueindex:ux_items_name_2"`
 	Price   *float64 `db:"price" gorm:"type:decimal( 10, 2 );uniqueIndex:ux_items_name_price"`
 	Note    *string  `db:"note" gorm:"index:some,sort:desc,where:price > 0 AND note <> 'a\\;b\\,c'"`
 	Any     *string  `db:"any"`

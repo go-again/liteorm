@@ -17,6 +17,7 @@ import (
 	"liteorm.org/internal/livetable"
 	"liteorm.org/internal/scan"
 	"liteorm.org/internal/sqlgen"
+	"liteorm.org/orm"
 )
 
 // describer is a dialect that tells the whole type of a column, and spells it in one way.
@@ -29,7 +30,7 @@ type describer interface {
 // liveType is the type of a column of a live table.
 type liveType struct {
 	name      string
-	generates bool // the column takes its values from a sequence
+	generates bool // the database numbers the column
 }
 
 // declaredTypes returns the types of the columns of table by name, and nil on a dialect that
@@ -58,13 +59,14 @@ func declaredTypes(ctx context.Context, sess liteorm.Session, table string) (map
 
 // describe gives the fields of m, which has the columns and keys of its table and the types
 // of declaredType, the types and indexes of the table that their tags can say, and notes the
-// others. nullable tells of the columns that are not NOT NULL. A struct with the tags is
-// compared with the table as orm.Diff does it, and whatever differs is taken back.
-func (m *Model) describe(ctx context.Context, sess liteorm.Session, nullable map[string]bool) error {
+// others. info has what the database tells of each column. A struct with the tags is compared
+// with the table as orm.Diff does it, and whatever differs is taken back.
+func (m *Model) describe(ctx context.Context, sess liteorm.Session, info map[string]orm.ColumnInfo) error {
 	types, err := declaredTypes(ctx, sess, m.Table)
 	if err != nil {
 		return err
 	}
+	m.addColumns(types, info)
 	bound := m.sqlTypes
 	if len(types) > 0 {
 		m.sqlTypes = nil
@@ -74,7 +76,7 @@ func (m *Model) describe(ctx context.Context, sess liteorm.Session, nullable map
 		if err != nil {
 			return err
 		}
-		m.addIndexes(sess.Dialect(), live, nullable)
+		m.addIndexes(sess.Dialect(), live, info)
 	}
 	fit, problem, err := m.compare(ctx, sess)
 	if err != nil {
@@ -109,11 +111,39 @@ func (m *Model) describe(ctx context.Context, sess liteorm.Session, nullable map
 
 // forget takes the types and indexes of the table back, but for the types in bound.
 func (m *Model) forget(bound map[string]string) {
-	m.sqlTypes, m.indexes, m.notNull, m.typeNotes, m.indexNotes = bound, nil, nil, nil, nil
+	m.sqlTypes, m.indexes, m.typeNotes, m.indexNotes = bound, nil, nil, nil
 }
 
 // note says why the tags leave out an index or the type of a column.
 type note struct{ name, why string }
+
+// constantDefault matches a default that is the same number for every row, as the catalogs
+// write it: 0, ((0)), '0'::bigint.
+var constantDefault = regexp.MustCompile(`^[('\s]*-?\d+[)'\s]*(::\w+)?\)*$`)
+
+// addColumns records which columns of m are NOT NULL, which have a default, and whether the
+// program numbers the key, which only a column in types tells.
+func (m *Model) addColumns(types map[string]liveType, info map[string]orm.ColumnInfo) {
+	for _, f := range m.Fields {
+		c := info[f.Column]
+		live, known := types[f.Column]
+		hasDefault := c.Default != nil && !strings.EqualFold(strings.Trim(*c.Default, "() "), "null")
+		if m.autoKey(f) && known && !live.generates && (!hasDefault || constantDefault.MatchString(*c.Default)) {
+			m.noAuto = true
+		}
+		// The column of a new table is a plain one where this one is computed, and an insert
+		// leaves it out. But the server fills a ROWVERSION there too.
+		if c.NotNull && !m.keys[f.Column] && (!m.computed[f.Column] || live.name == "rowversion") {
+			if m.notNull == nil {
+				m.notNull = map[string]bool{}
+			}
+			m.notNull[f.Column] = true
+		}
+		if hasDefault && !live.generates && !m.computed[f.Column] {
+			m.defaults = append(m.defaults, note{f.Column, cmp.Or(*c.Default, "''")})
+		}
+	}
+}
 
 // index is an index of the table that the tags of the model's fields declare.
 type index struct {
@@ -124,7 +154,7 @@ type index struct {
 
 // addIndexes gives m the indexes among live that tags may be able to describe, and a note of
 // each other one.
-func (m *Model) addIndexes(d dialect.Dialect, live []livetable.Index, nullable map[string]bool) {
+func (m *Model) addIndexes(d dialect.Dialect, live []livetable.Index, info map[string]orm.ColumnInfo) {
 	taken := map[string]bool{}
 	for _, l := range live {
 		taken[strings.ToLower(l.Name)] = true
@@ -140,7 +170,7 @@ func (m *Model) addIndexes(d dialect.Dialect, live []livetable.Index, nullable m
 			}
 			taken[strings.ToLower(ix.name)] = true
 		}
-		if l.Unique && l.Where == modelScope(d, l.Columns, nullable) && !besidePlain(l, live) {
+		if l.Unique && l.Where == modelScope(d, l.Columns, info) && !besidePlain(l, live) {
 			ix.Where = "" // an index without a predicate has it
 		}
 		why := l.Unlike
@@ -156,27 +186,19 @@ func (m *Model) addIndexes(d dialect.Dialect, live []livetable.Index, nullable m
 		}
 		tagged[strings.ToLower(ix.name)] = ix.name
 		m.indexes = append(m.indexes, ix)
-		for _, f := range m.Fields {
-			if !nullable[f.Column] && !m.keys[f.Column] && ix.has(f.Column) && nullabilityCounts(d, l.Unique, f) {
-				if m.notNull == nil {
-					m.notNull = map[string]bool{}
-				}
-				m.notNull[f.Column] = true
-			}
-		}
 	}
 }
 
 // modelScope returns the predicate that the unique index of a model on the columns cols has on
 // d by itself, as the catalog writes it: none, but on SQL Server, where it leaves out the rows
 // with a NULL in a column that can hold one.
-func modelScope(d dialect.Dialect, cols []string, nullable map[string]bool) string {
+func modelScope(d dialect.Dialect, cols []string, info map[string]orm.ColumnInfo) string {
 	if !d.Features().Has(dialect.FeatUniqueNullsNotDistinct | dialect.FeatPartialIndex) {
 		return ""
 	}
 	var conds []string
 	for _, c := range cols {
-		if nullable[c] {
+		if !info[c].NotNull {
 			conds = append(conds, string(d.QuoteIdent(nil, c))+" IS NOT NULL")
 		}
 	}
@@ -194,12 +216,19 @@ func besidePlain(l livetable.Index, live []livetable.Index) bool {
 	})
 }
 
-// nullabilityCounts reports whether an index on f's column depends on d on whether f is
-// tagged notnull: SQL Server takes the rows with a NULL out of a unique index, and Postgres
-// has them first in the order of a column that can hold one, as a []byte says it can.
-func nullabilityCounts(d dialect.Dialect, unique bool, f Field) bool {
-	return unique && d.Features().Has(dialect.FeatUniqueNullsNotDistinct|dialect.FeatPartialIndex) ||
-		f.GoType == "[]byte" && d.Features().Has(dialect.FeatNullsSortHigh|dialect.FeatNullsOrder)
+// nullsOption returns the option that the place of NULLs in ix's key column i, which is f's,
+// needs in the tag, or "" where the index of a model has them there by itself: below every
+// value where the field can hold a NULL, and above otherwise.
+func (m Model) nullsOption(ix index, i int, f Field) scan.IndexOptKey {
+	if i >= len(ix.Nulls) || ix.Nulls[i] == "" {
+		return ""
+	}
+	low := (ix.Nulls[i] == scan.IndexOptNullsLast) == ix.Desc[i]
+	holdsNull := !m.keys[f.Column] && !m.notNull[f.Column] && (strings.HasPrefix(f.GoType, "*") || f.GoType == "[]byte")
+	if low == holdsNull {
+		return ""
+	}
+	return ix.Nulls[i]
 }
 
 // has reports whether column is in ix's key.
@@ -254,9 +283,9 @@ func (m Model) whereField(ix index) string {
 }
 
 // autoKey reports whether f is the one key of m and an integer, which makes it
-// auto-increment.
+// auto-increment unless its tag says noauto.
 func (m Model) autoKey(f Field) bool {
-	return m.keys[f.Column] && len(m.keys) == 1 && (f.GoType == "int64" || f.GoType == "uint64")
+	return !m.noAuto && m.keys[f.Column] && len(m.keys) == 1 && (f.GoType == "int64" || f.GoType == "uint64")
 }
 
 // addTypes gives each field the type of its column in types, when the model fit compares
@@ -373,6 +402,9 @@ func (m Model) indexOptions(f Field, kind scan.TagKind) []string {
 		if ix.Desc[i] {
 			opts = append(opts, scan.IndexSortDesc)
 		}
+		if o := m.nullsOption(ix, i, f); o != "" {
+			opts = append(opts, string(o))
+		}
 		if ix.Prefix[i] > 0 {
 			opts = append(opts, string(scan.IndexOptLength)+"="+strconv.Itoa(ix.Prefix[i]))
 		}
@@ -393,6 +425,7 @@ func (m Model) indexOptions(f Field, kind scan.TagKind) []string {
 				opts[j] = strings.Replace(o, "=", ":", 1)
 			case o == scan.IndexSortDesc:
 				opts[j] = string(scan.IndexOptSort) + ":" + o
+			case o == string(scan.IndexOptNullsFirst), o == string(scan.IndexOptNullsLast):
 			default:
 				opts[j] = string(scan.IndexOptPriority) + ":" + o
 			}
@@ -440,12 +473,17 @@ func (m Model) needsGorm(f Field) bool {
 // plainIndexName reports whether an orm tag can hold name as that of an index: it has no
 // separator of the tag and doesn't read as an option.
 func plainIndexName(name string) bool {
-	_, sort := scan.ParseIndexSort(name)
-	return !strings.ContainsAny(name, ",:") && !sort && scan.IndexOptionKey(name) != scan.IndexOptIncludeDeleted &&
-		!strings.HasPrefix(strings.ToLower(name), string(scan.IndexOptLength)+"=")
+	if _, sort := scan.ParseIndexSort(name); sort {
+		return false
+	}
+	switch scan.IndexOptionKey(name) {
+	case scan.IndexOptIncludeDeleted, scan.IndexOptNullsFirst, scan.IndexOptNullsLast:
+		return false
+	}
+	return !strings.ContainsAny(name, ",:") && !strings.HasPrefix(strings.ToLower(name), string(scan.IndexOptLength)+"=")
 }
 
-// notes lists what the tags of m leave out, for the comment of its struct.
+// notes lists what the tags of m can't say, for the comment of its struct.
 func (m Model) notes() []string {
 	var out []string
 	if m.problem != "" {
@@ -466,6 +504,17 @@ func (m Model) notes() []string {
 	}
 	for i, s := range out {
 		out[i] = oneLine(s)
+	}
+	return out
+}
+
+// defaultNotes lists the defaults of m's columns, for the comment of its struct.
+func (m Model) defaultNotes() []string {
+	var out []string
+	for _, n := range m.defaults {
+		if slices.ContainsFunc(m.Fields, func(f Field) bool { return f.Column == n.name }) {
+			out = append(out, oneLine(n.name+": "+n.why))
+		}
 	}
 	return out
 }
