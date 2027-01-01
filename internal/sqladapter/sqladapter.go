@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"sync/atomic"
 	"time"
 
 	liteorm "liteorm.org"
@@ -645,6 +646,15 @@ type txQuerier struct {
 	cut   func(error) bool                    // Config.Unanswered
 	saves *savepoint.Stack                    // the transaction's open savepoints
 	n     int                                 // the savepoint's number in saves; 0 for the transaction itself
+	last  *atomic.Pointer[string]             // what BeforeEnd got
+}
+
+// BeforeEnd makes stmt run before the transaction ends, however that comes, until done is
+// called. It is for what the connection would keep and nobody else can undo: the connection is
+// back in the pool as soon as the transaction has ended. There is one such statement at a time.
+func (q txQuerier) BeforeEnd(stmt string) (done func()) {
+	q.last.Store(&stmt)
+	return func() { q.last.CompareAndSwap(&stmt, nil) }
 }
 
 func (q txQuerier) Query(ctx context.Context, query string, args ...any) (liteorm.Rows, error) {
@@ -713,6 +723,10 @@ type txAdapter struct {
 }
 
 func newTxAdapter(tx *sql.Tx, cfg Config) *txAdapter {
+	var shared struct { // by the transaction and its savepoints
+		saves savepoint.Stack
+		last  atomic.Pointer[string]
+	}
 	r := newRunner(tx, cfg)
 	r.owner = tx
 	return &txAdapter{txQuerier: txQuerier{
@@ -721,7 +735,8 @@ func newTxAdapter(tx *sql.Tx, cfg Config) *txAdapter {
 		d:      cfg.Dialect,
 		ended:  cfg.Ended,
 		cut:    cfg.Unanswered,
-		saves:  &savepoint.Stack{},
+		saves:  &shared.saves,
+		last:   &shared.last,
 	}}
 }
 
@@ -735,6 +750,11 @@ func (t *txAdapter) end(finish func() error) error {
 		t.open.CloseOthers(t.owner) // the server takes no statement while it sends them
 	}
 	defer t.open.Forget(t.owner)
+	if last := t.last.Load(); last != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), resetTimeout)
+		_, _ = t.tx.ExecContext(ctx, *last) // it fails when the connection is gone, and what it had too
+		cancel()
+	}
 	t.settle(context.Background())
 	if err := t.saves.Check(0); err != nil {
 		_ = t.tx.Rollback()

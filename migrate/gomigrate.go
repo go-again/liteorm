@@ -575,26 +575,17 @@ func (m *GoMigrator) inTx(ctx context.Context, db *liteorm.DB, lock bool, fn fun
 // locked runs fn with a handle bound to one connection. held says that a connection holds
 // the migration lock meanwhile, which it can where the dialect has one.
 func (m *GoMigrator) locked(ctx context.Context, fn func(db *liteorm.DB, held bool) error) error {
+	l, held := m.db.Dialect().(dialect.MigrationLocker)
+	if !held {
+		return m.db.RunPinned(ctx, func(db *liteorm.DB) error { return fn(db, false) })
+	}
 	pooled := false
-	err := m.db.RunPinned(ctx, func(db *liteorm.DB) error {
-		l, held := db.Dialect().(dialect.MigrationLocker)
-		if held {
-			var err error
-			if pooled, err = pinned.Pooled(ctx, db.Querier()); err != nil || pooled {
-				return err
-			}
-			if err := m.whenFree(ctx, func() error { return m.tryLock(ctx, db, false) }); err != nil {
-				return err
-			}
-			// Release it even when ctx has ended: the connection goes back to the pool.
-			defer func() {
-				uctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-				defer cancel()
-				_, _ = db.Exec(uctx, l.UnlockMigrationsSQL())
-			}()
+	err := pinned.Holding(ctx, m.db, l.UnlockMigrationsSQL(), func(db *liteorm.DB) (_ bool, err error) {
+		if pooled, err = pinned.Pooled(ctx, db.Querier()); err != nil || pooled {
+			return false, err
 		}
-		return fn(db, held)
-	})
+		return true, m.whenFree(ctx, func() error { return m.tryLock(ctx, db, false) })
+	}, func(db *liteorm.DB) error { return fn(db, true) })
 	if err != nil || !pooled {
 		return err
 	}

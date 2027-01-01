@@ -9,6 +9,7 @@ import (
 
 	liteorm "liteorm.org"
 	"liteorm.org/dialect"
+	"liteorm.org/internal/pinned"
 )
 
 // schemaAttempts bounds how often applySchema tries again after losing a race
@@ -110,26 +111,15 @@ func withSchemaLock(ctx context.Context, sess liteorm.Session, fn func(liteorm.S
 	if !ok {
 		return fn(sess)
 	}
-	locked := func(sess liteorm.Session) error {
-		if err := lockSchemaChanges(ctx, sess); err != nil {
-			return err
-		}
-		// The lock belongs to a pooled connection: release it even when ctx has
-		// ended, or the next instance would wait for as long as the pool lives.
-		defer func() {
-			uctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-			defer cancel()
-			_, _ = sess.Exec(uctx, l.UnlockSchemaChangesSQL())
-		}()
-		return fn(sess)
-	}
 	switch x := sess.(type) {
 	case *liteorm.DB:
 		if _, ok := x.Querier().(liteorm.ConnPinner); ok {
-			return x.RunPinned(ctx, func(pinned *liteorm.DB) error { return locked(pinned) })
+			take := func(conn *liteorm.DB) (bool, error) { return true, lockSchemaChanges(ctx, conn) }
+			return pinned.Holding(ctx, x, l.UnlockSchemaChangesSQL(), take, func(conn *liteorm.DB) error { return fn(conn) })
 		}
 	case *liteorm.Tx:
-		return locked(x)
+		take := func() error { return lockSchemaChanges(ctx, x) }
+		return pinned.HoldingTx(ctx, x, l.UnlockSchemaChangesSQL(), take, func() error { return fn(x) })
 	}
 	return fn(sess)
 }
