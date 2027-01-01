@@ -121,10 +121,16 @@ func TestOutputTypes(t *testing.T) {
 		Ref     string         `orm:"ref,type:uniqueidentifier"`
 		Seen1   time.Time      `orm:"seen1,type:datetime"`
 		Code    string         `orm:"code,type:varchar(10)"`
+		Version []byte         `orm:"version,type:rowversion,readonly"`
+		Stamp   []byte         `orm:"stamp,type:TIMESTAMP,readonly"`
+		Kind    *string        `orm:"kind,type:[dbo].[kind of]"`
+		Owner   *string        `orm:"owner,type:sysname"`
+		Total   string         `gorm:"column:total;type:decimal(10,2)"`
+		Count   int64          `orm:"count,type:int not null"`
 	}
-	cols := []string{"id", "name", "nick", "small", "ok", "data", "created", "extra", "tags", "meta", "seen", "ref", "seen1", "code"}
+	cols := []string{"id", "name", "nick", "small", "ok", "data", "created", "extra", "tags", "meta", "seen", "ref", "seen1", "code", "version", "stamp", "kind", "owner", "total", "count"}
 	got := outputTypes(sqlgen.MSSQL, reflect.TypeFor[typed](), cols)
-	want := []string{"BIGINT", "NVARCHAR(MAX)", "NVARCHAR(MAX)", "INT", "BIT", "VARBINARY(MAX)", "DATETIME2", "NVARCHAR(MAX)", "VARBINARY(MAX)", "NVARCHAR(MAX)", "BIGINT", "uniqueidentifier", "datetime", "NVARCHAR(MAX)"}
+	want := []string{"BIGINT", "NVARCHAR(MAX)", "NVARCHAR(MAX)", "INT", "BIT", "VARBINARY(MAX)", "DATETIME2", "NVARCHAR(MAX)", "VARBINARY(MAX)", "NVARCHAR(MAX)", "BIGINT", "uniqueidentifier", "datetime", "NVARCHAR(MAX)", "BINARY(8)", "BINARY(8)", "[dbo].[kind of] NULL", "sysname NULL", "decimal(10,2)", "int not null"}
 	if !slices.Equal(got, want) {
 		t.Errorf("outputTypes = %v, want %v", got, want)
 	}

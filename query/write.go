@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"strings"
 
 	liteorm "liteorm.org"
 	"liteorm.org/dialect"
@@ -447,9 +448,10 @@ func (unfilteredWriteError) Unwrap() error { return ErrUnfilteredWrite }
 // declares a column type with `type:` gets that type, so the value comes back
 // exactly as a plain SELECT of the column returns it; one that declares a
 // single-byte text type gets the Unicode type for text instead, which keeps the
-// characters of a column whose collation is not the database's. Any other field
-// gets the type for the Go type of its stored value (its codec's storage type,
-// for a field with a codec). It returns nil on other dialects.
+// characters of a column whose collation is not the database's. A rowversion,
+// which only the server can write, is a BINARY(8). Any other field gets the type
+// for the Go type of its stored value (its codec's storage type, for a field with
+// a codec). It returns nil on other dialects.
 func outputTypes(d dialect.Dialect, t reflect.Type, cols []string) []string {
 	if !d.Features().Has(dialect.FeatOutput) {
 		return nil
@@ -460,8 +462,10 @@ func outputTypes(d dialect.Dialect, t reflect.Type, cols []string) []string {
 		switch {
 		case scan.ArgKindOf(d, t, col) == typedarg.VarChar:
 			types[i] = sqlgen.OutputColumnType(d, "string")
+		case strings.EqualFold(sqlType, "rowversion"), strings.EqualFold(sqlType, "timestamp"):
+			types[i] = "BINARY(8)"
 		case sqlType != "":
-			types[i] = sqlType
+			types[i] = sqlgen.NullableType(d, sqlType)
 		case ok:
 			types[i] = sqlgen.OutputColumnType(d, goType)
 		default:

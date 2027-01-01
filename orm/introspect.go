@@ -1016,7 +1016,12 @@ func addColumnSQL(table string, f *Field, d dialect.Dialect) string {
 	}
 	b.Write(d.QuoteIdent(nil, f.Column))
 	b.WriteByte(' ')
-	b.WriteString(columnType(f, d))
+	notNull := f.NotNull && f.migratesDefault() && !strings.EqualFold(strings.Trim(f.Default, "() \t"), "null")
+	typ := columnType(f, d)
+	if !notNull && !f.AutoIncrement {
+		typ = sqlgen.NullableType(d, typ)
+	}
+	b.WriteString(typ)
 	if f.AutoIncrement && !sqlgen.SchemaRules(d).AutoIncrementAfterPrimaryKey {
 		if auto := d.AutoIncrement(&f.dialField); auto != "" {
 			b.WriteByte(' ')
@@ -1024,7 +1029,7 @@ func addColumnSQL(table string, f *Field, d dialect.Dialect) string {
 		}
 	}
 	if f.migratesDefault() {
-		if f.NotNull && !strings.EqualFold(strings.Trim(f.Default, "() \t"), "null") {
+		if notNull {
 			b.WriteString(" NOT NULL")
 		}
 		b.WriteString(" DEFAULT ")

@@ -1373,6 +1373,9 @@ func columnDef(f *Field, d dialect.Dialect, inlinePK bool) string {
 	b.Write(d.QuoteIdent(nil, f.Column))
 	b.WriteByte(' ')
 	typ := columnType(f, d)
+	if !f.NotNull && !f.PrimaryKey {
+		typ = sqlgen.NullableType(d, typ)
+	}
 	b.WriteString(typ)
 	auto := ""
 	if f.AutoIncrement {
