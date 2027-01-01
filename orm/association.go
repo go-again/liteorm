@@ -364,27 +364,38 @@ func (a *associationCore) structs(targets any) []reflect.Value {
 	return vs
 }
 
-// link links targets to the owner for op. For has-many and has-one, where picks the
-// target rows it writes, besides their keys.
-func (a *associationCore) link(ctx context.Context, op string, targets []reflect.Value, where ...sqlgen.Expr) error {
-	if !a.owner.IsValid() {
-		return nilOwner(a.on(op), a.ps.Type)
-	}
-	if len(targets) == 0 {
-		return nil
-	}
-	ownerKey, pkVals, err := a.linkTargets(op, targets)
+// link links targets to the owner for op, and then sets the fields of their structs.
+func (a *associationCore) link(ctx context.Context, op string, targets []reflect.Value) error {
+	mark, err := a.writeLinks(ctx, op, targets)
 	if err != nil {
 		return err
 	}
+	return mark()
+}
+
+// writeLinks links the rows of targets to the owner for op. For has-many and has-one, where
+// picks the target rows it writes, besides their keys. mark sets the fields of the structs,
+// which is for when the rows are stored.
+func (a *associationCore) writeLinks(ctx context.Context, op string, targets []reflect.Value, where ...sqlgen.Expr) (mark func() error, err error) {
+	nothing := func() error { return nil }
+	if !a.owner.IsValid() {
+		return nil, nilOwner(a.on(op), a.ps.Type)
+	}
+	if len(targets) == 0 {
+		return nothing, nil
+	}
+	ownerKey, pkVals, err := a.linkTargets(op, targets)
+	if err != nil {
+		return nil, err
+	}
 	if a.rel.Kind == RelManyToMany {
-		return attach(ctx, a.sess, a.rel.GoName, linkEnds{a.ps.Type, a.cs.Type, a.owner, targets})
+		return nothing, attach(ctx, a.sess, a.rel.GoName, linkEnds{a.ps.Type, a.cs.Type, a.owner, targets})
 	}
 	d := a.sess.Dialect()
 	link, now := a.linkColumns(ownerKey), sessionNow(a.sess)
 	set, err := a.writtenSet(link, now)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	extra := len(set)
 	for _, e := range where {
@@ -392,7 +403,7 @@ func (a *associationCore) link(ctx context.Context, op string, targets []reflect
 	}
 	size := inListChunk(extra)
 	if pkVals, err = scan.KeysOf(d, a.cs.Type, a.cs.PK.Column, pkVals); err != nil {
-		return err
+		return nil, err
 	}
 	err = atomically(ctx, a.sess, len(pkVals) > size, func(sess liteorm.Session) error {
 		for chunk := range slices.Chunk(pkVals, size) {
@@ -412,15 +423,17 @@ func (a *associationCore) link(ctx context.Context, op string, targets []reflect
 		return nil
 	})
 	if err != nil {
-		return err
+		return nil, err
 	}
-	for _, t := range targets {
-		if err := a.setTargets(op, t, link); err != nil {
-			return err
+	return func() error {
+		for _, t := range targets {
+			if err := a.setTargets(op, t, link); err != nil {
+				return err
+			}
+			setAutoTimes(d, a.cs, t, now, false)
 		}
-		setAutoTimes(d, a.cs, t, now, false)
-	}
-	return nil
+		return nil
+	}, nil
 }
 
 // Detach unlinks the given targets from the owner; it never deletes a target
@@ -432,8 +445,9 @@ func (a *associationCore) link(ctx context.Context, op string, targets []reflect
 // For has-many and has-one it also clears the foreign key of the target structs. A
 // target whose row isn't the owner's is not detached: its struct gets the foreign key the
 // row has, which takes a query of its own, so that a later Update of the struct leaves the
-// row's link alone. In a caller's transaction the structs keep these values when it is
-// rolled back.
+// row's link alone. On a *liteorm.DB all of it runs in one transaction, and after an error
+// the rows and the structs are as they were. In a caller's transaction the structs keep
+// these values when it is rolled back.
 func (a *Association[P, C]) Detach(ctx context.Context, targets ...*C) error {
 	return a.core.detach(ctx, a.core.structs(targets))
 }
@@ -478,7 +492,8 @@ func (a *associationCore) detach(ctx context.Context, targets []reflect.Value) e
 	stamped := len(autoUpdateColumns(a.cs)) > 0
 	written := map[any]bool{}      // the owner's rows, when they are stamped
 	var kept map[any]reflect.Value // the rows as they are, when some aren't the owner's
-	err = atomically(ctx, a.sess, len(pkVals) > size, func(sess liteorm.Session) error {
+	// The reads belong to the write: when one fails, nothing is detached.
+	err = atomically(ctx, a.sess, true, func(sess liteorm.Session) error {
 		on := *a
 		on.sess = sess
 		var detached int64

@@ -22,9 +22,9 @@ import (
 //
 // A nil or zero-key owner or target is an error returned before anything is
 // written. On a *liteorm.DB session Replace runs in one transaction, so a failed one
-// leaves the original links in place. On any other session, such as a transaction, it
-// runs on that session as is, and the enclosing transaction decides what a failure
-// undoes.
+// leaves the original links in place, and the structs as they were. On any other session,
+// such as a transaction, it runs on that session as is, and the enclosing transaction
+// decides what a failure undoes.
 //
 // On a dialect with row locks it locks links of the owner first, so that Replace calls
 // for one owner take turns and the set of the last one remains. For an owner without
@@ -35,27 +35,35 @@ func (a *Association[P, C]) Replace(ctx context.Context, targets ...*C) error {
 }
 
 func (a *associationCore) replaceAll(ctx context.Context, targets []reflect.Value) error {
-	return atomically(ctx, a.sess, true, func(sess liteorm.Session) error {
+	var mark func() error
+	err := atomically(ctx, a.sess, true, func(sess liteorm.Session) (err error) {
 		on := *a
 		on.sess = sess
-		return on.replace(ctx, targets)
+		mark, err = on.replace(ctx, targets)
+		return err
 	})
-}
-
-func (a *associationCore) replace(ctx context.Context, targets []reflect.Value) error {
-	ownerKey, keys, err := a.linkTargets("Replace", targets)
 	if err != nil {
 		return err
 	}
+	return mark()
+}
+
+// replace writes the rows of replaceAll. mark sets the fields of the targets' structs, which
+// is for when the rows are stored.
+func (a *associationCore) replace(ctx context.Context, targets []reflect.Value) (mark func() error, err error) {
+	ownerKey, keys, err := a.linkTargets("Replace", targets)
+	if err != nil {
+		return nil, err
+	}
 	if len(targets) == 0 {
-		return a.clear(ctx)
+		return func() error { return nil }, a.clear(ctx)
 	}
 	rows, err := a.linkRows(ownerKey)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if keys, err = scan.KeysOf(a.sess.Dialect(), a.cs.Type, rows.field.Column, keys); err != nil {
-		return err
+		return nil, err
 	}
 	// The first statement makes a Replace on the owner that begins before this one's
 	// transaction ends wait, on a dialect with row locks. Without it, two calls that each
@@ -64,47 +72,53 @@ func (a *associationCore) replace(ctx context.Context, targets []reflect.Value) 
 	if a.rel.Kind == RelManyToMany {
 		linked, err := a.linkedKeys(ctx, rows, sqlgen.Expr{SQL: a.qi(rows.key) + " IS NOT NULL"})
 		if err != nil {
-			return err
+			return nil, err
 		}
 		missing, err := a.without(targets, rows.field, linked)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if err := a.unlinkOthers(ctx, rows, keys); err != nil {
-			return err
+			return nil, err
 		}
-		return a.link(ctx, "Replace", missing)
+		return a.writeLinks(ctx, "Replace", missing)
 	}
 	if err := a.lockOne(ctx, rows); err != nil {
-		return err
+		return nil, err
 	}
 	if err := a.unlinkOthers(ctx, rows, keys); err != nil {
-		return err
+		return nil, err
 	}
 	unlinked, err := a.unlinkedWhere(ownerKey)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	missing := targets
 	if len(autoUpdateColumns(a.cs)) > 0 {
 		// The struct of a target that stays, whose row isn't written, isn't stamped either.
 		linked, err := a.linkedKeys(ctx, rows, sqlgen.Expr{SQL: a.qi(rows.key) + " IS NOT NULL"})
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if missing, err = a.without(targets, rows.field, linked); err != nil {
-			return err
+			return nil, err
 		}
 	}
-	if err := a.link(ctx, "Replace", missing, unlinked); err != nil {
-		return err
+	linked, err := a.writeLinks(ctx, "Replace", missing, unlinked)
+	if err != nil {
+		return nil, err
 	}
-	for _, t := range targets {
-		if err := a.setTargets("Replace", t, a.linkColumns(ownerKey)); err != nil {
+	return func() error {
+		if err := linked(); err != nil {
 			return err
 		}
-	}
-	return nil
+		for _, t := range targets {
+			if err := a.setTargets("Replace", t, a.linkColumns(ownerKey)); err != nil {
+				return err
+			}
+		}
+		return nil
+	}, nil
 }
 
 // linkRows are the rows that link an owner to its targets: those of the join table for
