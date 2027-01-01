@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"time"
 
+	"gosqlite.org/blobstore"
 	liteorm "liteorm.org"
 )
 
@@ -60,8 +61,8 @@ func WriteFrom[T any](ctx context.Context, sess liteorm.Session, row *T, field s
 	return n, nil
 }
 
-// deallocate undoes a first write's allocation of object id: it clears the id
-// in the row, frees the object and clears the field. The id goes first, so no
+// deallocate takes object id from the row: it clears the id in the row, frees the object,
+// which may be gone already, and clears the field. The id goes first, so no
 // failure leaves the row naming a freed object, whose id another row's object
 // may take. If the object can't be freed, the id is written back, so the row,
 // the field and the store still agree; only when that fails as well does the
@@ -73,7 +74,7 @@ func deallocate[T any](ctx context.Context, sess liteorm.Session, c creator, rv 
 	fv := rv.FieldByIndex(b.lf.GoIndex)
 	fv.SetInt(0)
 	err := detached(ctx, func(ctx context.Context) error { return c.Delete(ctx, id) })
-	if err == nil {
+	if err == nil || errors.Is(err, blobstore.ErrNotFound) {
 		return nil
 	}
 	err = fmt.Errorf("lob: free object: %w", err)

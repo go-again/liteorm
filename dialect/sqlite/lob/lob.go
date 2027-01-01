@@ -482,6 +482,9 @@ func Truncate[T any](ctx context.Context, sess liteorm.Session, row *T, field st
 // Drop frees the row's content object and resets the field to unallocated. It is
 // a no-op for a field that was never written. Call it when hard-deleting a row
 // (e.g. from a BeforeDelete hook) so the content does not outlive its owner.
+//
+// When Drop fails, the row, the struct and the content are as they were. It does nothing
+// when ctx has ended, and goes on to the end when ctx ends later.
 func Drop[T any](ctx context.Context, sess liteorm.Session, row *T, field string) error {
 	b, err := bind[T](field)
 	if err != nil {
@@ -492,17 +495,12 @@ func Drop[T any](ctx context.Context, sess liteorm.Session, row *T, field string
 		return err
 	}
 	rv := reflect.ValueOf(row).Elem()
-	fv := rv.FieldByIndex(b.lf.GoIndex)
-	id := fv.Int()
+	id := rv.FieldByIndex(b.lf.GoIndex).Int()
 	if id == 0 {
 		return nil
 	}
-	if err := st.Delete(ctx, id); err != nil {
+	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := persistID[T](ctx, sess, rv, b, 0); err != nil {
-		return fmt.Errorf("lob: clear object id: %w", err)
-	}
-	fv.SetInt(0)
-	return nil
+	return deallocate[T](ctx, sess, st, rv, b, id)
 }
