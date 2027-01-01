@@ -472,54 +472,59 @@ func (h *faultHunt) settled(ctx context.Context) error {
 // TestFaults runs writes that take several statements, and reads, and lets one thing go wrong
 // in each: the context ends, a statement or a hook fails, or the connection breaks, before a
 // statement, while it runs and after it. All of a write is stored then, or nothing, the
-// structs agree with that, and the pool has working connections only. By default a part of
-// the cases runs, and with LITEORM_RANDOM_FAULTS=all each of them.
+// structs agree with that, and the pool has working connections only. LITEORM_RANDOM_FAULTS
+// says how many cases it picks on each database, or "all" for each of them in turn, and
+// LITEORM_RANDOM_FAULT picks those whose name begins with it.
 func TestFaults(t *testing.T) {
-	all, one := os.Getenv("LITEORM_RANDOM_FAULTS") == "all", os.Getenv("LITEORM_RANDOM_FAULT")
-	percent, seed := envInt("LITEORM_RANDOM_PERCENT", 2), envInt("LITEORM_RANDOM_SEED", 1)
+	number, one := envInt("LITEORM_RANDOM_FAULTS", 40), os.Getenv("LITEORM_RANDOM_FAULT")
+	all, seed := os.Getenv("LITEORM_RANDOM_FAULTS") == "all" || one != "", envInt("LITEORM_RANDOM_SEED", 1)
+	modes := []faultMode{onDB, inTx, inNested, inOwn}
 	for _, tg := range targets(t) {
 		t.Run(tg.traits.name, func(t *testing.T) {
 			t.Parallel()
 			h := newFaultHunt(t, tg)
-			rnd := rand.New(rand.NewPCG(uint64(seed), 35))
 			before := runtime.NumGoroutine()
-			for i := range faultOps {
-				op := &faultOps[i]
-				after, err := h.clean(t.Context(), op)
-				if err != nil {
-					t.Fatalf("%s: %v", op.name, err)
+			try := func(op *faultOp, mode faultMode, f *fault, at int, after string) (fired bool) {
+				kind := fmt.Sprintf("%s %s: %s", op.name, mode, f.name)
+				label := fmt.Sprintf("%s %d", kind, at)
+				if !strings.HasPrefix(label, one) {
+					return at < 40
 				}
-				for _, mode := range []faultMode{onDB, inTx, inNested, inOwn} {
-					for j := range faults {
-						f := &faults[j]
-						if f.server && h.p == nil {
-							continue
-						}
-						skipped := 0
-						for at := 1; at < 400; at++ {
-							label := fmt.Sprintf("%s %s: %s %d", op.name, mode, f.name, at)
-							if one != "" && !strings.HasPrefix(label, one) || one == "" && !all && rnd.IntN(100) >= percent {
-								if skipped++; skipped > 40 {
-									break
-								}
+				fired, err := h.runFault(op, mode, f, at, after)
+				if err != nil {
+					if h.failed[kind]++; h.failed[kind] <= 2 {
+						t.Errorf("%s: %v", label, err)
+					}
+					h.fresh = false
+					if errors.Is(err, errHang) {
+						t.FailNow()
+					}
+				}
+				return fired
+			}
+			if all {
+				for i := range faultOps {
+					op := &faultOps[i]
+					after, _ := h.clean(t, op)
+					for _, mode := range modes {
+						for j := range faults {
+							if faults[j].server && h.p == nil {
 								continue
 							}
-							fired, err := h.runFault(op, mode, f, at, after)
-							if err != nil {
-								kind := fmt.Sprintf("%s %s: %s", op.name, mode, f.name)
-								if h.failed[kind]++; h.failed[kind] <= 2 {
-									t.Errorf("%s: %v", label, err)
-								}
-								h.fresh = false
-								if errors.Is(err, errHang) {
-									t.FailNow()
-								}
-							}
-							if !fired {
-								break
+							for at := 1; try(op, mode, &faults[j], at, after); at++ {
 							}
 						}
 					}
+				}
+			} else {
+				rnd := rand.New(rand.NewPCG(uint64(seed), 35))
+				for range number {
+					op, f := &faultOps[rnd.IntN(len(faultOps))], &faults[rnd.IntN(len(faults))]
+					if f.server && h.p == nil {
+						continue
+					}
+					after, steps := h.clean(t, op)
+					try(op, modes[rnd.IntN(len(modes))], f, 1+rnd.IntN(steps+1), after)
 				}
 			}
 			for _, kind := range slices.Sorted(maps.Keys(h.stored)) {
@@ -530,21 +535,33 @@ func TestFaults(t *testing.T) {
 	}
 }
 
-// clean runs op with nothing wrong, and returns what the tables hold then.
-func (h *faultHunt) clean(ctx context.Context, op *faultOp) (string, error) {
+// clean runs op with nothing wrong, and returns what the tables hold then, and how many
+// statements it took.
+func (h *faultHunt) clean(t *testing.T, op *faultOp) (after string, steps int) {
+	t.Helper()
+	ctx := t.Context()
 	h.fresh = false
-	if err := h.reset(ctx); err != nil {
-		return "", err
+	err := h.reset(ctx)
+	if err == nil {
+		run, check := op.make(h.seed)
+		const many = 1 << 20
+		count := &statementFault{left: many}
+		h.o.now.Store(count)
+		err = run(ctx, h.observed)
+		h.o.now.Store(nil)
+		steps = many - count.left
+		if err == nil {
+			err = check(ctx, h.own, true, nil)
+		}
 	}
-	run, check := op.make(h.seed)
-	if err := run(ctx, h.observed); err != nil {
-		return "", err
+	if err == nil {
+		h.fresh = false
+		after, err = dumpFaults(ctx, h.own)
 	}
-	if err := check(ctx, h.own, true, nil); err != nil {
-		return "", err
+	if err != nil {
+		t.Fatalf("%s: %v", op.name, err)
 	}
-	h.fresh = false
-	return dumpFaults(ctx, h.own)
+	return after, steps
 }
 
 // TestRefusedRows: when the database refuses a row in the middle of a write that takes
@@ -608,6 +625,9 @@ func TestRefusedRows(t *testing.T) {
 			for _, w := range writes {
 				for _, at := range []int{0, w.n / 2, w.n - 1} {
 					for _, unique := range []bool{false, true} {
+						if unique && w.name == "query UpsertMany" && tg.traits.anyConflict {
+							continue // it updates the row that has the name
+						}
 						want := liteorm.ErrCheck
 						if unique {
 							want = liteorm.ErrUnique
