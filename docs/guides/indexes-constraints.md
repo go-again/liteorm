@@ -267,6 +267,8 @@ Three rules follow from how the constraint is emitted:
 - `WithForeignKeys()` applies to one model with `AutoMigrate[T]` and to every model of the set with `AutoMigrateAll`. For the constraint on some relations only, use the tag, which lives on the model.
 - The column has to have the type of the key. LiteORM gives a new column with a constraint the type that the live key has in the database, also where the model says another one: a table made by another program with an `INT` or a `UUID` key, for a field that would be a `BIGINT` or a text. A `type:` on the field itself is kept. On SQL Server text and binary keys need the same length too, which the `size:` of the field has to give.
 
+The column it refers to has to hold each value in one row only. The primary key does, when it is a single column; any other column needs a unique index of its own, over all rows. A part of a composite key is not enough, and neither is a [unique index that leaves out the soft-deleted rows](soft-delete.md#keeping-the-value-of-a-deleted-row-taken), for which there is `uniqueindex::includedeleted`. `AutoMigrate` returns an error that says so before it creates the referring table.
+
 ### Constraints on a table that exists
 
 When a tag declares a constraint that the existing table lacks or has with other actions, `AutoMigrate` logs a warning at every start and `GenerateMigration` notes it in a comment; `Diff` compares columns and indexes only. To have the missing ones added on Postgres, MySQL, MariaDB and SQL Server, ask for them:

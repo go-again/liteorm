@@ -169,6 +169,9 @@ func missingForeignKeys(ctx context.Context, sess liteorm.Session, schemas []*Sc
 			}
 		}
 	}
+	migrates := func(table string) bool {
+		return slices.ContainsFunc(schemas, func(s *Schema) bool { return s.Table == table })
+	}
 	var missing []foreignKeyDrift
 	for _, t := range tables {
 		for _, f := range compareForeignKeys([]tableForeignKeys{t}, live, true) {
@@ -176,6 +179,9 @@ func missingForeignKeys(ctx context.Context, sess liteorm.Session, schemas []*Sc
 				continue
 			}
 			if err := checkForeignKeys(d, t.table, []foreignKey{f.want}, t.notNull); err != nil {
+				return nil, err
+			}
+			if err := checkReferencedKeys(ctx, sess, t.table, []foreignKey{f.want}, migrates); err != nil {
 				return nil, err
 			}
 			missing = append(missing, f)

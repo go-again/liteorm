@@ -480,6 +480,10 @@ func planSchema(ctx context.Context, sess liteorm.Session, s *Schema, cfg migrat
 		if err := findMissingTables(ctx, sess, fks, s.Table); err != nil {
 			return plan, err
 		}
+		migrates := func(table string) bool { return table == s.Table || cfg.migrates(table) }
+		if err := checkReferencedKeys(ctx, sess, s.Table, fks, migrates); err != nil {
+			return plan, err
+		}
 		typed, err := withKeyTypes(ctx, sess, s, fks, func(*Field) bool { return true })
 		if err != nil {
 			return plan, err
@@ -693,6 +697,9 @@ func (p *schemaPlan) addJunctionTables(ctx context.Context, sess liteorm.Session
 			return nil, err
 		}
 		if err := findMissingTables(ctx, sess, fks, s.Table); err != nil {
+			return nil, err
+		}
+		if err := checkReferencedKeys(ctx, sess, rel.JoinTable, fks, func(table string) bool { return table == s.Table || cfg.migrates(table) }); err != nil {
 			return nil, err
 		}
 		if i := slices.IndexFunc(fks, func(fk foreignKey) bool { return fk.noTable }); i >= 0 {

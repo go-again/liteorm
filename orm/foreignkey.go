@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -101,12 +102,13 @@ type foreignKey struct {
 	RefColumn string
 	OnDelete  ForeignKeyAction
 	OnUpdate  ForeignKeyAction
-	name      string // the constraint's name in full, "" when the database picks one
-	generated bool   // name was derived, not given in a tag
-	source    string // the relation that asks for it, as Model.Field
-	declared  bool   // by the relation's tag, not by WithForeignKeys
-	key       *Field // the referenced key, nil when its model has no such column
-	noTable   bool   // RefTable didn't exist when the constraint was planned
+	name      string       // the constraint's name in full, "" when the database picks one
+	generated bool         // name was derived, not given in a tag
+	source    string       // the relation that asks for it, as Model.Field
+	declared  bool         // by the relation's tag, not by WithForeignKeys
+	key       *Field       // the referenced key, nil when its model has no such column
+	ref       reflect.Type // the model of RefTable
+	noTable   bool         // RefTable didn't exist when the constraint was planned
 }
 
 // sameKey reports whether two constraints of one table are between the same columns.
@@ -225,10 +227,10 @@ func (s *Schema) foreignKey(rel *Relation) foreignKey {
 	fk := foreignKey{OnDelete: rel.OnDelete, OnUpdate: rel.OnUpdate, source: s.Type.Name() + "." + rel.GoName, declared: rel.Constraint}
 	if rel.Kind == RelBelongsTo {
 		fk.Column, fk.RefTable, fk.RefColumn = rel.OwnerKey, scan.TableNameOf(rel.Target), rel.TargetKey
-		fk.key = columnsOnly(rel.Target).fieldByColumn(rel.TargetKey)
+		fk.key, fk.ref = columnsOnly(rel.Target).fieldByColumn(rel.TargetKey), rel.Target
 	} else {
 		fk.Column, fk.RefTable, fk.RefColumn = rel.TargetKey, s.Table, rel.OwnerKey
-		fk.key = s.fieldByColumn(rel.OwnerKey)
+		fk.key, fk.ref = s.fieldByColumn(rel.OwnerKey), s.Type
 	}
 	fk.nameAfter(s, rel)
 	return fk
@@ -244,6 +246,7 @@ func (s *Schema) joinForeignKeys(rel *Relation) [2]foreignKey {
 	owner.Column, owner.RefTable, owner.RefColumn, owner.key = rel.OwnerFK, s.Table, rel.OwnerKey, s.fieldByColumn(rel.OwnerKey)
 	target.Column, target.RefTable, target.RefColumn = rel.TargetFK, scan.TableNameOf(rel.Target), rel.TargetKey
 	target.key = columnsOnly(rel.Target).fieldByColumn(rel.TargetKey)
+	owner.ref, target.ref = s.Type, rel.Target
 	if scan.ActiveNaming() == scan.GormNaming {
 		ownerName, targetName := s.Type.Name(), rel.Target.Name()
 		if ownerName == targetName {
@@ -383,6 +386,103 @@ func findMissingTables(ctx context.Context, sess liteorm.Session, fks []foreignK
 		fks[i].noTable = len(cols) == 0
 	}
 	return nil
+}
+
+// checkReferencedKeys returns an error when one of fks, constraints on table, refers to a
+// column that several rows may have one value in: a part of a composite key, or a column
+// without a unique index of its own over every row. Most servers refuse such a constraint.
+// SQLite takes it and then refuses each write to either table, and MariaDB deletes the
+// referring rows with the first of the rows they refer to. What counts is the table as it is,
+// or the model where the table doesn't exist yet or the call changes it, as migrates says.
+func checkReferencedKeys(ctx context.Context, sess liteorm.Session, table string, fks []foreignKey, migrates func(table string) bool) error {
+	for _, fk := range fks {
+		s, err := schemaOf(fk.ref)
+		if err != nil {
+			continue // the migration of that model returns the error
+		}
+		if len(s.PKs) == 1 && s.PKs[0].Column == fk.RefColumn {
+			continue
+		}
+		unique, why, err := s.uniqueAlone(sess.Dialect(), fk.RefColumn)
+		if err != nil {
+			return err
+		}
+		if unique {
+			if fk.noTable || migrates(fk.RefTable) {
+				continue
+			}
+			why = "the table lacks the unique index that its model has; migrate " + s.Type.Name() + " first"
+		}
+		if !fk.noTable {
+			live, known, err := liveUniqueAlone(ctx, sess, fk.RefTable, fk.RefColumn)
+			if err != nil {
+				return err
+			}
+			if live || !known {
+				continue
+			}
+		}
+		return fmt.Errorf("orm: %s: the foreign key %s.%s can't refer to %s.%s, which may hold one value in several rows: %s", fk.source, table, fk.Column, fk.RefTable, fk.RefColumn, why)
+	}
+	return nil
+}
+
+// uniqueAlone reports whether the model gives the column col a unique index of its own over
+// every row on d, and if not, why, for an error.
+func (s *Schema) uniqueAlone(d dialect.Dialect, col string) (unique bool, why string, err error) {
+	specs, err := modelIndexSpecs(s, d)
+	if err != nil {
+		return false, "", err
+	}
+	why = "give it a unique index of its own"
+	if slices.ContainsFunc(s.PKs, func(f *Field) bool { return f.Column == col }) {
+		why = "it is only a part of the primary key; " + why
+	}
+	why += ", or declare the relation without the constraint"
+	for i, spec := range specs {
+		if !spec.Unique || len(spec.Columns) != 1 || spec.Columns[0] != col || spec.prefix(0) > 0 {
+			continue
+		}
+		switch {
+		case spec.Where == "":
+			return true, "", nil
+		case s.Indexes[i].Where != "":
+			why = "its unique index " + spec.Name + " holds only the rows WHERE " + s.Indexes[i].Where
+		case s.Indexes[i].LiveRowsOnly && liveRowsScoped(d):
+			why = "its unique index " + spec.Name + " leaves out the soft-deleted rows; tag it uniqueindex::includedeleted"
+		default:
+			why = "its unique index " + spec.Name + " leaves out the NULLs on " + d.Name() + "; tag the column notnull"
+		}
+	}
+	return false, why, nil
+}
+
+// liveUniqueAlone reports whether col is the whole primary key of the live table, or has a
+// unique index of its own over every row. known is false when the dialect doesn't tell.
+func liveUniqueAlone(ctx context.Context, sess liteorm.Session, table, col string) (unique, known bool, err error) {
+	if _, ok := sess.Dialect().(dialect.IndexDefinitionIntrospector); !ok {
+		return false, false, nil
+	}
+	cols, err := tryIntrospect(ctx, sess, table)
+	if err != nil {
+		return false, false, err
+	}
+	var key []string
+	for _, c := range cols {
+		if c.PKPos > 0 {
+			key = append(key, c.Name)
+		}
+	}
+	if len(key) == 1 && strings.EqualFold(key[0], col) {
+		return true, true, nil
+	}
+	indexes, err := IntrospectIndexes(ctx, sess, table)
+	if err != nil {
+		return false, false, err
+	}
+	return slices.ContainsFunc(indexes, func(ix IndexInfo) bool {
+		return ix.Unique && ix.Where == "" && !ix.Expression && !ix.otherKind && ix.prefix[0] == 0 && len(ix.Columns) == 1 && strings.EqualFold(ix.Columns[0], col)
+	}), true, nil
 }
 
 // foreignKeyError is err, from the creation of table, with the constraints that the statement
