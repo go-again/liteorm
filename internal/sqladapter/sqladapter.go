@@ -829,6 +829,9 @@ func (s *savepointTx) release(ctx context.Context) error {
 			return s.lost(ctx, err)
 		}
 	} else if err := done(s.tx); err != nil {
+		if ended := ctx.Err(); ended != nil { // which a statement would have said
+			return fmt.Errorf("%w: %w", ended, err)
+		}
 		return err
 	}
 	s.saves.End(s.n)
