@@ -21,10 +21,11 @@ type levelServer struct {
 	mu       sync.Mutex
 	opened   int
 	closed   int
-	beginErr error // returned by the next BeginTx, after it has set the level
-	resetErr error // returned by resetStmt
-	stale    int   // connections numbered up to this one are dead
-	resets   int   // times resetStmt ran
+	beginErr error  // returned by the next BeginTx, after it has set the level
+	resetErr error  // returned by resetStmt
+	stale    int    // connections numbered up to this one are dead
+	resets   int    // times resetStmt ran
+	began    func() // called when a transaction has begun
 	commits  int
 }
 
@@ -69,6 +70,9 @@ func (c *levelConn) BeginTx(_ context.Context, o driver.TxOptions) (driver.Tx, e
 		return nil, err
 	}
 	c.inTx = true
+	if c.s.began != nil {
+		c.s.began()
+	}
 	return c, nil
 }
 func (c *levelConn) Commit() error {
@@ -243,6 +247,24 @@ func TestResetIsolation_AfterAFailedBegin(t *testing.T) {
 
 // TestResetIsolation_FailedResetDropsTheConnection: the transaction's outcome
 // stands, and a connection left at its level is never reused.
+// TestContextDoneAsTheTransactionBegins: a transaction whose context ends when the server
+// has begun it is over, and its connection, on which the rollback may have failed, leaves
+// the pool.
+func TestContextDoneAsTheTransactionBegins(t *testing.T) {
+	for _, opts := range []liteorm.TxOptions{{}, serializable} {
+		s := &levelServer{}
+		p := newLevelPool(t, s)
+		ctx, cancel := context.WithCancel(context.Background())
+		s.began = cancel
+		if _, err := p.BeginTx(ctx, opts); !errors.Is(err, context.Canceled) {
+			t.Errorf("BeginTx with level %v: %v, want the error of the context", opts.IsoLevel, err)
+		}
+		if level, inTx, id := state(t, p); level != sql.LevelDefault || inTx || id != 2 {
+			t.Errorf("the pool has connection %d at level %v (in a transaction: %v), want a new one", id, level, inTx)
+		}
+	}
+}
+
 func TestResetIsolation_FailedResetDropsTheConnection(t *testing.T) {
 	ctx := context.Background()
 	s := &levelServer{resetErr: errors.New("reset refused")}

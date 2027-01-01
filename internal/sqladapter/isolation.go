@@ -15,9 +15,9 @@ import (
 // resetTimeout bounds the statement that resets a connection's isolation level.
 const resetTimeout = 5 * time.Second
 
-// beginIsolated begins a transaction with the isolation level o carries, on a
-// backend whose connections keep the level after the transaction ends. It holds
-// the connection until cfg.ResetIsolation has run on it.
+// beginIsolated begins a transaction on a backend with cfg.ResetIsolation. It holds the
+// connection until the transaction has ended, and then resets the isolation level if o
+// carries one.
 func beginIsolated(ctx context.Context, src TxBeginner, cfg Config, o *sql.TxOptions) (liteorm.BackendTx, error) {
 	switch s := src.(type) {
 	case *sql.Conn:
@@ -45,7 +45,7 @@ func beginIsolated(ctx context.Context, src TxBeginner, cfg Config, o *sql.TxOpt
 // beginIsolatedOn is beginIsolated on sc, which it closes when the transaction
 // ends, or fails to begin, if release is set.
 func beginIsolatedOn(ctx context.Context, sc *sql.Conn, cfg Config, o *sql.TxOptions, release bool) (liteorm.BackendTx, error) {
-	return beginOwn(ctx, sc, &isolatedTx{sc: sc, cfg: cfg, release: release}, o)
+	return beginOwn(ctx, sc, &isolatedTx{sc: sc, cfg: cfg, release: release, level: o.Isolation != sql.LevelDefault}, o)
 }
 
 // beginOwn begins t on src with a context that only this package cancels. database/sql
@@ -62,6 +62,9 @@ func beginOwn(ctx context.Context, src TxBeginner, t *isolatedTx, o *sql.TxOptio
 	began := stop()
 	t.ctx, t.cancel = ctx, cancel
 	if err == nil && !began {
+		// database/sql rolls it back under txCtx, which is done. The driver of SQL Server
+		// doesn't read the answer then, and the next statement on the connection fails.
+		t.broken = true
 		_ = tx.Rollback()
 		err = context.Canceled
 	}
@@ -89,9 +92,11 @@ func beginOwn(ctx context.Context, src TxBeginner, t *isolatedTx, o *sql.TxOptio
 // level, if it has another.
 type isolatedTx struct {
 	liteorm.BackendTx
-	sc      *sql.Conn // the connection to reset, or nil
+	sc      *sql.Conn // the connection, when it needs a reset or can break, or nil
 	cfg     Config
 	release bool               // close sc when the transaction ends
+	level   bool               // it has an isolation level of its own
+	broken  bool               // sc isn't fit for another statement
 	ctx     context.Context    // the context the caller began the transaction with
 	cancel  context.CancelFunc // releases the transaction's own context
 
@@ -147,17 +152,21 @@ func (t *isolatedTx) end(finish func() error) error {
 	return err
 }
 
-// reset returns the connection to the default isolation level, even when the
-// transaction's context is done, and releases it. A connection that cannot be
-// reset is closed and dropped from the pool, which is not an error for the
-// caller: the transaction's own outcome stands.
+// reset returns the connection to the default isolation level, if the transaction had
+// another, even when the transaction's context is done, and releases it. A connection
+// that is broken or can't be reset is closed and dropped from the pool, which is not an
+// error for the caller: the transaction's own outcome stands.
 func (t *isolatedTx) reset() {
 	if t.sc == nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(t.ctx), resetTimeout)
-	defer cancel()
-	if _, err := t.sc.ExecContext(ctx, t.cfg.ResetIsolation); err != nil {
+	if !t.broken && t.level {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(t.ctx), resetTimeout)
+		defer cancel()
+		_, err := t.sc.ExecContext(ctx, t.cfg.ResetIsolation)
+		t.broken = err != nil
+	}
+	if t.broken {
 		// Returning driver.ErrBadConn from Raw makes database/sql close the
 		// connection instead of reusing it.
 		_ = t.sc.Raw(func(any) error { return driver.ErrBadConn })

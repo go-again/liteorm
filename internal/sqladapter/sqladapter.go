@@ -170,7 +170,7 @@ func BeginTx(ctx context.Context, src TxBeginner, cfg Config, opts liteorm.TxOpt
 	if err != nil {
 		return nil, err
 	}
-	if cfg.ResetIsolation != "" && opts.IsoLevel != liteorm.IsoDefault {
+	if cfg.ResetIsolation != "" && (opts.IsoLevel != liteorm.IsoDefault || ctx.Done() != nil) {
 		return beginIsolated(ctx, src, cfg, o)
 	}
 	if ctx.Done() != nil {
