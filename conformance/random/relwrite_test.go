@@ -30,6 +30,25 @@ func (t *tape) newKey(m *relModel) val {
 	return m.cols[m.keys[0]].zero()
 }
 
+// fillKey sets the key of a new row x. That of a Ward has a foreign key, which x has.
+func (t *tape) fillKey(m *relModel, x row) {
+	if m.typ == reflect.TypeFor[Ward]() {
+		x[m.keys[1]] = uuidOf(1 + t.n(3))
+		return
+	}
+	x[m.keys[0]] = t.newKey(m)
+}
+
+// sameID tells whether two rows have the same primary key.
+func (s *schema) sameID(x, y row) bool {
+	return !slices.ContainsFunc(s.keys, func(k int) bool { return !sameKey(x[k], y[k]) })
+}
+
+// lacksKey tells whether a part of the primary key of x is zero.
+func (s *schema) lacksKey(x row) bool {
+	return slices.ContainsFunc(s.keys, func(k int) bool { return s.cols[k].isZeroKey(x[k]) })
+}
+
 func grantKey(a string, b int) val {
 	return fromGo(kindJSON, reflect.ValueOf(GrantKey{a, b}))
 }
@@ -65,6 +84,9 @@ func (r *relRunner) stranger(m *relModel, i int) row {
 		}
 	}
 	out[m.keys[0]] = strangeKey(m, i)
+	if m.typ == reflect.TypeFor[Ward]() {
+		out[m.keys[1]] = uuidOf(20_000 + i)
+	}
 	if c := slices.IndexFunc(m.cols, func(c column) bool { return c.name == "slug" }); c >= 0 {
 		out[c] = fmt.Sprintf("nowhere %d", i)
 	}
@@ -72,7 +94,7 @@ func (r *relRunner) stranger(m *relModel, i int) row {
 }
 
 func (r *relRunner) strangeRef(rel *relation, i int) val {
-	if rel.targetCol != rel.target.keys[0] {
+	if !rel.byKey() {
 		return fmt.Sprintf("nowhere %d", i)
 	}
 	return strangeKey(rel.target, i)
@@ -145,7 +167,7 @@ func (r *relRunner) newRow(t *tape, m *relModel) row {
 			out[rel.ownerCol] = r.ref(t, rel)
 		}
 	}
-	out[m.keys[0]] = t.newKey(m)
+	t.fillKey(m, out)
 	return out
 }
 
@@ -155,8 +177,8 @@ func (s *schema) structOf(r row) reflect.Value {
 	return v
 }
 
-func (r *relRunner) taken(m *relModel, key val) bool {
-	return slices.ContainsFunc(r.st.tables[m.table].rows, func(x row) bool { return sameKey(x[m.keys[0]], key) })
+func (r *relRunner) taken(m *relModel, x row) bool {
+	return slices.ContainsFunc(r.st.tables[m.table].rows, func(y row) bool { return m.sameID(x, y) })
 }
 
 // expectClass checks the error of a write that should fail with want.
@@ -174,7 +196,7 @@ func (r *relRunner) createStep(ctx context.Context, sess liteorm.Session, t *tap
 	v, key := m.structOf(x), m.keys[0]
 	r.logf("%s: create %s %s", sessName(sess), m.typ.Name(), showRow(x))
 	want := noError
-	if !m.cols[key].auto && r.taken(m, x[key]) {
+	if !m.cols[key].auto && r.taken(m, x) {
 		want = errUnique
 	}
 	err := m.create(ctx, sess, v.Interface())
@@ -183,7 +205,7 @@ func (r *relRunner) createStep(ctx context.Context, sess liteorm.Session, t *tap
 	}
 	got := m.load(v.Elem())
 	if m.cols[key].auto {
-		if m.cols[key].isZero(got[key]) || r.taken(m, got[key]) {
+		if m.cols[key].isZero(got[key]) || r.taken(m, got) {
 			return noError, fmt.Errorf("the new row has the key %s", showVal(got[key]))
 		}
 		x[key] = got[key]
@@ -210,7 +232,9 @@ func (r *relRunner) changeStep(ctx context.Context, sess liteorm.Session, t *tap
 	switch how := t.n(4); {
 	case how == 0 && m.live(x):
 		fresh := r.newRow(t, m)
-		fresh[m.keys[0]] = x[m.keys[0]]
+		for _, k := range m.keys {
+			fresh[k] = x[k]
+		}
 		v = m.structOf(fresh)
 		r.logf("%s: update %s %s", sessName(sess), m.typ.Name(), showRow(fresh))
 		if t.one(2) { // the relations of the struct aren't written
@@ -304,6 +328,9 @@ func (r *relRunner) assocStep(ctx context.Context, sess liteorm.Session, t *tape
 	var targets []reflect.Value
 	refused := false
 	key := c.keys[0]
+	if rel.link != nil {
+		key = rel.targetCol
+	}
 	add := func(y row, fresh bool) {
 		if fresh && rel.kind != orm.RelManyToMany && t.one(3) { // a struct with a link that the row doesn't have
 			y = y.clone()
@@ -360,6 +387,8 @@ func (r *relRunner) assocStep(ctx context.Context, sess liteorm.Session, t *tape
 	switch {
 	case odd == 3:
 		refused = true
+	case rel.link == nil && len(c.keys) > 1 && (verb == "Replace" || verb != "Clear" && verb != "Count" && len(targets) > 0):
+		refused = true // it finds the rows by a key of one column
 	case zeroOwner && (verb == "Attach" && len(targets) > 0 || verb == "Replace"):
 		refused = true
 	}
@@ -705,18 +734,23 @@ func (r *relRunner) graphStep(ctx context.Context, sess liteorm.Session, t *tape
 		var below []*graphNode
 		for _, n := range level {
 			inserted = append(inserted, n)
-			key := n.m.keys[0]
 			if n.owner != nil && !n.owner.m.cols[n.rel.ownerCol].auto && n.owner.m.cols[n.rel.ownerCol].isZeroKey(n.owner.before[n.rel.ownerCol]) {
 				check(errRefused)
 				break
 			}
-			if !n.m.cols[key].auto {
+			if n.m.auto() < 0 {
+				x := n.before.clone()
+				if n.owner != nil {
+					if x[n.rel.targetCol] = n.owner.before[n.rel.ownerCol]; n.owner.m.cols[n.rel.ownerCol].auto { // not known yet
+						x[n.rel.targetCol] = int64(-1 - slices.Index(all, n.owner))
+					}
+				}
 				tab := next.tables[n.m.table]
-				if slices.ContainsFunc(tab.rows, func(x row) bool { return sameKey(x[key], n.before[key]) }) {
+				if slices.ContainsFunc(tab.rows, func(y row) bool { return n.m.sameID(x, y) }) {
 					check(errUnique)
 					break
 				}
-				tab.rows = append(tab.rows, n.before)
+				tab.rows = append(tab.rows, x)
 			}
 			for _, e := range n.kids {
 				if !queued[e.node] && !e.node.linked {
@@ -811,7 +845,10 @@ func (n *graphNode) keyed() row { return n.onlyKeys(n.before) }
 
 // onlyKeys is x with its key and the columns that the call fills in, which it puts back.
 func (n *graphNode) onlyKeys(x row) row {
-	out := row{x[n.m.keys[0]]}
+	out := row{}
+	for _, k := range n.m.keys {
+		out = append(out, x[k])
+	}
 	if n.rel != nil {
 		out = append(out, x[n.rel.targetCol])
 		if n.rel.poly >= 0 {
@@ -849,14 +886,16 @@ func (r *relRunner) linkNode(t *tape, rel *relation, all []*graphNode, fv reflec
 	}
 	x := r.newRow(t, c)
 	rows := r.st.tables[c.table].rows
-	if len(rows) == 0 || t.one(12) {
-		x[c.keys[0]] = strangeKey(c, 7)
-	} else {
-		x[c.keys[0]] = rows[t.n(len(rows))][c.keys[0]]
+	from := r.stranger(c, 7)
+	if len(rows) > 0 && !t.one(12) {
+		from = rows[t.n(len(rows))]
+	}
+	for _, k := range append(slices.Clone(c.keys), rel.targetCol) {
+		x[k] = from[k]
 	}
 	x[1] = "not written"
 	n := &graphNode{m: c, v: c.structOf(x), before: c.asRead(x), linked: true, path: path}
-	if c.cols[c.keys[0]].isZeroKey(x[c.keys[0]]) {
+	if c.lacksKey(x) {
 		n.linked = false // it stands for a new row
 	}
 	return n

@@ -546,7 +546,9 @@ func showKeys(m *relModel, rows []row) string {
 			b.WriteString(" …")
 			break
 		}
-		fmt.Fprintf(&b, " %s", showVal(r[m.keys[0]]))
+		for j, k := range m.keys {
+			b.WriteString([]string{" ", "/"}[min(j, 1)] + showVal(r[k]))
+		}
 	}
 	return b.String()
 }
@@ -633,6 +635,14 @@ func (r *relRunner) findStep(ctx context.Context, sess liteorm.Session, t *tape)
 		}
 	}
 	key := m.keys[0]
+	var ids []row // a part for each key column
+	id := func(x row) row {
+		var out row
+		for _, k := range m.keys {
+			out = append(out, x[k])
+		}
+		return out
+	}
 	switch v.how {
 	case 0, 1:
 		v.order = t.order(m.schema, 2)
@@ -641,28 +651,31 @@ func (r *relRunner) findStep(ctx context.Context, sess liteorm.Session, t *tape)
 		}
 	case 2, 3:
 		if v.how == 3 && t.one(2) || len(stored) == 0 {
-			v.keys = append(v.keys, r.stranger(m, 0)[key])
+			ids = append(ids, id(r.stranger(m, 0)))
 		}
-		for n := 1 + (v.how-2)*t.n(4); n > 0 && len(stored) > 0 && len(v.keys) < 4; n-- {
-			v.keys = append(v.keys, stored[t.n(len(stored))][key])
+		for n := 1 + (v.how-2)*t.n(4); n > 0 && len(stored) > 0 && len(ids) < 4; n-- {
+			ids = append(ids, id(stored[t.n(len(stored))]))
 		}
 		if v.how == 2 {
-			v.keys = v.keys[:1]
+			ids = ids[:1]
 		}
 		want = slices.DeleteFunc(want, func(x row) bool {
-			return !slices.ContainsFunc(v.keys, func(k val) bool { return sameKey(k, x[key]) })
+			return !slices.ContainsFunc(ids, func(y row) bool { return slices.EqualFunc(y, id(x), sameKey) })
 		})
 	case 4:
-		if m.cols[key].kind != kindInt && m.cols[key].kind != kindUint {
+		if len(m.keys) == 1 && m.cols[key].kind != kindInt && m.cols[key].kind != kindUint {
 			v.how = 0 // the order of the others is the server's
 			break
 		}
 		v.order = []orderBy{{col: key}}
 	}
-	for _, k := range v.keys {
-		x := reflect.New(m.cols[key].typ).Elem()
-		toGo(m.cols[key].kind, x, k)
-		v.goKeys = append(v.goKeys, x.Interface())
+	for _, id := range ids {
+		for i, k := range id {
+			c := &m.cols[m.keys[i]]
+			x := reflect.New(c.typ).Elem()
+			toGo(c.kind, x, k)
+			v.keys, v.goKeys = append(v.keys, k), append(v.goKeys, x.Interface())
+		}
 	}
 	how := []string{"Find", "First", "Get", "GetMany", "FindInBatches"}[v.how]
 	r.logf("%s: %s.%s scope %v where %v order %v limit %d keys %v batch %d preload %v", sessName(sess), m.typ.Name(), how, v.scope, v.where, v.order, v.limit, v.keys, v.batch, v.paths)
@@ -671,6 +684,9 @@ func (r *relRunner) findStep(ctx context.Context, sess liteorm.Session, t *tape)
 		v.order = nil
 	}
 	got, err := m.find(ctx, sess, v)
+	if len(m.keys) > 1 && v.how >= 3 { // they go by a key of one column
+		return expectClass(err, errRefused)
+	}
 	if v.how == 1 || v.how == 2 {
 		if len(want) == 0 {
 			if classify(err) != errNoRows {

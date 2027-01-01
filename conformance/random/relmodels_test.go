@@ -35,6 +35,7 @@ type Org struct {
 	Notes    []Note   `orm:"polymorphic:Owner"`
 	Sites    []*Site  `orm:"fk:org_slug,references:slug"`
 	Partners []*Org   `orm:"m2m:rel_partners,joinfk:org_id,joinref:partner_id"`
+	Wards    []*Ward  `orm:"fk:org_id"`
 }
 
 func (Org) TableName() string { return "rel_orgs" }
@@ -109,8 +110,10 @@ type Site struct {
 	Qty      int64     `orm:"qty,notnull"`
 	OrgSlug  *string   `orm:"org_slug,size:40"`
 	GrantKey *GrantKey `orm:"grant_key,size:80,codec:json"`
+	WardSlug string    `orm:"ward_slug,notnull,size:40"`
 
 	Org   *Org   `orm:"fk:org_slug,references:slug"`
+	Ward  *Ward  `orm:"fk:ward_slug,references:slug"`
 	Grant *Grant `orm:"fk:grant_key"`
 	Notes []Note `orm:"m2m:rel_site_notes,joinfk:site_id,joinref:note_id"`
 }
@@ -130,6 +133,24 @@ type Grant struct {
 
 func (Grant) TableName() string { return "rel_grants" }
 
+// Ward has a key of two columns, of which the first refers to an Org and the other isn't next to
+// it. Its relations to other models go by a column that is no part of the key.
+type Ward struct {
+	OrgID     int64         `orm:"org_id,pk"`
+	Name      string        `orm:"name,notnull,size:40"`
+	Rank      sql.NullInt64 `orm:"rank"`
+	Qty       int64         `orm:"qty,notnull"`
+	Room      uuid.UUID     `orm:"room,pk"`
+	Slug      string        `orm:"slug,notnull,size:40"`
+	DeletedAt *time.Time    `orm:"deleted_at,softdelete"`
+
+	Org    *Org     `orm:"fk:org_id"`
+	Sites  []Site   `orm:"fk:ward_slug,references:slug"`
+	Skills []*Skill `orm:"m2m:rel_ward_skills,fk:slug,joinfk:ward_slug,joinref:skill_id"`
+}
+
+func (Ward) TableName() string { return "rel_wards" }
+
 // Skill has a UUID for its key and is reached through join tables only.
 type Skill struct {
 	ID        uuid.UUID     `orm:"id,pk"`
@@ -140,6 +161,7 @@ type Skill struct {
 
 	People []Person `orm:"m2m:rel_person_skills,joinfk:skill_id,joinref:person_code"`
 	Grants []*Grant `orm:"m2m:rel_grant_skills,joinfk:skill_id,joinref:grant_key"`
+	Wards  []Ward   `orm:"m2m:rel_ward_skills,joinfk:skill_id,joinref:ward_slug,references:slug"`
 }
 
 func (Skill) TableName() string { return "rel_skills" }
@@ -171,6 +193,10 @@ type (
 		GrantKey GrantKey  `orm:"grant_key,pk,codec:json"`
 		SkillID  uuid.UUID `orm:"skill_id,pk"`
 	}
+	wardLink struct {
+		WardSlug string    `orm:"ward_slug,pk"`
+		SkillID  uuid.UUID `orm:"skill_id,pk"`
+	}
 	// deskRow is a Desk that tells a foreign key that is NULL from one that is zero.
 	deskRow struct {
 		ID         uint32        `orm:"id,pk"`
@@ -186,6 +212,7 @@ func (partnerLink) TableName() string  { return "rel_partners" }
 func (skillLink) TableName() string    { return "rel_person_skills" }
 func (siteNoteLink) TableName() string { return "rel_site_notes" }
 func (grantLink) TableName() string    { return "rel_grant_skills" }
+func (wardLink) TableName() string     { return "rel_ward_skills" }
 func (deskRow) TableName() string      { return "rel_desks" }
 
 // relModel is a model with its relations and the calls that need its type.
@@ -210,7 +237,11 @@ type relation struct {
 	relCallsOf
 }
 
-func (r *relation) many() bool     { return r.kind == orm.RelHasMany || r.kind == orm.RelManyToMany }
+func (r *relation) many() bool { return r.kind == orm.RelHasMany || r.kind == orm.RelManyToMany }
+
+// byKey tells whether the target has one row at most for a value of the relation's column.
+func (r *relation) byKey() bool { return slices.Equal(r.target.keys, []int{r.targetCol}) }
+
 func (r *relation) String() string { return r.owner.typ.Name() + "." + r.field }
 
 var (
@@ -281,9 +312,10 @@ func init() {
 	addModel[Grant](dumpOf[Grant]())
 	addModel[Site](dumpOf[Site]())
 	addModel[Skill](dumpOf[Skill]())
+	addModel[Ward](dumpOf[Ward]())
 	partners, friends, skills := dumpOf[partnerLink](), dumpOf[Friend](), dumpOf[skillLink]()
-	siteNotes, grantSkills := dumpOf[siteNoteLink](), dumpOf[grantLink]()
-	relLinks = []*relTable{partners, friends, skills, siteNotes, grantSkills}
+	siteNotes, grantSkills, wardSkills := dumpOf[siteNoteLink](), dumpOf[grantLink](), dumpOf[wardLink]()
+	relLinks = []*relTable{partners, friends, skills, siteNotes, grantSkills, wardSkills}
 
 	addRel[Org, Org]("Parent", orm.RelBelongsTo, "parent_id", "id")
 	addRel[Org, Org]("Children", orm.RelHasMany, "id", "parent_id")
@@ -309,6 +341,12 @@ func init() {
 	addRel[Grant, Site]("Sites", orm.RelHasMany, "key", "grant_key")
 	addRel[Grant, Skill]("Skills", orm.RelManyToMany, "key", "id").through(grantSkills, "grant_key", "skill_id")
 	addRel[Skill, Person]("People", orm.RelManyToMany, "id", "code").through(skills, "skill_id", "person_code")
+	addRel[Org, Ward]("Wards", orm.RelHasMany, "id", "org_id")
+	addRel[Ward, Org]("Org", orm.RelBelongsTo, "org_id", "id")
+	addRel[Ward, Site]("Sites", orm.RelHasMany, "slug", "ward_slug")
+	addRel[Site, Ward]("Ward", orm.RelBelongsTo, "ward_slug", "slug")
+	addRel[Ward, Skill]("Skills", orm.RelManyToMany, "slug", "id").through(wardSkills, "ward_slug", "skill_id")
+	addRel[Skill, Ward]("Wards", orm.RelManyToMany, "id", "slug").through(wardSkills, "skill_id", "ward_slug")
 	addRel[Skill, Grant]("Grants", orm.RelManyToMany, "id", "key").through(grantSkills, "skill_id", "grant_key")
 }
 

@@ -717,7 +717,7 @@ func (j *joinRun) readSub(s *joinSrc) {
 	s.rows = slices.DeleteFunc(slices.Clone(s.rows), func(x row) bool {
 		return slices.ContainsFunc(s.sub.where, func(w loadWhere) bool { return w.ok(x) != yes })
 	})
-	if s.cols[s.keys[0]].kind == kindInt && t.one(3) {
+	if len(s.keys) == 1 && s.cols[s.keys[0]].kind == kindInt && t.one(3) {
 		s.sub.order, s.sub.limit = append(t.order(s.schema, 1), orderBy{col: s.keys[0]}), t.n(4)
 		if j.target.traits.name == "mysql" {
 			// Next to a source of one row at most, 9.7 can read the argument of a condition in

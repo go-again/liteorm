@@ -25,7 +25,7 @@ func (r *relRunner) writeStep(ctx context.Context, sess liteorm.Session, t *tape
 	del, how := t.one(3), t.n(4)
 	rels := slices.DeleteFunc(slices.Clone(m.rels), func(rel *relation) bool {
 		// SQL Server takes the table itself in a FROM for the one to write, whatever its alias.
-		return rel.link != nil || rel.targetCol != rel.target.keys[0] || rel.target == m && r.target.traits.name == "mssql"
+		return rel.link != nil || !rel.byKey() || rel.target == m && r.target.traits.name == "mssql"
 	})
 	if len(rels) == 0 || !r.target.traits.features.Has(dialect.FeatUpdateFrom) {
 		how %= 3
@@ -159,7 +159,6 @@ func (r *relRunner) compoundStep(ctx context.Context, sess liteorm.Session, t *t
 	if (op == "intersect" || op == "except") && !r.target.traits.features.Has(dialect.FeatIntersectExcept) {
 		op = "union"
 	}
-	key := m.keys[0]
 	var text []string
 	var first *joinRun
 	arm := func() (joinBuilder, []row) {
@@ -198,7 +197,7 @@ func (r *relRunner) compoundStep(ctx context.Context, sess liteorm.Session, t *t
 	other, more := arm()
 	b.compound(op, other)
 	has := func(in []row, x row) bool {
-		return slices.ContainsFunc(in, func(y row) bool { return sameKey(y[key], x[key]) })
+		return slices.ContainsFunc(in, func(y row) bool { return m.sameID(x, y) })
 	}
 	var all []row
 	add := func(in []row, keep func(x row) bool) {

@@ -78,7 +78,7 @@ func (r *relRunner) reset(ctx context.Context, fresh bool) error {
 		}
 	}
 	if fresh {
-		return orm.AutoMigrateAll(ctx, r.plain, []any{Org{}, Person{}, Desk{}, Note{}, Site{}, Grant{}, Skill{}, Friend{}})
+		return orm.AutoMigrateAll(ctx, r.plain, []any{Org{}, Person{}, Desk{}, Note{}, Site{}, Grant{}, Skill{}, Ward{}, Friend{}})
 	}
 	return nil
 }
