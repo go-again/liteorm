@@ -23,3 +23,11 @@ func (d mssqlDialect) AddConstraintSQL(table, constraint string) string {
 func addConstraintSQL(d dialect.Dialect, table, constraint string) string {
 	return "ALTER TABLE " + string(d.QuoteIdent(nil, table)) + " ADD " + constraint
 }
+
+// LostDeleteActions returns a query that has a row when the server can leave out an ON DELETE
+// action of a table with two foreign keys to one other table, without an error, and the
+// setting that prevents it. Seen in MySQL 9.7 and 26.10, which run the actions above InnoDB unless
+// this setting is on. MySQL 8 and MariaDB have neither the setting nor the fault.
+func (mysqlDialect) LostDeleteActions() (query, setting string) {
+	return "SHOW GLOBAL VARIABLES WHERE Variable_name = 'innodb_native_foreign_keys' AND Value = 'OFF'", "innodb_native_foreign_keys=ON"
+}

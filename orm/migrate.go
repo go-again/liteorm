@@ -241,6 +241,10 @@ func (c *migrateConfig) recordOptErr(err error) {
 // an ambiguous state (both tables holding rows, or several previous tables) is an
 // error raised before anything changes. See WithPreviousTableNames for the rules
 // and for what is atomic on which dialect.
+//
+// On MySQL 9 and later it logs a warning when the foreign keys of the live tables are ones whose
+// ondelete actions that server can leave out, unless it was started with
+// innodb_native_foreign_keys=ON.
 func AutoMigrate[T any](ctx context.Context, sess liteorm.Session, opts ...MigrateOption) error {
 	s, err := SchemaOf[T]()
 	if err == nil {
@@ -266,7 +270,10 @@ func AutoMigrate[T any](ctx context.Context, sess liteorm.Session, opts ...Migra
 	if _, err = migrateSchema(ctx, sess, s, cfg); err != nil {
 		return err
 	}
-	return addMissingForeignKeys(ctx, sess, []*Schema{s}, cfg)
+	if err := addMissingForeignKeys(ctx, sess, []*Schema{s}, cfg); err != nil {
+		return err
+	}
+	return warnLostDeletes(ctx, sess, []*Schema{s}, cfg)
 }
 
 // AutoMigrateAll runs AutoMigrate for several models in one call, in the order
@@ -347,7 +354,10 @@ func AutoMigrateAll(ctx context.Context, sess liteorm.Session, models []any, opt
 			return err
 		}
 	}
-	return addMissingForeignKeys(ctx, sess, schemas, cfg)
+	if err := addMissingForeignKeys(ctx, sess, schemas, cfg); err != nil {
+		return err
+	}
+	return warnLostDeletes(ctx, sess, schemas, cfg)
 }
 
 func buildMigrateConfig(opts []MigrateOption) migrateConfig {
