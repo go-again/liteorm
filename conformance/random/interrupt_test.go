@@ -41,6 +41,7 @@ type breaker struct {
 	struck string // the statement
 	cancel context.CancelFunc
 	kill   func()
+	kills  sync.WaitGroup // those that haven't come to their end
 }
 
 type breakerKey struct{}
@@ -75,7 +76,7 @@ func (f *breaker) BeforeQuery(ctx context.Context, ev *liteorm.QueryEvent) conte
 	case faultKill:
 		f.kill()
 	case faultKillIn:
-		time.AfterFunc(300*time.Microsecond, f.kill)
+		f.kills.Go(func() { time.Sleep(300 * time.Microsecond); f.kill() })
 	}
 	return ctx
 }
@@ -298,7 +299,7 @@ func (r *interrupter) interrupt(ctx context.Context, in interruption, models []p
 	}
 	if kind >= faultKill { // the pool notices only when it uses such a connection
 		other.Close()
-		time.Sleep(time.Millisecond)
+		r.faults.kills.Wait() // or it ends the next session too
 		if other, err = r.target.dial(ctx, r.target.dsn); err != nil {
 			return err
 		}
