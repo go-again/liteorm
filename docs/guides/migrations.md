@@ -369,7 +369,7 @@ err := liteorm.Transaction(ctx, db, func(tx *liteorm.Tx) error {
 })
 ```
 
-Only meaningful on a transactional-DDL backend; MySQL commits each DDL statement regardless. Serializing concurrent runners is your transaction's concern in this mode. A no-transaction step can't be honored inside your transaction, so `Up`, `UpTo`, `Rollback` and `DownTo` return an error before running anything when the run includes one; apply such steps with a `Migrator` on the `*liteorm.DB`.
+Only meaningful on a transactional-DDL backend; MySQL commits each DDL statement regardless. There the connection also keeps what a step has set when the step fails: after a `SET foreign_key_checks = 0` in its script, later writes on that connection of the pool aren't checked. A `Migrator` on the `*liteorm.DB` closes the connection of a failed step, so use that on MySQL and MariaDB. Serializing concurrent runners is your transaction's concern in this mode. A no-transaction step can't be honored inside your transaction, so `Up`, `UpTo`, `Rollback` and `DownTo` return an error before running anything when the run includes one; apply such steps with a `Migrator` on the `*liteorm.DB`.
 
 ### The dirty flag and recovery
 

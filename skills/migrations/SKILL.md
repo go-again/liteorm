@@ -132,7 +132,7 @@ The splitter reads the session dialect's syntax: `#` line comments on MySQL, nes
 
 ### Running inside your own transaction (supported)
 
-`migrate.New(tx)` on a `*liteorm.Tx` runs every step inline; the caller commits or rolls back. A rollback leaves no trace, ledger included. A run that includes a no-transaction step is refused in this mode.
+`migrate.New(tx)` on a `*liteorm.Tx` runs every step inline; the caller commits or rolls back. A rollback leaves no trace, ledger included. Not on MySQL and MariaDB, which commit each DDL statement and where a failed step's `SET foreign_key_checks = 0` stays on the pooled connection: build the `Migrator` on the `*liteorm.DB` there, which closes the connection of a failed step. A run that includes a no-transaction step is refused in this mode.
 
 ```go
 err := liteorm.Transaction(ctx, db, func(tx *liteorm.Tx) error {
