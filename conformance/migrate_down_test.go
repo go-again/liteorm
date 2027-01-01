@@ -131,3 +131,39 @@ func TestDownToOnDirtyLedger(t *testing.T) {
 		})
 	}
 }
+
+// TestDownToRefusesFirst: DownTo runs none of its steps when one of them can't run as asked.
+func TestDownToRefusesFirst(t *testing.T) {
+	ctx := context.Background()
+	for _, b := range liveBackends(t) {
+		t.Run(string(b.id), func(t *testing.T) {
+			t.Cleanup(func() { dropTables(t, b.db, mdLedger, "md_1", "md_2", "md_3") })
+			mdAt(t, b.db, 3)
+			migs := mdMigs(false)
+			migs[1].DownNoTx = true
+			if err := liteorm.Transaction(ctx, b.db, func(tx *liteorm.Tx) error {
+				if n, err := mdNew(tx).DownTo(ctx, migs, 0); err == nil || n != 0 || !strings.Contains(err.Error(), `migration 2 "md2" (down)`) {
+					t.Errorf("DownTo in a transaction with a no-transaction step = %d, %v", n, err)
+				}
+				return nil
+			}); err != nil {
+				t.Error(err)
+			}
+			mdWant(t, b.db, 3)
+
+			migs = mdMigs(false)
+			migs[0].Down = "-- +goose StatementBegin\nDROP TABLE md_1;" // without its end
+			if n, err := mdNew(b.db).DownTo(ctx, migs, 0); err == nil || n != 0 || !strings.Contains(err.Error(), `migration 1 "md1" (down)`) {
+				t.Errorf("DownTo with a script that can't be read = %d, %v", n, err)
+			}
+			mdWant(t, b.db, 3)
+
+			// It gets as far as an irreversible step, whatever comes below that.
+			migs[1].Down = ""
+			if n, err := mdNew(b.db).DownTo(ctx, migs, 0); err == nil || n != 1 || !strings.Contains(err.Error(), "irreversible") {
+				t.Errorf("DownTo with an irreversible step = %d, %v", n, err)
+			}
+			mdWant(t, b.db, 2)
+		})
+	}
+}

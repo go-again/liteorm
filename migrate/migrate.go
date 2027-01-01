@@ -445,7 +445,7 @@ func (m *Migrator) stepDown(ctx context.Context, migs []Migration, cur uint64) (
 		return cur, false, fmt.Errorf("migrate: no migration found for current version %d", cur)
 	}
 	mig := migs[idx]
-	if stmts, err := parseStatements(mig.Down, m.syntax()); err == nil && len(stmts) == 0 {
+	if m.irreversible(mig) {
 		return cur, false, fmt.Errorf("migrate: migration %d (%s) is irreversible (no down)", mig.Version, mig.Name)
 	}
 	if err := m.checkStep(ctx, mig, dirDown); err != nil {
@@ -465,11 +465,33 @@ func (m *Migrator) stepDown(ctx context.Context, migs []Migration, cur uint64) (
 	return seen, false, nil
 }
 
+// irreversible reports whether mig has no statement to undo it with.
+func (m *Migrator) irreversible(mig Migration) bool {
+	stmts, err := parseStatements(mig.Down, m.syntax())
+	return err == nil && len(stmts) == 0
+}
+
+// checkDown refuses a step that can't run as asked among those from version cur down to
+// target, as far as the first irreversible one, where the run ends.
+func (m *Migrator) checkDown(ctx context.Context, migs []Migration, cur, target uint64) error {
+	idx := slices.IndexFunc(migs, func(x Migration) bool { return x.Version == cur })
+	for _, mig := range slices.Backward(migs[:idx+1]) {
+		if mig.Version <= target || m.irreversible(mig) {
+			break
+		}
+		if err := m.checkStep(ctx, mig, dirDown); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // DownTo rolls back every migration with version greater than target, newest
 // first, and returns how many steps this call rolled back; a step another runner
 // rolled back concurrently is skipped and not counted. It stops with an
-// error at an irreversible step, leaving the ledger at that step. A dirty ledger is a
-// [DirtyError], whatever its version.
+// error at an irreversible step, leaving the ledger at that step. A step that can't run
+// as asked, as a no-transaction step in the caller's transaction, is refused before any
+// step runs. A dirty ledger is a [DirtyError], whatever its version.
 func (m *Migrator) DownTo(ctx context.Context, migs []Migration, target uint64) (int, error) {
 	sortMigs(migs)
 	cur, dirty, err := m.Version(ctx)
@@ -478,6 +500,9 @@ func (m *Migrator) DownTo(ctx context.Context, migs []Migration, target uint64) 
 	}
 	if dirty {
 		return 0, &DirtyError{Version: cur}
+	}
+	if err := m.checkDown(ctx, migs, cur, target); err != nil {
+		return 0, err
 	}
 	rolled := 0
 	for cur > target {
