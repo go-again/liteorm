@@ -156,6 +156,7 @@ func (c *cond) tooWide(s *schema) bool {
 type target struct {
 	traits traits
 	open   func(ctx context.Context, clock func() time.Time, more ...liteorm.Option) (*liteorm.DB, error)
+	again  func(ctx context.Context, more ...liteorm.Option) (*liteorm.DB, error) // the database that open made, with connections of its own
 }
 
 // failure is a difference between the database and the model in memory.
@@ -680,6 +681,8 @@ func targets(t *testing.T) []*target {
 	sqliteFeatures := traits{name: "sqlite", nullIsNext: true, noRetype: true, likeFoldsCase: true, batchKeys: true}
 	out := []*target{{traits: sqliteFeatures, open: func(ctx context.Context, clock func() time.Time, more ...liteorm.Option) (*liteorm.DB, error) {
 		return sqlite.Open(ctx, filepath.Join(dir, "random.db"), append(more, liteorm.WithClock(clock))...)
+	}, again: func(ctx context.Context, more ...liteorm.Option) (*liteorm.DB, error) {
+		return sqlite.Open(ctx, filepath.Join(dir, "random.db"), more...)
 	}}}
 	name := os.Getenv("LITEORM_RANDOM_DB")
 	own := name == ""
@@ -694,7 +697,9 @@ func targets(t *testing.T) []*target {
 		if only := os.Getenv("LITEORM_RANDOM_BACKEND"); dsn == "" || only != "" && only != tr.name {
 			return
 		}
-		out = append(out, &target{traits: tr, open: func(ctx context.Context, clock func() time.Time, more ...liteorm.Option) (*liteorm.DB, error) {
+		out = append(out, &target{traits: tr, again: func(ctx context.Context, more ...liteorm.Option) (*liteorm.DB, error) {
+			return open(ctx, replace(dsn), more...)
+		}, open: func(ctx context.Context, clock func() time.Time, more ...liteorm.Option) (*liteorm.DB, error) {
 			admin, err := open(ctx, dsn)
 			if err != nil {
 				return nil, err
