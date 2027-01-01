@@ -1409,12 +1409,13 @@ func portPermissions(gormContent string) (opts []string, note string) {
 // portGormIndex translates one gorm index entry ("[<name>][,<option>...]") into
 // the orm-tag form: unique / index for an unnamed index, else
 // index:<name>[:<priority>] or uniqueindex:<name>[:<priority>]; a descending column
-// adds :desc to either, a prefix length :length=<n> and orm's own includeDeleted
-// :includedeleted, also after an empty name (index::desc). The unique and class:UNIQUE options make it a unique index; options
+// adds :desc to either, LiteORM's own nullsFirst and nullsLast :nullsfirst and :nullslast, a
+// prefix length :length=<n> and LiteORM's own includeDeleted :includedeleted, also after an empty name (index::desc). The unique and class:UNIQUE options make it a unique index; options
 // the orm tag cannot carry (where, expression, …) are returned as dropped.
 func portGormIndex(unique bool, v string) (opt string, dropped []string) {
 	parts := strings.Split(v, ",")
 	name, priority, desc, length, deleted := strings.TrimSpace(parts[0]), "", false, 0, false
+	var nulls scan.IndexOptKey
 	for _, p := range parts[1:] {
 		k, pv, hasValue := strings.Cut(strings.TrimSpace(p), ":")
 		pv = strings.TrimSpace(pv)
@@ -1448,13 +1449,15 @@ func portGormIndex(unique bool, v string) (opt string, dropped []string) {
 			}
 		case scan.IndexOptIncludeDeleted:
 			deleted = true
+		case scan.IndexOptNullsFirst, scan.IndexOptNullsLast:
+			nulls = scan.IndexOptionKey(k)
 		default:
 			dropped = append(dropped, strings.TrimSpace(p))
 		}
 	}
 	deleted = deleted && unique // the orm package refuses it on a plain index
 	switch {
-	case name != "" || desc || length > 0 || deleted:
+	case name != "" || desc || nulls != "" || length > 0 || deleted:
 	case unique:
 		return string(scan.OptUnique), dropped
 	default:
@@ -1469,6 +1472,9 @@ func portGormIndex(unique bool, v string) (opt string, dropped []string) {
 	}
 	if desc {
 		opt += ":" + scan.IndexSortDesc
+	}
+	if nulls != "" {
+		opt += ":" + string(nulls)
 	}
 	if length > 0 {
 		opt += ":" + string(scan.IndexOptLength) + "=" + strconv.Itoa(length)

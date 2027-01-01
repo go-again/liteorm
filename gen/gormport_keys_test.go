@@ -19,6 +19,8 @@ func TestPortGormIndexOptions(t *testing.T) {
 
 		scan.IndexOptComposite:      "composite:x",
 		scan.IndexOptIncludeDeleted: "includeDeleted",
+		scan.IndexOptNullsFirst:     "nullsFirst",
+		scan.IndexOptNullsLast:      "nullsLast",
 	}
 	for _, k := range scan.IndexOptKeys() {
 		opt, ok := honored[k]

@@ -235,10 +235,10 @@ func ParseGormIgnore(v string) (g GormIgnore, ok bool) {
 type IndexOptKey string
 
 // The gorm index options. A gorm tag honors priority, unique, class:UNIQUE,
-// where, sort, length, composite and includedeleted, which GORM ignores; the others have
-// no LiteORM form. The comma-separated orm tag attaches none of them to an index: a key
-// position, a direction, a length and includedeleted are written
-// uniqueindex:<name>:<priority>:desc:length=<n>:includedeleted there.
+// where, sort, length, composite, and nullsfirst, nullslast and includedeleted, which GORM
+// ignores; the others have no LiteORM form. The comma-separated orm tag attaches none of them
+// to an index: a key position, a direction, the place of NULLs, a length and includedeleted
+// are written uniqueindex:<name>:<priority>:desc:nullslast:length=<n>:includedeleted there.
 const (
 	IndexOptPriority   IndexOptKey = "priority"
 	IndexOptUnique     IndexOptKey = "unique"
@@ -254,6 +254,11 @@ const (
 	// IndexOptIncludeDeleted makes a unique index of a soft-delete model cover the
 	// soft-deleted rows too.
 	IndexOptIncludeDeleted IndexOptKey = "includedeleted"
+
+	// IndexOptNullsFirst and IndexOptNullsLast place the NULLs of a key column in an index
+	// of Postgres.
+	IndexOptNullsFirst IndexOptKey = "nullsfirst"
+	IndexOptNullsLast  IndexOptKey = "nullslast"
 )
 
 // The class and sort values LiteORM honors, in any letter case: an index of
@@ -285,7 +290,7 @@ func ParseIndexLength(v string) (n int, ok bool) {
 var indexOptKeys = []IndexOptKey{
 	IndexOptPriority, IndexOptUnique, IndexOptClass, IndexOptWhere, IndexOptSort,
 	IndexOptLength, IndexOptExpression, IndexOptComposite, IndexOptOption, IndexOptCollate,
-	IndexOptIncludeDeleted,
+	IndexOptIncludeDeleted, IndexOptNullsFirst, IndexOptNullsLast,
 }
 
 // IndexOptKeys returns every gorm index option key, in declaration order.

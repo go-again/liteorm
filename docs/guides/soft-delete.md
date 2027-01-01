@@ -154,7 +154,7 @@ type Post struct {
 }
 ```
 
-It is the last part of the option, after the name, the priority, the direction and the length; an unnamed index has nothing between the colons. In a composite index one field with it is enough. In a gorm tag it is an option of the index, `gorm:"uniqueIndex:idx_slug,includeDeleted"`. On a model without a soft-delete column it changes nothing, so a struct embedded in several models may carry it.
+It is the last part of the option, after the name, the priority, the direction, the place of `NULL`s and the length; an unnamed index has nothing between the colons. In a composite index one field with it is enough. In a gorm tag it is an option of the index, `gorm:"uniqueIndex:idx_slug,includeDeleted"`. On a model without a soft-delete column it changes nothing, so a struct embedded in several models may carry it.
 
 Creating a row with a deleted row's value now fails with `ErrUnique`. An `Upsert` on the index's columns finds the deleted row and updates it: with the default update list it writes `deleted_at` like every other column, so the row is live again, while `DoUpdate("title")` changes the title and leaves the row deleted.
 

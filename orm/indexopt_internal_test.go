@@ -21,6 +21,8 @@ var honoredIndexOpts = map[scan.IndexOptKey]string{
 
 	scan.IndexOptComposite:      "composite:x",
 	scan.IndexOptIncludeDeleted: "includeDeleted",
+	scan.IndexOptNullsFirst:     "nullsFirst",
+	scan.IndexOptNullsLast:      "nullsLast",
 }
 
 // TestOrmTagRejectsIndexSubOptions: every gorm index option standing alone in
@@ -55,7 +57,7 @@ func TestGormIndexValueOptions(t *testing.T) {
 		switch {
 		case honored && err != nil:
 			t.Errorf("%s: %v", opt, err)
-		case !honored && (err == nil || !strings.Contains(err.Error(), "is not supported (supported: priority, unique, class:UNIQUE, where, sort, length, composite, includeDeleted)")):
+		case !honored && (err == nil || !strings.Contains(err.Error(), "is not supported (supported: priority, unique, class:UNIQUE, where, sort, length, composite, nullsFirst, nullsLast, includeDeleted)")):
 			t.Errorf("%s: err = %v, want the unsupported-option error", opt, err)
 		}
 	}

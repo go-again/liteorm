@@ -15,6 +15,7 @@ Every constraint below is a column tag — an option in the comma-separated `orm
 | a composite index | the same `index:name` on each field (`uniqueindex:name` for a unique one) |
 | a unique index that counts soft-deleted rows too | `uniqueindex::includedeleted`, or `uniqueindex:name:includedeleted` to name it ([soft-delete models](#unique-columns-on-soft-delete-models)) |
 | a descending index column | `index::desc`, or `index:name:desc` to name the index ([descending columns](#descending-columns)) |
+| the `NULL`s last in an index of Postgres | `index::nullslast`, or `index:name:nullslast` to name the index ([the place of `NULL`s](#choosing-the-place-of-nulls)) |
 | a `NOT NULL` column | `notnull` |
 | a `CHECK` constraint | `check:EXPR` |
 | a `DEFAULT` value | `default:VALUE` |
@@ -121,19 +122,20 @@ type Snippet struct {
 // → CREATE INDEX "idx_prio" ON "snippet" ("p2", "p1")
 ```
 
-A gorm tag may list several index entries on one field (`gorm:"index:idx_a;index:idx_b"`), putting the field in each index. Besides `priority`, the gorm index sub-options `unique` (`index:,unique` is an unnamed unique index), `class:UNIQUE`, `sort:asc`, `sort:desc`, [`length:<n>`](#prefix-lengths) `where:<predicate>` (a partial index; MySQL accepts only one form, see below) and `composite:<name>` (fields that leave the index name empty and give the same `composite:` share one index, named after the table and `<name>`; it means nothing beside an index name) are honored, and so is LiteORM's own [`includeDeleted`](#unique-columns-on-soft-delete-models), which gorm ignores.
+A gorm tag may list several index entries on one field (`gorm:"index:idx_a;index:idx_b"`), putting the field in each index. Besides `priority`, the gorm index sub-options `unique` (`index:,unique` is an unnamed unique index), `class:UNIQUE`, `sort:asc`, `sort:desc`, [`length:<n>`](#prefix-lengths) `where:<predicate>` (a partial index; MySQL accepts only one form, see below) and `composite:<name>` (fields that leave the index name empty and give the same `composite:` share one index, named after the table and `<name>`; it means nothing beside an index name) are honored, and so are LiteORM's own [`includeDeleted`](#unique-columns-on-soft-delete-models) and [`nullsFirst` and `nullsLast`](#choosing-the-place-of-nulls), which gorm ignores.
 
-In the native `orm` tag, an index sub-option given as its own comma-separated option (`index:idx,priority:2`, `index:idx,where:…`) is an error, since it can't say which index it belongs to: write the priority, the direction and the [prefix length](#prefix-lengths) as `index:<name>:<priority>:desc:length=<n>`, with [`:includedeleted`](#unique-columns-on-soft-delete-models) after them in a `uniqueindex`, and use the gorm tag for a `where:` predicate.
+In the native `orm` tag, an index sub-option given as its own comma-separated option (`index:idx,priority:2`, `index:idx,where:…`) is an error, since it can't say which index it belongs to: write the priority, the direction, the [place of `NULL`s](#choosing-the-place-of-nulls) and the [prefix length](#prefix-lengths) as `index:<name>:<priority>:desc:nullslast:length=<n>`, with [`:includedeleted`](#unique-columns-on-soft-delete-models) after them in a `uniqueindex`, and use the gorm tag for a `where:` predicate.
 
 Anything that can't be honored is an error when the model's schema is resolved, before `AutoMigrate` runs any DDL — so a model never migrates halfway:
 
 - one name used for a unique index on one field and a non-unique one on another;
-- two different `where:` predicates on one index name, or one field listed in an index twice with different priorities, directions or lengths (an identical repeat, such as gorm's `unique;uniqueIndex`, is the same index);
+- two different `where:` predicates on one index name, or one field listed in an index twice with different priorities, directions, places of `NULL`s or lengths (an identical repeat, such as gorm's `unique;uniqueIndex`, is the same index);
 - a gorm index sub-option LiteORM doesn't support (`expression:`, `type:`, `class:FULLTEXT`, …) — it is never folded into the index name;
 - a prefix length that is not a whole number;
 - `includedeleted` on a plain index, which holds the deleted rows anyway;
 - a value on `unique` other than `true`/`false` (name a unique index with `uniqueindex:<name>` instead);
-- on MySQL 8.0.13 and later, a `where:` predicate other than `<column> IS NULL`: MySQL has no partial indexes, and only that form can be built as a functional index; on MariaDB and MySQL before 8.0.13, any `where:` predicate. Both are reported by `AutoMigrate` before any DDL.
+- on MySQL 8.0.13 and later, a `where:` predicate other than `<column> IS NULL`: MySQL has no partial indexes, and only that form can be built as a functional index; on MariaDB and MySQL before 8.0.13, any `where:` predicate. Both are reported by `AutoMigrate` before any DDL;
+- `nullsfirst` or `nullslast` on a database other than Postgres, also reported by `AutoMigrate` before any DDL.
 
 ## Descending columns
 
@@ -213,6 +215,25 @@ A [descending](#descending-columns) column that can hold a NULL is `DESC NULLS L
 This holds for every index of the model: plain, unique, composite (column by column), partial, and the one on the soft-delete column. A column can hold a NULL when its field's Go type can read one and it is neither tagged `notnull` nor part of the primary key. The types that can: a pointer, a slice, a map, a `sql.Null` type or another `Scanner`. A [codec](field-codecs.md#notes) changes that only when it reads NULL itself. A soft-delete column is nullable even with `notnull`. The order term follows the same rule, so it can read the index.
 
 An index on the same columns with another direction than the model's, on any backend, or with another NULL order on Postgres, made by hand or by another tool, is a [changed index](migrations.md#changed-indexes): it still enforces and finds the same rows, but a typed order may not be able to read it, so the query sorts the table instead. An index of a kind that keeps no order, such as a hash or GIN index, has no direction or NULL order and is matched by its columns.
+
+### Choosing the place of NULLs
+
+`nullsfirst` and `nullslast`, after the direction in the index option, put the `NULL`s of a column where you say in an index of Postgres. Use them for an index that is there already, made by a plain `CREATE INDEX` or by another tool, which the model is to describe as it is, or for a query that orders with [`NullsFirst()` or `NullsLast()`](query-reading.md#where-nulls-sort):
+
+```go
+type Job struct {
+	ID       int64
+	Queue    string     `orm:"queue,notnull,index:ix_job_next:1"`
+	RunAt    *time.Time `orm:"run_at,index:ix_job_next:2:nullslast"`
+	Finished *time.Time `orm:"finished,index::desc:nullsfirst"`
+}
+// Postgres → CREATE INDEX "ix_job_next" ON "job" ("queue", "run_at")
+// Postgres → CREATE INDEX "ix_job_finished" ON "job" ("finished" DESC)
+```
+
+`NULLS LAST` ascending and `NULLS FIRST` descending are what Postgres does without a word, so the statements show neither. A typed `Asc` or `Desc` without an explicit placement can't read such an index. In the gorm tag the options are `nullsFirst` and `nullsLast`: `gorm:"index:ix_job_next,priority:2,nullsLast"`.
+
+SQLite, MySQL, MariaDB and SQL Server have one place for `NULL`s in an index, below every value. A model with either option is an error there, which matches `liteorm.ErrUnsupported`.
 
 ## Composite primary keys
 

@@ -99,7 +99,7 @@ func TestParseGormIgnore(t *testing.T) {
 // TestIndexOptKeys: the gorm index options, matched in any case and with
 // surrounding space; IndexOptKeys returns a copy.
 func TestIndexOptKeys(t *testing.T) {
-	want := []IndexOptKey{"priority", "unique", "class", "where", "sort", "length", "expression", "composite", "option", "collate", "includedeleted"}
+	want := []IndexOptKey{"priority", "unique", "class", "where", "sort", "length", "expression", "composite", "option", "collate", "includedeleted", "nullsfirst", "nullslast"}
 	got := IndexOptKeys()
 	if !slices.Equal(got, want) {
 		t.Fatalf("IndexOptKeys() = %q, want %q", got, want)

@@ -52,6 +52,10 @@ type Index struct {
 	// default read filters on it); it is not declared by a tag.
 	Implied bool
 
+	// nulls says, in step with Columns, where the tag places the NULLs of each column,
+	// IndexOptNullsFirst or IndexOptNullsLast, "" where it doesn't; nil when it places none.
+	nulls []scan.IndexOptKey
+
 	full string // Name before it was shortened, when it is generated; empty when a tag gives it
 }
 
@@ -66,7 +70,8 @@ type indexDecl struct {
 	unique    bool
 	priority  int
 	desc      bool
-	length    int // prefix length, 0 for the whole column
+	nulls     scan.IndexOptKey // where NULLs go, "" for where a typed order looks for them
+	length    int              // prefix length, 0 for the whole column
 	where     string
 
 	includeDeleted bool // a unique index covers soft-deleted rows too
@@ -91,11 +96,11 @@ func fieldIndexDecls(sf reflect.StructField) ([]indexDecl, error) {
 //
 //	unique                                   single-column unique index
 //	index                                    single-column index
-//	index:[<name>][:<priority>][:asc|:desc][:length=<n>]  member of the named (composite) index
-//	uniqueindex[:[<name>][:<priority>][:asc|:desc][:length=<n>][:includedeleted]]
+//	index:[<name>][:<priority>][:asc|:desc][:nullsfirst|:nullslast][:length=<n>]  member of the named (composite) index
+//	uniqueindex[:[<name>][:<priority>][:asc|:desc][:nullsfirst|:nullslast][:length=<n>][:includedeleted]]
 //
-// The orm tag is comma-separated, so a key position, a direction, a prefix length and
-// includedeleted are attached to the index name with a colon (index:idx_cv_file:2:desc)
+// The orm tag is comma-separated, so a key position, a direction, the place of NULLs, a prefix
+// length and includedeleted are attached to the index name with a colon (index:idx_cv_file:2:desc)
 // rather than given as options of their own; a standalone index sub-option (priority:,
 // where:, …) is an error, since it can't say which index it belongs to. With an empty
 // name (index::desc) they are those of the field's own single-column index, which has
@@ -119,7 +124,7 @@ func ormIndexDecls(field, tag string) ([]indexDecl, error) {
 			out = append(out, d)
 		default:
 			if scan.IsIndexOption(o.Raw) {
-				return nil, fmt.Errorf("orm: field %s: %q is an index sub-option, which the comma-separated orm tag can't attach to an index — give a key position, a direction, a prefix length and includedeleted as index:<name>:<priority>:desc:length=<n> (or uniqueindex:<name>:<priority>:desc:length=<n>:includedeleted), and use the gorm tag for other index options", field, o)
+				return nil, fmt.Errorf("orm: field %s: %q is an index sub-option, which the comma-separated orm tag can't attach to an index — give a key position, a direction, the place of NULLs, a prefix length and includedeleted as index:<name>:<priority>:desc:nullslast:length=<n> (or uniqueindex:<name>:<priority>:desc:nullslast:length=<n>:includedeleted), and use the gorm tag for other index options", field, o)
 			}
 		}
 	}
@@ -138,8 +143,9 @@ func ormIndexLength(field, part string) (n int, is bool, err error) {
 }
 
 // parseOrmIndexValue parses the value of an index or uniqueindex option of an orm
-// tag, [<name>][:<priority>][:asc|:desc][:length=<n>][:includedeleted]. A direction, a
-// length or includedeleted alone is an error: it would name the index.
+// tag, [<name>][:<priority>][:asc|:desc][:nullsfirst|:nullslast][:length=<n>][:includedeleted].
+// A direction, a place of NULLs, a length or includedeleted alone is an error: it would name
+// the index.
 func parseOrmIndexValue(field string, o scan.Option) (indexDecl, error) {
 	d := indexDecl{unique: o.Key == scan.OptUniqueIndex, priority: defaultIndexPriority}
 	name, rest, more := strings.Cut(o.Value, ":")
@@ -150,7 +156,7 @@ func parseOrmIndexValue(field string, o scan.Option) (indexDecl, error) {
 	if _, isLength, _ := ormIndexLength(field, d.name); isLength && !more {
 		return indexDecl{}, fmt.Errorf("orm: field %s: %q would name the index %q; write %s::%s for the length of the field's own index", field, o, d.name, o.Key, d.name)
 	}
-	if isIncludeDeleted(d.name) && !more {
+	if (isIncludeDeleted(d.name) || nullsOption(d.name) != "") && !more {
 		return indexDecl{}, fmt.Errorf("orm: field %s: %q would name the index %q; write %s::%s for the field's own index", field, o, d.name, o.Key, d.name)
 	}
 	if !more {
@@ -171,6 +177,11 @@ func parseOrmIndexValue(field string, o scan.Option) (indexDecl, error) {
 	}
 	if isLength {
 		d.length = n
+		if parts = parts[:len(parts)-1]; len(parts) == 0 {
+			return d, nil
+		}
+	}
+	if d.nulls = nullsOption(parts[len(parts)-1]); d.nulls != "" {
 		if parts = parts[:len(parts)-1]; len(parts) == 0 {
 			return d, nil
 		}
@@ -203,6 +214,15 @@ func isIncludeDeleted(part string) bool {
 	return scan.IndexOptionKey(part) == scan.IndexOptIncludeDeleted
 }
 
+// nullsOption returns the option for the place of NULLs that part of an index value is, or "".
+func nullsOption(part string) scan.IndexOptKey {
+	switch k := scan.IndexOptionKey(part); k {
+	case scan.IndexOptNullsFirst, scan.IndexOptNullsLast:
+		return k
+	}
+	return ""
+}
+
 // errIncludeDeletedPlain is the error for includedeleted on a plain index of field.
 func errIncludeDeletedPlain(field string) error {
 	return fmt.Errorf("orm: field %s: includedeleted is an option of a unique index; a plain index holds the soft-deleted rows already", field)
@@ -212,8 +232,8 @@ func errIncludeDeletedPlain(field string) error {
 // gorm tag. An index value is "<name>[,<option>...]"; the honored options are
 // priority:<n>, unique, class:UNIQUE, where:<predicate>, sort:asc, sort:desc,
 // length:<n>, composite:<name>, which names an unnamed index after <name> so that several
-// fields share it, and includeDeleted, LiteORM's own, which GORM ignores — any other option
-// is an error. As in GORM, the index entries declare nothing when the last index and the last uniqueIndex entry are each empty (see
+// fields share it, and LiteORM's own nullsFirst, nullsLast and includeDeleted, which GORM
+// ignores — any other option is an error. As in GORM, the index entries declare nothing when the last index and the last uniqueIndex entry are each empty (see
 // scan.GormIndexed).
 func gormIndexDecls(field, tag string) ([]indexDecl, error) {
 	var out []indexDecl
@@ -293,8 +313,13 @@ func parseGormIndexValue(field, v string) (indexDecl, error) {
 				return indexDecl{}, fmt.Errorf("orm: field %s: index option includeDeleted takes no value (got %q)", field, ov)
 			}
 			d.includeDeleted = true
+		case scan.IndexOptNullsFirst, scan.IndexOptNullsLast:
+			if hasValue {
+				return indexDecl{}, fmt.Errorf("orm: field %s: index option %s takes no value (got %q)", field, strings.TrimSpace(key), ov)
+			}
+			d.nulls = nullsOption(key)
 		default:
-			return indexDecl{}, fmt.Errorf("orm: field %s: index option %q is not supported (supported: priority, unique, class:UNIQUE, where, sort, length, composite, includeDeleted)", field, strings.TrimSpace(opt))
+			return indexDecl{}, fmt.Errorf("orm: field %s: index option %q is not supported (supported: priority, unique, class:UNIQUE, where, sort, length, composite, nullsFirst, nullsLast, includeDeleted)", field, strings.TrimSpace(opt))
 		}
 	}
 	return d, nil
@@ -363,7 +388,7 @@ func indexLength(field, v string) (int, error) {
 // set. Fields sharing an explicit name form one composite index ordered by
 // priority, ties in field order. A name used as both unique and non-unique, two
 // different predicates on one name, or a field listed in one index twice with
-// different priorities, directions or lengths is an error — reported before any DDL runs; an identical
+// different priorities, directions, places of NULLs or lengths is an error — reported before any DDL runs; an identical
 // repeated declaration is the same index.
 func resolveIndexes(s *Schema) error {
 	naming := scan.ActiveNaming()
@@ -388,12 +413,13 @@ type indexGroup struct {
 }
 
 // indexMember is one column of an indexGroup: its priority, its place in field
-// order for ties, its direction and its prefix length.
+// order for ties, its direction, where its tag places NULLs and its prefix length.
 type indexMember struct {
 	col      string
 	priority int
 	order    int
 	desc     bool
+	nulls    scan.IndexOptKey
 	length   int
 }
 
@@ -444,12 +470,15 @@ func groupIndexDecls(s *Schema, naming scan.Naming) ([]*indexGroup, error) {
 				if g.members[j].desc != d.desc {
 					return nil, fmt.Errorf("orm: model %s: field %s is listed twice in index %q with different directions", s.Table, f.GoName, name)
 				}
+				if g.members[j].nulls != d.nulls {
+					return nil, fmt.Errorf("orm: model %s: field %s is listed twice in index %q with different places of NULLs", s.Table, f.GoName, name)
+				}
 				if g.members[j].length != d.length {
 					return nil, fmt.Errorf("orm: model %s: field %s is listed twice in index %q with different lengths", s.Table, f.GoName, name)
 				}
 				continue // a repeated identical declaration (e.g. gorm unique;uniqueIndex)
 			}
-			g.members = append(g.members, indexMember{col: f.Column, priority: d.priority, order: order, desc: d.desc, length: d.length})
+			g.members = append(g.members, indexMember{col: f.Column, priority: d.priority, order: order, desc: d.desc, nulls: d.nulls, length: d.length})
 			order++
 		}
 	}
@@ -486,6 +515,11 @@ func buildIndexes(s *Schema, groups []*indexGroup) (unique, plain []Index) {
 				g.Desc = append(g.Desc, m.desc)
 			}
 		}
+		if slices.ContainsFunc(g.members, func(m indexMember) bool { return m.nulls != "" }) {
+			for _, m := range g.members {
+				g.nulls = append(g.nulls, m.nulls)
+			}
+		}
 		if slices.ContainsFunc(g.members, func(m indexMember) bool { return m.length > 0 }) {
 			for _, m := range g.members {
 				g.PrefixLengths = append(g.PrefixLengths, m.length)
@@ -504,18 +538,14 @@ func buildIndexes(s *Schema, groups []*indexGroup) (unique, plain []Index) {
 // dropRedundantPlain removes from plain each single-column index on a column
 // that already carries a single-column unique index over every row. A unique
 // index that constrains only some rows — one with a predicate, or one scoped to
-// live rows under soft delete — can't serve lookups over all rows, and one with a
-// prefix length holds only a part of the value, so the plain index is kept beside
-// it.
+// live rows under soft delete — can't serve lookups over all rows, one with a
+// prefix length holds only a part of the value, and one that a tag gives another place for
+// NULLs serves another order, so the plain index is kept beside it.
 func dropRedundantPlain(unique, plain []Index) []Index {
-	soleUnique := map[string]bool{}
-	for _, ix := range unique {
-		if len(ix.Columns) == 1 && ix.Where == "" && !ix.LiveRowsOnly && ix.PrefixLengths == nil {
-			soleUnique[strings.ToLower(ix.Columns[0])] = true
-		}
-	}
 	return slices.DeleteFunc(plain, func(ix Index) bool {
-		return len(ix.Columns) == 1 && soleUnique[strings.ToLower(ix.Columns[0])]
+		return len(ix.Columns) == 1 && slices.ContainsFunc(unique, func(u Index) bool {
+			return len(u.Columns) == 1 && strings.EqualFold(u.Columns[0], ix.Columns[0]) && u.Where == "" && !u.LiveRowsOnly && u.PrefixLengths == nil && slices.Equal(u.nulls, ix.nulls)
+		})
 	})
 }
 
@@ -596,23 +626,30 @@ const (
 	nullsHigh              // above every value, the dialect's own order
 )
 
-// nullOrders returns where the index on cols keeps NULLs on d, or nil where d
-// gives no choice. A column that can hold a NULL keeps it low, as a typed ORDER BY
+// nullOrders returns where ix keeps NULLs on d, or nil where d gives no choice; a tag that
+// places them is an error there. A column without such a tag that can hold a NULL keeps it low, as a typed ORDER BY
 // term asks for (see query.OrderTerm), so the index serves the term in both
 // directions; any other column keeps the dialect's order, since a term on it
 // names none. Both ask scan.HoldsNullOf, so they agree.
-func nullOrders(s *Schema, cols []string, d dialect.Dialect) []nullOrder {
+func nullOrders(s *Schema, ix Index, d dialect.Dialect) ([]nullOrder, error) {
 	if !d.Features().Has(dialect.FeatNullsSortHigh | dialect.FeatNullsOrder) {
-		return nil
+		if ix.nulls != nil {
+			return nil, unsupported.Mark(fmt.Errorf("orm: index %q on %q has the option nullsfirst or nullslast, but an index of %s has one place for NULLs, below every value", ix.nameOn(d), s.Table, d.Name()))
+		}
+		return nil, nil
 	}
-	out := make([]nullOrder, len(cols))
-	for i, c := range cols {
+	out := make([]nullOrder, len(ix.Columns))
+	for i, c := range ix.Columns {
+		low := scan.HoldsNullOf(s.Type, c)
+		if ix.nulls != nil && ix.nulls[i] != "" {
+			low = (ix.nulls[i] == scan.IndexOptNullsLast) == (ix.Desc != nil && ix.Desc[i])
+		}
 		out[i] = nullsHigh
-		if scan.HoldsNullOf(s.Type, c) {
+		if low {
 			out[i] = nullsLow
 		}
 	}
-	return out
+	return out, nil
 }
 
 // sameDirection reports whether two indexes on the same columns keep each in the
@@ -681,7 +718,11 @@ func modelIndexSpecs(s *Schema, d dialect.Dialect) ([]indexSpec, error) {
 		if ix.Unique && where == "("+ix.Where+")" {
 			where = ix.Where // nothing was added
 		}
-		spec := indexSpec{Name: ix.nameOn(d), Table: s.Table, Columns: ix.Columns, Nulls: nullOrders(s, ix.Columns, d), Desc: ix.Desc, Unique: ix.Unique, Where: where}
+		nulls, err := nullOrders(s, ix, d)
+		if err != nil {
+			return nil, err
+		}
+		spec := indexSpec{Name: ix.nameOn(d), Table: s.Table, Columns: ix.Columns, Nulls: nulls, Desc: ix.Desc, Unique: ix.Unique, Where: where}
 		if sqlgen.SchemaRules(d).IndexPrefixLength {
 			spec.Prefix = ix.PrefixLengths
 		}
