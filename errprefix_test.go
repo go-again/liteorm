@@ -70,6 +70,7 @@ var wrappedDetails = map[string]bool{
 	"internal/scan/scan.go:unregisteredErr":      true, // wrapped by EncodeValues and lateCodec.Decode
 	"internal/sqlgen/fragment.go:ErrFewMarkers":  true, // wrapped as "liteorm: ... has %w: <SQL>"
 	"migrate/migrate.go:Migrator.runStep":        true, // wrapped by stepError as "migrate: <step>: %w"
+	"migrate/migrate.go:Migrator.movedTo":        true,
 	"migrate/migrate.go:toBool":                  true, // wrapped by Version as "migrate: column ... of ledger table ...: %w"
 	"migrate/migrate.go:parseFlag":               true,
 	"migrate/gomigrate.go:GoMigrator.Forget":     true, // wrapped as "migrate: forget <name>: %w"

@@ -56,7 +56,7 @@ log.Printf("applied %d migration(s)", n)
 
 ### Several instances booting at once
 
-An application that migrates at startup often has several replicas starting together. On SQLite, Postgres and SQL Server that is safe: each step's transaction serializes the runners, so every version is applied exactly once. On MySQL, and for no-transaction steps, it is not: run migrations from a single deploy step there. See [transactional steps](migrations.md#transactional-steps) for the locking and retry rules. [Migrations in Go](migrations.md#several-instances-of-the-app) take turns on every backend.
+An application that migrates at startup often has several replicas starting together. On SQLite, Postgres and SQL Server that is safe: each step's transaction serializes the runners, so every version is applied exactly once. On MySQL, and for no-transaction steps, one instance runs the step and the others get an error meanwhile: run migrations from a single deploy step there. See [transactional steps](migrations.md#transactional-steps) for the locking and retry rules. [Migrations in Go](migrations.md#several-instances-of-the-app) take turns on every backend.
 
 ### Rolling updates: old and new program on one database
 

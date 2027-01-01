@@ -1,0 +1,104 @@
+package conformance_test
+
+import (
+	"context"
+	"fmt"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	liteorm "liteorm.org"
+	"liteorm.org/migrate"
+)
+
+const mdLedger = "md_ledger"
+
+// mdMigs returns three migrations, each of which makes a table with a row and drops it again.
+func mdMigs(noTx bool) []migrate.Migration {
+	var migs []migrate.Migration
+	for v := uint64(1); v <= 3; v++ {
+		migs = append(migs, migrate.Migration{
+			Version: v, Name: fmt.Sprint("md", v), UpNoTx: noTx, DownNoTx: noTx,
+			Up:   fmt.Sprintf("CREATE TABLE md_%d (id INTEGER NOT NULL); INSERT INTO md_%d (id) VALUES (1);", v, v),
+			Down: fmt.Sprintf("DROP TABLE md_%d;", v),
+		})
+	}
+	return migs
+}
+
+func mdNew(sess liteorm.Session) *migrate.Migrator {
+	return migrate.New(sess, migrate.WithLedgerTable(mdLedger))
+}
+
+// mdAt brings a database without these tables to version.
+func mdAt(t *testing.T, db *liteorm.DB, version uint64) {
+	t.Helper()
+	dropTables(t, db, mdLedger, "md_1", "md_2", "md_3")
+	if _, err := mdNew(db).UpTo(context.Background(), mdMigs(false), version); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// mdWant checks that the ledger is clean at version and that the tables are those of it.
+func mdWant(t *testing.T, db *liteorm.DB, version uint64) {
+	t.Helper()
+	wantVersion(t, mdNew(db), version, false)
+	assertTables(t, db, map[string]bool{"md_1": version >= 1, "md_2": version >= 2, "md_3": version >= 3})
+}
+
+// TestRunnerPassedByAnother: another runner does the same work after this one has read the
+// ledger and before its first step begins, at whichever statement. This one then finds nothing
+// left to do.
+func TestRunnerPassedByAnother(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "md.db")
+	others := liveBackendsWith(t, path)
+	var hook func(ev *liteorm.QueryEvent)
+	mine := liveBackendsWith(t, path, liteorm.WithObserver(statementHook(func(ctx context.Context, ev *liteorm.QueryEvent) context.Context {
+		if hook != nil {
+			hook(ev)
+		}
+		return ctx
+	})))
+	for i, b := range mine {
+		t.Run(string(b.id), func(t *testing.T) {
+			other := others[i].db
+			t.Cleanup(func() { dropTables(t, other, mdLedger, "md_1", "md_2", "md_3") })
+			for _, noTx := range []bool{false, true} {
+				for _, c := range []struct {
+					name     string
+					from, to uint64
+					run      func(*migrate.Migrator) (int, error)
+				}{
+					{"Up", 1, 3, func(m *migrate.Migrator) (int, error) { return m.Up(ctx, mdMigs(noTx)) }},
+				} {
+					for at, last := 1, false; !last; at++ {
+						mdAt(t, other, c.from)
+						n := 0
+						hook = func(ev *liteorm.QueryEvent) {
+							if n++; n != at {
+								return
+							}
+							hook = nil
+							last = ev.Op == liteorm.OpBegin || strings.HasPrefix(ev.SQL, "UPDATE")
+							if _, err := c.run(mdNew(other)); err != nil {
+								t.Errorf("the other: %v", err)
+							}
+						}
+						ran, err := c.run(mdNew(b.db))
+						if hook != nil {
+							t.Fatalf("%s has fewer than %d statements", c.name, at)
+						}
+						if err != nil || ran != 0 {
+							t.Errorf("%s, noTx %v, passed at statement %d: %d, %v, want 0", c.name, noTx, at, ran, err)
+						}
+						mdWant(t, other, c.to)
+						if t.Failed() {
+							return
+						}
+					}
+				}
+			}
+		})
+	}
+}

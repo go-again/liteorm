@@ -265,7 +265,7 @@ The same transaction makes concurrent runners safe. When several processes boot 
 
 A runner queued behind another runner's long step can outwait the database's lock timeout (SQLite's `busy_timeout`, five seconds by default). It then retries the step, which is safe because each attempt re-reads the ledger and skips a step that was applied meanwhile. The default allows 50 attempts with a backoff growing to 250ms; for steps that hold the lock for minutes, raise it with `migrate.WithRetryPolicy(liteorm.RetryPolicy{...})`.
 
-MySQL commits implicitly on DDL, so it cannot roll a step back. On MySQL each step keeps the [dirty-flag protocol](#the-dirty-flag-and-recovery) instead, and concurrent runners are not serialized: run migrations from a single deploy step there. A [no-transaction step](#steps-that-cant-run-in-a-transaction) is not serialized on any backend either.
+MySQL commits implicitly on DDL, so it cannot roll a step back. On MySQL each step keeps the [dirty-flag protocol](#the-dirty-flag-and-recovery) instead, and concurrent runners don't wait for one another: run migrations from a single deploy step there. Of several that start together one runs the step, and the others return a `*migrate.DirtyError` until it is done. The same goes for a [no-transaction step](#steps-that-cant-run-in-a-transaction) on every backend.
 
 ### Steps that can't run in a transaction
 

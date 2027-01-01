@@ -34,7 +34,9 @@
 // implicitly on DDL), keeps the dirty-flag protocol: the ledger is marked dirty
 // before the statements run and cleared after, so a failure leaves it dirty and
 // later runs refuse with [DirtyError] until the schema is repaired and [Migrator.Force]
-// is called. All its statements run on one connection, so connection-scoped
+// is called. A runner that finds the ledger marked by another one returns a DirtyError too,
+// so of several that start together one runs the step and the others don't wait for it. All
+// its statements run on one connection, so connection-scoped
 // state such as a SQLite PRAGMA foreign_keys=OFF before a table rebuild reaches
 // the statements after it: on a *liteorm.DB the runner pins one connection of
 // the pool for the step ([liteorm.ConnPinner], implemented by every bundled
@@ -491,19 +493,18 @@ func (m *Migrator) Force(ctx context.Context, version uint64) error {
 	if err := m.ensureLedger(ctx); err != nil {
 		return err
 	}
-	return m.setVersion(ctx, m.sess, version, false)
+	return m.setVersion(ctx, m.sess, version)
 }
 
 // runStep moves the ledger from version from to version to by running body: an
 // up step when to > from, a down step when to < from. It reports the ledger
 // version it observed and whether it ran the step; a step is not run (ran is
-// false, err nil) when, inside the step's transaction, the ledger no longer
-// reads from because another runner moved it. The caller names the step in the
-// error (see stepError).
+// false, err nil) when the ledger no longer reads from as the step begins, because
+// another runner moved it. The caller names the step in the error (see stepError).
 func (m *Migrator) runStep(ctx context.Context, from, to uint64, body string, noTx bool) (seen uint64, ran bool, err error) {
 	db, ok := m.stepDB(noTx)
 	if !ok {
-		return from, true, m.runDirect(ctx, from, to, body)
+		return m.runDirect(ctx, from, to, body)
 	}
 	// Retrying the whole step is safe: each attempt re-reads the ledger below
 	// and skips a step another runner applied meanwhile.
@@ -538,7 +539,7 @@ func (m *Migrator) runStep(ctx context.Context, from, to uint64, body string, no
 				return err
 			}
 		}
-		return m.setVersion(ctx, tx, to, false)
+		return m.setVersion(ctx, tx, to)
 	})
 	if errors.Is(err, errSkipStep) {
 		return seen, false, nil
@@ -818,33 +819,68 @@ var errSkipStep = errors.New("migrate: step already handled by another runner")
 // runDirect runs a step without a transaction of its own, under the dirty-flag
 // protocol: mark the ledger dirty, run the statements, record the new version
 // clean. A failure leaves the ledger dirty at the higher of the two versions.
+// It returns what runStep does. The mark is set only on a ledger that is clean and at
+// version from, in one statement, so of several runners that read the same version one runs
+// the step, and a step that another is running or has run meanwhile isn't run again.
 //
 // Every statement of the step runs on one connection, so connection-scoped
 // state such as a SQLite PRAGMA foreign_keys=OFF before a table rebuild
 // reaches the statements after it: on a *liteorm.DB the step is pinned to one
 // connection of the pool (checkStep has already refused a connection-scoped
 // step on a backend that cannot pin), and any other session is used as is.
-func (m *Migrator) runDirect(ctx context.Context, from, to uint64, body string) error {
+func (m *Migrator) runDirect(ctx context.Context, from, to uint64, body string) (seen uint64, ran bool, err error) {
 	run := func(sess liteorm.Session) error {
-		if err := m.setVersion(ctx, sess, max(from, to), true); err != nil {
+		marked, err := m.markStep(ctx, sess, from, max(from, to))
+		if err != nil {
 			return err
 		}
+		if !marked {
+			seen, err = m.movedTo(ctx, sess, from)
+			return err
+		}
+		seen, ran = from, true
 		for _, stmt := range splitStatements(body, m.syntax()) {
 			if _, err := sess.Exec(ctx, stmt); err != nil {
 				return err // leaves the ledger dirty
 			}
 		}
-		return m.setVersion(ctx, sess, to, false)
+		return m.setVersion(ctx, sess, to)
 	}
 	if db, ok := m.sess.(*liteorm.DB); ok && canPin(db) {
-		return db.RunPinned(ctx, func(conn *liteorm.DB) error {
-			if err := run(conn); err != nil {
+		err = db.RunPinned(ctx, func(conn *liteorm.DB) error {
+			err := run(conn)
+			if err != nil && ran {
 				return pinned.Discard(err) // with whatever the statements before it set
 			}
-			return nil
+			return err
 		})
+	} else {
+		err = run(m.sess)
 	}
-	return run(m.sess)
+	return seen, ran && err == nil, err
+}
+
+// movedTo returns the version of a ledger that was not clean and at version from a moment
+// ago, for a step that another runner has moved it past. A ledger that is dirty is a
+// [DirtyError].
+func (m *Migrator) movedTo(ctx context.Context, sess liteorm.Session, from uint64) (uint64, error) {
+	v, flag, found, err := m.readLedger(ctx, sess)
+	if err != nil {
+		return 0, err
+	}
+	if !found {
+		return 0, fmt.Errorf("ledger table %q has no row", m.table)
+	}
+	dirty, err := toBool(flag)
+	switch {
+	case err != nil:
+		return 0, fmt.Errorf("column %q of ledger table %q: %w", ledgerDirty, m.table, err)
+	case dirty:
+		return 0, &DirtyError{Version: v}
+	case v == from:
+		return 0, fmt.Errorf("another runner is changing ledger table %q", m.table)
+	}
+	return v, nil
 }
 
 // canPin reports whether db's backend can run work on one connection.
@@ -856,36 +892,42 @@ func canPin(db *liteorm.DB) bool {
 // markDirty sets the dirty flag on a clean ledger row and reports whether it
 // did: false means the row was already dirty (or missing).
 func (m *Migrator) markDirty(ctx context.Context, sess liteorm.Session) (bool, error) {
-	up := sqlgen.Update{
-		Table: m.table,
-		Set:   []sqlgen.SetClause{{Column: ledgerDirty, Arg: true}},
-		Where: []sqlgen.Expr{{SQL: m.qi(ledgerDirty) + " = ?", Args: []any{false}}},
-	}
+	n, err := m.updateLedger(ctx, sess, []sqlgen.SetClause{{Column: ledgerDirty, Arg: true}}, m.ledgerIs(ledgerDirty, false))
+	return n > 0, err
+}
+
+// markStep marks a clean ledger at version from as dirty at version to and reports whether
+// it did: false means the row was dirty, at another version, or missing.
+func (m *Migrator) markStep(ctx context.Context, sess liteorm.Session, from, to uint64) (bool, error) {
+	set := []sqlgen.SetClause{{Column: ledgerVersion, Arg: int64(to)}, {Column: ledgerDirty, Arg: true}}
+	n, err := m.updateLedger(ctx, sess, set, m.ledgerIs(ledgerVersion, int64(from)), m.ledgerIs(ledgerDirty, false))
+	return n > 0, err
+}
+
+// setVersion sets the ledger to version, clean.
+func (m *Migrator) setVersion(ctx context.Context, sess liteorm.Session, version uint64) error {
+	_, err := m.updateLedger(ctx, sess, []sqlgen.SetClause{{Column: ledgerVersion, Arg: int64(version)}, {Column: ledgerDirty, Arg: false}})
+	return err
+}
+
+// ledgerIs is the condition that a column of the ledger holds v.
+func (m *Migrator) ledgerIs(column string, v any) sqlgen.Expr {
+	return sqlgen.Expr{SQL: m.qi(column) + " = ?", Args: []any{v}}
+}
+
+// updateLedger writes the ledger row if it meets every condition of where, and returns how
+// many rows it changed.
+func (m *Migrator) updateLedger(ctx context.Context, sess liteorm.Session, set []sqlgen.SetClause, where ...sqlgen.Expr) (int64, error) {
+	up := sqlgen.Update{Table: m.table, Set: set, Where: where}
 	q, args, err := up.Build(sess.Dialect())
 	if err != nil {
-		return false, err
+		return 0, err
 	}
 	res, err := sess.Exec(ctx, q, args...)
 	if err != nil {
-		return false, err
+		return 0, err
 	}
-	return res.RowsAffected() > 0, nil
-}
-
-func (m *Migrator) setVersion(ctx context.Context, sess liteorm.Session, version uint64, dirty bool) error {
-	up := sqlgen.Update{
-		Table: m.table,
-		Set: []sqlgen.SetClause{
-			{Column: ledgerVersion, Arg: int64(version)},
-			{Column: ledgerDirty, Arg: dirty},
-		},
-	}
-	q, args, err := up.Build(sess.Dialect())
-	if err != nil {
-		return err
-	}
-	_, err = sess.Exec(ctx, q, args...)
-	return err
+	return res.RowsAffected(), nil
 }
 
 // ensureLedger creates the ledger table if it does not exist and seeds its row
