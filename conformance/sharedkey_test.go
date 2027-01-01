@@ -2,10 +2,12 @@ package conformance_test
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
 
+	liteorm "liteorm.org"
 	"liteorm.org/conformance"
 	"liteorm.org/orm"
 )
@@ -136,6 +138,45 @@ func TestForeignKeyToSharedValue(t *testing.T) {
 				if n := countRows(t, db, "sk_mails"); n != 0 {
 					t.Errorf("%d mails are left, want none", n)
 				}
+			}
+		})
+	}
+}
+
+// TestLinkToMissingSharedKey: CreateWithRelations notices a many-to-many target that no row
+// has also where the join table refers to a column that two rows share for another target.
+func TestLinkToMissingSharedKey(t *testing.T) {
+	ctx := context.Background()
+	type group struct {
+		ID    int64    `orm:"id,pk"`
+		Users []skUser `orm:"m2m:sk_members,references:id,joinfk:group_id,joinref:user_id"`
+	}
+	for _, b := range liveBackends(t) {
+		t.Run(string(b.id), func(t *testing.T) {
+			db := b.db
+			tables := append([]string{"group"}, skTables...)
+			dropGroup := "DROP TABLE IF EXISTS " + string(db.Dialect().QuoteIdent(nil, tables[0]))
+			execAll(t, db, dropGroup)
+			dropTables(t, db, skTables...)
+			t.Cleanup(func() { execAll(t, db, dropGroup); dropTables(t, db, skTables...) })
+			if err := orm.AutoMigrateAll(ctx, db, []any{skUser{}, group{}}); err != nil {
+				t.Fatal(err)
+			}
+			for _, u := range []skUser{{TenantID: 1, ID: 5, Email: "a"}, {TenantID: 2, ID: 5, Email: "b"}} {
+				if err := orm.NewRepo[skUser](db).Create(ctx, &u); err != nil {
+					t.Fatal(err)
+				}
+			}
+			groups := orm.NewRepo[group](db)
+			err := groups.CreateWithRelations(ctx, &group{ID: 1, Users: []skUser{{TenantID: 1, ID: 5}, {TenantID: 9, ID: 99}}})
+			if !errors.Is(err, liteorm.ErrNoRows) || !strings.Contains(err.Error(), "group.Users[1]: no skUser has the key 99") {
+				t.Errorf("a link to a user that isn't there: %v", err)
+			}
+			if n := countRows(t, db, "sk_members"); n != 0 {
+				t.Errorf("%d links are stored, want none", n)
+			}
+			if err := groups.CreateWithRelations(ctx, &group{ID: 1, Users: []skUser{{TenantID: 1, ID: 5}}}); err != nil {
+				t.Error(err)
 			}
 		})
 	}

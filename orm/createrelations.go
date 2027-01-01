@@ -489,7 +489,8 @@ func (g *graphInsert) checkExist(ctx context.Context, l *graphLink, keys []any, 
 	return nil
 }
 
-// countRows returns how many rows of l's target table have one of keys.
+// countRows returns how many of keys the rows of l's target table have. A column that isn't
+// the primary key may hold one in several rows.
 func (g *graphInsert) countRows(ctx context.Context, l *graphLink, keys []any) (int, error) {
 	d := g.sess.Dialect()
 	stored, err := scan.KeysOf(d, l.s.Type, l.rel.TargetKey, keys)
@@ -497,9 +498,10 @@ func (g *graphInsert) countRows(ctx context.Context, l *graphLink, keys []any) (
 		return 0, err
 	}
 	sel := sqlgen.Select{
-		Table:   l.s.Table,
-		Columns: []sqlgen.Column{{Name: l.rel.TargetKey}},
-		Where:   []sqlgen.Expr{{SQL: inClause(d, l.rel.TargetKey, len(stored)), Args: stored}},
+		Table:    l.s.Table,
+		Distinct: l.s.PK == nil || l.s.PK.Column != l.rel.TargetKey,
+		Columns:  []sqlgen.Column{{Name: l.rel.TargetKey}},
+		Where:    []sqlgen.Expr{{SQL: inClause(d, l.rel.TargetKey, len(stored)), Args: stored}},
 	}
 	q, args, err := sel.Build(d)
 	if err != nil {
