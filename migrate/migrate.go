@@ -544,6 +544,7 @@ func (m *Migrator) checkDown(ctx context.Context, migs []Migration, cur, target 
 // When it rolls back the first migration of migs, the ledger is at target then. So with early
 // migrations taken off the list, name the last of those as the target: a program that still
 // has them doesn't run them again. Rollback can't know that version and records 0.
+// From there, as from any version that migs lacks, a DownTo with a lower target is an error.
 func (m *Migrator) DownTo(ctx context.Context, migs []Migration, target uint64) (int, error) {
 	sortMigs(migs)
 	cur, dirty, err := m.Version(ctx)

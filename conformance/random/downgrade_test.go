@@ -408,6 +408,17 @@ func (r *downgrader) left(ctx context.Context, db *liteorm.DB, start uint64, mv 
 	if dirty && !r.anyDirect() {
 		return fmt.Errorf("%s, though every step has a transaction", where)
 	}
+	lacking := false // going on, the runner meets a version that it can't undo
+	// DownTo records a target below the first migration when it has undone that one. No
+	// migration is left then, as at 0.
+	if ver != 0 && ver < r.migs[0].Version && !dirty {
+		if !beside && (mv.Dir != goDownTo || ver != target) {
+			return fmt.Errorf("%s, and not what it was asked for", where)
+		}
+		r.stats["at a target below the list"]++
+		lacking = ver > target
+		ver = 0
+	}
 	if ver != 0 && r.after[ver] == nil {
 		return fmt.Errorf("%s, which is no version", where)
 	}
@@ -521,8 +532,23 @@ func (r *downgrader) left(ctx context.Context, db *liteorm.DB, start uint64, mv 
 	defer cancel()
 	end, stopped := r.bottom(ver, target)
 	n, err = runner.DownTo(ctx, slices.Clone(r.migs), target)
+	if lacking {
+		if n != 0 || err == nil || !strings.Contains(err.Error(), "no migration found") {
+			return fmt.Errorf("%s: going on, DownTo %d gives %d, %w", where, target, n, err)
+		}
+		err = nil
+	}
 	if stopped != (err != nil && strings.Contains(err.Error(), "irreversible")) || !stopped && err != nil || n != r.steps(end, ver) {
 		return fmt.Errorf("%s: going on, DownTo %d gives %d, %w, want %d steps, stopped %v", where, target, n, err, r.steps(end, ver), stopped)
+	}
+	if ver != 0 {
+		want := end
+		if end == 0 {
+			want = target
+		}
+		if v, dirty, err := runner.Version(ctx); err != nil || v != want || dirty {
+			return fmt.Errorf("%s: going on, DownTo %d left the ledger at %d, %v, %w", where, target, v, dirty, err)
+		}
 	}
 	if now, rows, err = r.look(ctx); err != nil {
 		return err
@@ -576,6 +602,11 @@ func (r *downgrader) pick(g *generator, start uint64) (move, uint64) {
 func (r *downgrader) mayMeet(err error) bool {
 	if err == nil {
 		return true
+	}
+	// The other one may have ended at a target below the list that is above the one of this runner.
+	if _, lacks, ok := strings.Cut(err.Error(), "no migration found for current version "); ok {
+		v, err := strconv.ParseUint(lacks, 10, 64)
+		return err == nil && v < r.migs[0].Version
 	}
 	_, dirty := errors.AsType[*migrate.DirtyError](err)
 	return dirty && r.anyDirect() || strings.Contains(err.Error(), "irreversible") || strings.Contains(err.Error(), "ledger moved from version")
