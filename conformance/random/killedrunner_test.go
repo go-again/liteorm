@@ -41,7 +41,12 @@ type killer struct {
 	count atomic.Int64
 }
 
+// dying is what a process says right before it ends itself. Its exit code doesn't tell: on
+// Windows it is that of a failed test.
+const dying = "dying"
+
 func die() {
+	fmt.Println(dying)
 	p, err := os.FindProcess(os.Getpid())
 	if err == nil {
 		err = p.Kill()
@@ -123,6 +128,7 @@ func (j killedJob) start(ctx context.Context, begun func()) (n int, failed error
 		return 0, nil, err
 	}
 	failed, n = errKilled, -1
+	killed := false
 	var said strings.Builder
 	for lines := bufio.NewScanner(io.TeeReader(out, &said)); lines.Scan(); {
 		switch l := lines.Text(); {
@@ -131,6 +137,8 @@ func (j killedJob) start(ctx context.Context, begun func()) (n int, failed error
 			if _, err := io.WriteString(in, "go\n"); err != nil {
 				return 0, nil, err
 			}
+		case l == dying:
+			killed = true
 		case strings.HasPrefix(l, "moved "):
 			var text string
 			if _, err := fmt.Sscanf(l, "moved %d %q", &n, &text); err != nil {
@@ -142,8 +150,8 @@ func (j killedJob) start(ctx context.Context, begun func()) (n int, failed error
 		}
 	}
 	err = cmd.Wait()
-	if exit, ok := errors.AsType[*exec.ExitError](err); ok && exit.ExitCode() == -1 && ctx.Err() == nil {
-		err = nil // by a signal, its own
+	if _, ok := errors.AsType[*exec.ExitError](err); ok && killed && ctx.Err() == nil {
+		err = nil
 	}
 	if err != nil || !strings.Contains(said.String(), "ready") {
 		return 0, nil, fmt.Errorf("the process: %w\n%s%s", err, &said, &stderr)
